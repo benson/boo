@@ -1,0 +1,118 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#123f47" />
+    <title>boo · Lido</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0b333b;
+        color: #f7f5e6;
+        font:
+          16px Arial,
+          sans-serif;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      main {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, #082f37ed, #082f3766 48%, transparent 85%);
+        padding: 9vh 8vw;
+        overflow: auto;
+      }
+      section {
+        width: 340px;
+        max-width: 100%;
+      }
+      h1 {
+        font: bold clamp(88px, 18vh, 176px)/0.94 Arial;
+        letter-spacing: -0.095em;
+        margin: 2vh 0 5vh -0.055em;
+      }
+      header,
+      small {
+        font: bold 12px Arial;
+        text-transform: uppercase;
+        letter-spacing: 0.2em;
+      }
+      header {
+        border-top: 5px solid #f2a7c3;
+        padding-top: 14px;
+        display: flex;
+        justify-content: space-between;
+      }
+      button {
+        width: 100%;
+        font: bold 18px Arial;
+        background: #f2a7c3;
+        color: #13363c;
+        border: 0;
+        padding: 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #fff6df;
+      }
+      #new {
+        font-size: 14px;
+        background: transparent;
+        color: inherit;
+      }
+      p {
+        font-size: 14px;
+        line-height: 1.7;
+        margin: 3vh 0;
+        color: #d5efea;
+      }
+      summary {
+        cursor: pointer;
+        border-top: 1px solid #ffffff66;
+        padding: 1em 0;
+      }
+      label {
+        display: flex;
+        justify-content: space-between;
+        margin: 8px 0;
+        font-size: 14px;
+      }
+      input {
+        accent-color: #f2a7c3;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <header><span>Lido</span><span>01 / 04</span></header>
+        <h1>boo</h1>
+        <button id="play" disabled>Loading…</button>
+        <button id="new" hidden>New game</button>
+        <p>
+          WASD &nbsp; Move &nbsp; · &nbsp; Mouse &nbsp; Look &nbsp; · &nbsp; Space &nbsp; Jump<br />Shift
+          &nbsp; Walk slowly &nbsp; · &nbsp; Esc &nbsp; Pause
+        </p>
+        <details>
+          <summary><small>Settings</small></summary>
+          <label
+            >Sensitivity<input id="look" type="range" min=".3" max="3" value="1" step=".1"
+          /></label>
+          <label
+            >Volume<input id="volume" type="range" min="0" max="1" value=".6" step=".01"
+          /></label>
+          <label>Half resolution<input type="checkbox" id="half" /></label>
+          <label>Reflections<input type="checkbox" id="mirror" checked /></label>
+        </details>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
