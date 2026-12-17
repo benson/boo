@@ -1,0 +1,156 @@
+﻿import * as T from 'three'
+
+// Metres. The halls sit alongside one another in a single ocean coordinate
+// system. Move the camera between their local origins, never tile the animal.
+const origins = [null, [-36, 0], [-124, 18], [96, 0], [-92, 49]]
+const ocean = new T.Scene()
+const clear = new T.Color()
+const sea = new T.Color(0.002, 0.023, 0.047)
+const eye = new T.PerspectiveCamera()
+const target = new T.Vector3()
+const bend = { value: 0 }
+// Foremost vertex of the closed lip, in sculpt coordinates.
+const lip = new T.Vector3(0.3996, -0.01679, 6.51776)
+const surfaceRotation = new T.Euler()
+const hit = new T.WebGLRenderTarget(1, 1, {
+  type: T.HalfFloatType,
+  generateMipmaps: true,
+  minFilter: T.LinearMipmapLinearFilter,
+})
+export const submerged = { value: hit.texture }
+let body,
+  elapsed = 0,
+  previous = 0
+
+export async function loadCreature(loader, focus, clock) {
+  const asset = (name) =>
+    import.meta.env.BASE_URL + 'assets/' + name + '?v=' + __ASSET_VERSIONS__[name]
+  const [g, skin] = await Promise.all([
+    loader.loadAsync(asset('leviathan.glb')),
+    new T.TextureLoader().loadAsync(asset('dermis.png')),
+  ])
+  skin.wrapS = skin.wrapT = T.RepeatWrapping
+  body = g.scene
+  body.scale.setScalar(metresPerUnit)
+  body.traverse((o) => {
+    if (!o.isMesh) return
+    const { color, name } = o.material
+    o.material = new T.ShaderMaterial({
+      side: T.DoubleSide,
+      uniforms: {
+        clock,
+        bend,
+        focus,
+        dermis: { value: skin },
+        albedo: { value: color },
+        wet: { value: name === 'Eye' || name === 'Iris' ? 1 : 0 },
+      },
+      vertexShader: `
+      uniform float clock,bend;
+      varying vec3 objectPoint, world, N;
+      void main(){
+        vec3 p=position;
+        // The pressure wave reaches the mantle and arms after the head.
+        // Evaluate in bind space so crust, creases and suckers stay attached.
+        float along=max(0.,-p.z);
+        float breath=sin(clock*.419-.23*along);
+        p.xy*=1.+.014*breath*smoothstep(0.,4.,6.52-p.z);
+        float arms=smoothstep(11.,49.,along);
+        float phase=clock*.218-.149*along+.11*p.x;
+        p.x+=along*.034*sin(.097*clock-.081*along)+2.1*arms*sin(phase);
+        p.y+=along*.022*cos(.11*clock-.09*along)+1.46*arms*cos(phase*.93);
+        // Counter-rotate each successive section by its propagation delay.
+        float pitch=bend*smoothstep(0.,30.,along);
+        mat2 lift=mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
+        float lag=-along*.008;
+        mat2 roll=mat2(cos(lag),sin(lag),-sin(lag),cos(lag));
+        vec3 axis=normal;
+        p.yz=lift*p.yz;
+        axis.yz=lift*axis.yz;
+        p.xy=roll*p.xy;
+        axis.xy=roll*axis.xy;
+        objectPoint=position;
+        N=normalize(mat3(modelMatrix)*axis);
+        world=(modelMatrix*vec4(p,1.)).xyz;
+        gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+      }`,
+      fragmentShader: `
+      uniform vec3 albedo;
+      uniform float clock,wet;
+      uniform sampler2D dermis,focus;
+      varying vec3 objectPoint, world,N;
+      void main(){
+        vec3 v=normalize(cameraPosition-world);
+        vec3 normal=normalize(N)*(gl_FrontFacing?1.:-1.);
+        vec3 p=objectPoint;
+        vec2 uv=vec2(p.x+.61*p.z,p.y+.34*p.z)*.52;
+        vec3 relief=texture2D(dermis,uv).xyz*2.-1.;
+        vec3 n=normalize(normal+.34*relief.xyy);
+        float d=length(cameraPosition-world);
+        // This pass records the first obstruction. Only diffuse light from
+        // the water column grazes the hide, with a tiny wet eye catchlight.
+        vec3 sun=normalize(vec3(.34,1.,-.21));
+        vec2 q=world.xz-world.y*sun.xz;
+        float lens=texture2D(focus,q*.009+clock*.0017).r;
+        float diffuse=max(0.,dot(n,sun));
+        float gloss=pow(max(dot(n,normalize(sun+v)),0.),52.);
+        vec3 attenuation=exp(-d*vec3(.021,.009,.006));
+        float mottling=.8+.24*sin(p.z*7.+p.x*5.+4.*relief.x);
+        vec3 film=albedo*(.23+1.08*lens)*diffuse*mottling+wet*.13*gloss;
+        vec3 dusk=vec3(.002,.023,.047);
+        gl_FragColor=vec4(mix(film*attenuation,dusk,smoothstep(70.,520.,d)),max(1.,600.-d));
+      }`,
+    })
+  })
+  ocean.add(body)
+}
+
+export const metresPerUnit = 24
+
+// The forward lip is 6.518 units from the pivot. Depth changes without
+// altering scale. Ease gently into the rise and out again at the surface.
+export const turnPeriod = 300
+export function swim(model, eyePosition, stare, phase) {
+  const t = T.MathUtils.clamp((stare - 2.4) / 3.6, 0, 1)
+  const slowStart = t ** 1.36
+  const approach = slowStart * slowStart * (3 - 2 * slowStart)
+  const tilt = 1.04 + 0.098 * Math.sin(0.049 * phase)
+  const yaw = 1.05 + (phase * 2 * Math.PI) / turnPeriod
+  model.rotation.set(-Math.PI / 2 + tilt * (1 - approach), yaw, 0, 'YXZ')
+  model.position.set(
+    29 * Math.sin(phase * 0.036),
+    -232 + 3 * Math.cos(phase * 0.104),
+    -36 + 26 * Math.sin(phase * 0.032),
+  )
+  surfaceRotation.set(-Math.PI / 2, yaw, 0, 'YXZ')
+  target.copy(lip).multiplyScalar(-metresPerUnit).applyEuler(surfaceRotation)
+  target.x += eyePosition.x
+  target.z += eyePosition.z
+  model.position.lerp(target, approach)
+  // Keep the trailing arms close to their cruising angle as the head tips up.
+  return tilt * approach
+}
+
+export function renderOcean(renderer, camera, size, p, room, clock) {
+  // Room clocks restart at each entrance. Keep the swimming phase continuous.
+  const time = p.time + p.death
+  elapsed += Math.max(0, time - previous)
+  previous = time
+  clock.value = elapsed
+  eye.copy(camera)
+  eye.far = 2400
+  eye.near = 0.25
+  eye.position.x += origins[room][0]
+  eye.position.z += origins[room][1]
+  // The curved observation glass refracts the view below the rail.
+  if (p.ride && p.s > 41) eye.rotateX(-0.79)
+  eye.updateProjectionMatrix()
+  bend.value = swim(body, eye.position, p.stare, elapsed)
+  const alpha = renderer.getClearAlpha()
+  renderer.getClearColor(clear)
+  renderer.setClearColor(sea, 1)
+  hit.setSize(Math.ceil(size.x * 0.75), Math.ceil(size.y * 0.75))
+  renderer.setRenderTarget(hit)
+  renderer.render(ocean, eye)
+  renderer.setClearColor(clear, alpha)
+}

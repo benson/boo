@@ -72,10 +72,11 @@ export function wake(time) {
 function updateFloat(b, p, dt) {
   const on = p.grounded === b,
     t = p.time
-  const rock = max(wake(t), clamp((p.stare - 5.1) / 0.9, 0, 1))
+  // Keep the surface quiet until the final stare warning.
+  const rock = clamp((p.stare - 5.1) / 0.9, 0, 1)
   if (b.type === 'rope') {
     b.drop = clamp(b.drop + (on ? 1 : -1) * dt, 0, 0.2)
-    b.x = b.x0 + sin(t * 3 + b.s) * (0.022 + 0.26 * rock)
+    b.x = b.x0 + 0.005 * sin(t * 0.46 + b.s) + 0.26 * rock * sin(t * 3 + b.s)
     b.y = b.top - b.drop
     return
   }
@@ -87,7 +88,7 @@ function updateFloat(b, p, dt) {
     if (b.age < b.sinkDelay || b.away >= b.resurfaceDelay) b.age = 0
   }
   b.drop = clamp(b.drop + (b.age >= b.sinkDelay ? 1.65 : -1) * dt, 0, 1)
-  b.y = b.top + 0.035 * sin(3 * t + b.s) - b.drop
+  b.y = b.top + 0.006 * sin(0.46 * t + b.s) - b.drop
   const dx = on ? p.x - b.x : 0,
     ds = on ? p.s - b.s : 0
   const scale = b.type === 'noodle' ? 0 : 0.436 / max(1, hypot(dx, ds))

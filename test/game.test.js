@@ -36,7 +36,7 @@ test('Turnstiles – walk through gate and jump each gap', () => {
   for (const [i, x] of [0.3, 1.4, 0.4, -0.9, -1.5, -0.2].entries()) move(6.95 + i * 3.65, x, true)
   move(length + 2, 0, true)
 })
-test('Lap Pool – ten ropes, including the wake', () => {
+test('Lap Pool – ten ropes and nine transfers', () => {
   const { move, length } = route(2)
   move(3.8, -0.36)
   for (let i = 0; i < 10; i++) {
@@ -46,6 +46,25 @@ test('Lap Pool – ten ropes, including the wake', () => {
   }
   move(length + 2)
 })
+test('idle floats stay calm through the rumble and rock during the final warning', () => {
+  const p = player(0)
+  const rope = platform({ type: 'rope', w: 0.15, l: 8, top: 0.32 }, 0, 8)
+  const raft = platform({ type: 'raft', w: 1.8, l: 2, top: 0.33 }, 0, 12)
+  const sample = () => {
+    p.time = 9
+    tick(p, [rope, raft], 2, 30, new Set(), step)
+  }
+  sample()
+  assert.ok(Math.abs(rope.x) < 0.006)
+  assert.ok(Math.abs(raft.y - raft.top) < 0.007)
+  assert.equal(raft.roll, 0)
+  assert.equal(raft.tilt, 0)
+  p.stare = 5.9
+  sample()
+  assert.ok(Math.abs(rope.x) > 0.05)
+  assert.ok(Math.abs(raft.roll) > 0.001)
+})
+
 test('Kiddie Fountains – stairs, low drop, both rings, noodles and rafts', () => {
   const { move, length } = route(3)
   move(2.9)

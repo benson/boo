@@ -21,7 +21,20 @@ Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fa
 
 The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the architecture into UV1 and the fixtures, signs and flume per corner. Each hall embeds its lightmap, normal and caustic maps, and any moving props. Blender +Y becomes Three.js −Z. Platform dimensions and timings live in the GLB extras.
 
-A perspective pass records the first obstruction below the water. A second view from above controls how the passing body cuts off caustics. The water shader integrates light and suspended particles down the remaining column. Each hall gets a reflection probe. With reflections enabled, water and wet decks also get half-resolution planar reflections.
+## The shared ocean
+
+The browser draws one creature beneath all four halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
+
+To regenerate the normal map, Cycles portraits, browser mesh and scale views, run the following after building Turnstiles. The scale views use its unpacked shell in `art/turnstiles/build/`.
+
+```powershell
+python art/turnstiles/dermis.py
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py --
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- lod
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- scale
+```
+
+The sculpt and LOD sample the same anatomical sections. The browser version samples the same folds, battered mantle, arms and sucker rows at lower resolution. Add `draft` after `--` for low-sample renders in the build directory. Full-size renders go to `art/previews/leviathan/`.
 
 ## Verification and deployment
 

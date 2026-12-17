@@ -2,7 +2,7 @@
 
 import sys
 from collections import defaultdict
-from math import cos, exp, pi, radians, sin
+from math import cos, pi, radians, sin
 from pathlib import Path
 
 import bmesh
@@ -242,11 +242,6 @@ def hall():
     marker("wake_path_01", 0, 16, -7)
     marker("sfx_drip_03", 5, 6, 3)
     for sign in [-1, 1]:
-        wall(sign * 5.6, 16, -3.18, 11.2, 32, 0.36)
-        for x in [2.8, 5.6]:
-            box(sign * x, 16, -2.99, 0.2, 30, 0.028, "Lane")
-            for y in [1.5, 30.5]:
-                box(sign * x, y, -2.975, 1.3, 0.2, 0.024, "Lane")
         for y in [0, 32]:
             wall(sign * 6.6, y, 0.36, 9.2, 0.36, 7.3)
             wall(sign * 2.13, y + (-3 if not y else 3), 2.12, 0.26, 6, 3.5)
@@ -323,7 +318,7 @@ def hall():
 
 def deck(x, y, w, l, wet=False, island=False):
     collider(x, y, 0.5, w, l, "wet" if wet else "tile")
-    wall(x, y, 0.085, w - 0.06, l - 0.06, 0.61)
+    wall(x, y, 0.195, w - 0.06, l - 0.06, 0.39)
     wall(x, y, 0.405, w - 0.035, l - 0.035, 0.154, "Mortar" if island else "Porcelain")
     box(x, y, 0.265, w - 0.036, l - 0.036, 0.095, "Petrol" if wet else "Pink")
     # Individually fired tiles on the six landings, recessed into a grout bed.
@@ -372,42 +367,25 @@ def deck(x, y, w, l, wet=False, island=False):
                 3,
             )
     if island:
-        wall(x, y, -1.55, 0.84, 1, 2.92)
-        box(x, y, -0.33, 1.13, 1.28, 0.28, "Milk", 0.045)
+        wall(x, y, -1.45, 0.84, 1, 3.1)
         # Low, shielded spill onto the next jump face.
         area((x, y - 1.09, 0.11), 9, 1.35, 0.12, (0.23, 0.82, 1), (0, -1, -0.46))
         for t in [-1, 1]:
             box(x + t * 0.69, y - 0.987, 0.12, 0.21, 0.035, 0.046, "Blue")
-    else:
-        s = y + (l / 2 - 0.35) * (1 if y < 0 else -1)
-        box(x, s, 0.501, 3.72, 0.22, 0.008, "Rubber")
-        for j in range(106):
-            box(x + (j - 52.5) * 0.035, s, 0.505, 0.024, 0.216, 0.012, "Steel", 0.003)
 
 
 def fittings():
     for s in [3.1, 14.2, 26]:
         for y in (s - 0.32, s + 0.32):
-            path = [(7.2, y, -2), (7.2, y, 0.9)]
+            path = [(7.2, y, 0.01), (7.2, y, 0.9)]
             path += [
                 (7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)
             ]
             pipe(path + [(7.98, y, 0.35)], 0.044, axis=(0, 1, 0))
             rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
-        for i in range(7):
-            box(7.2, s, 0.34 - i * 0.32, 0.135, 0.64, 0.048, "Steel")
-        wall(8.35, s, 0.003, 1.24, 2.12, 0.72)
-        for d in [-1, 1]:
-            rod((8.77, s + 1.6 * d, -0.76), (8.66, s + 1.6 * d, -0.76), 0.24, "Steel", 24)
-            rod(
-                (8.67, s + 1.6 * d, -0.76),
-                (8.63, s + 1.6 * d, -0.76),
-                0.18,
-                "Blue" if d < 0 else "Steel",
-                24,
-            )
-            if d < 0:
-                area((8.55, s + 1.6 * d, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
+        box(7.2, s, 0.34, 0.135, 0.64, 0.048, "Steel")
+        wall(8.35, s, 0.18, 1.24, 2.12, 0.36)
+        area((8.55, s - 1.6, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
     # School pool pace clock, two hands and raised minute marks.
     for r, y, mat in [(0.98, 31.77, "Petrol"), (0.91, 31.68, "Chrome"), (0.88, 31.61, "Milk")]:
         rod((4.96, y, 2.22), (4.96, y - 0.12, 2.22), r, mat, 64)
@@ -428,11 +406,6 @@ def fittings():
             for a, b, mat in [(0, 1.21, "Ring"), (1.21, pi / 2, "Milk")]:
                 angles = [i * pi / 2 + a + (b - a) * k / 9 for k in range(10)]
                 pipe([(7.86, y + 0.37 * cos(t), 1.82 + 0.37 * sin(t)) for t in angles], 0.095, mat)
-    for x in [-4.6, 4.6]:
-        for y in [5, 16, 27]:
-            box(x, y, -2.99, 0.88, 2.7, 0.05, "Rubber")
-            for k in range(19):
-                box(x + (k - 9) * 0.046, y, -2.95, 0.026, 2.68, 0.046, "Steel")
     for i, x in enumerate([0.3, 1.4, 0.4, -0.9, -1.5, -0.2]):
         deck(x, 6.7 + 3.65 * i, 1.85, 2, i in (1, 4), True)
     deck(0, -1, 4, 10)
@@ -504,61 +477,6 @@ def entrance():
             rod(arm(0.88), arm(1.04), 0.041, "Petrol")
 
 
-def leviathan():
-    # The two ends stay in the deep. Concentrate cross sections near the
-    # exposed shoulders to keep the dorsal folds continuous in silhouette.
-    def frame(s):
-        x = 3.45 * sin(0.103 * s) + 0.93 * sin(0.198 * s + 0.5)
-        z = -11.4 + 0.48 * cos(s * 0.23) - 0.002 * max(abs(s) - 50, 0) ** 2
-        width = 5.85 + 0.86 * cos(s * 0.164) + 0.45 * sin(0.37 * s)
-        return x, z, width
-
-    def place(s, dx, dz):
-        x, z, _ = frame(s)
-        roll = 0.25 * sin(0.146 * s + 0.6)
-        return (x + dx * cos(roll) - dz * sin(roll), s, z + dz * cos(roll) + dx * sin(roll))
-
-    rings = []
-    stations = [*range(-140, -60, 4), *(i * 0.4 for i in range(-150, 151)), *range(64, 141, 4)]
-    for s in stations:
-        _, _, width = frame(s)
-        ring = []
-        for i in range(48):
-            a = (i - 24) * pi / 24
-            # Swept scutes break up the crown without giving it a face.
-            crest = 1.26 + 0.46 * sin(0.54 * s) + 0.28 * cos(1.1 * s) + 0.37 * sin(0.9 * s) ** 6
-            keel = crest * exp(-38 * a * a)
-            ribs = 0.43 * exp(-80 * (abs(a) - 0.52) ** 2) + 0.28 * exp(-96 * (abs(a) - 0.89) ** 2)
-            groove = 0.13 * cos(1.7 * s + 5 * abs(a)) * exp(-3 * (abs(a) - 0.8) ** 2)
-            r = 4.52 + 0.35 * cos(0.18 * s) + keel + ribs + groove
-            ring.append(place(s, (width + groove) * sin(a), r * cos(a)))
-        rings.append(ring)
-    strip(rings, "Bone", batch="Undertow")
-
-    # Paired swept wings grow from the flanks, then narrow into long,
-    # flexible streamers. Their bases overlap the body below the pleats.
-    for start in [-25, 3, 29]:
-        for side in [-1, 1]:
-            fin = []
-            for j in range(45):
-                t = j / 44
-                s = start - 21 * t**1.55
-                w = 0.014 + 3.5 * (1 - t) ** 1.85
-                reach = 3.8 + 9.8 * sin(1.93 * t) + 0.69 * sin(8 * t + side)
-                lift = 1.5 + 1.86 * sin(5 * t + side * 0.4) + 0.4 * sin(12 * t) - 7 * t**4
-                fin.append(
-                    [
-                        place(
-                            s + w * cos(a),
-                            side * (reach + 0.23 * cos(a)),
-                            lift + 0.42 * (1 - t) * cos(a) + (0.014 + w * 0.2) * sin(a),
-                        )
-                        for a in (i * pi / 6 for i in range(12))
-                    ]
-                )
-            strip(fin, "Bone", batch="Undertow")
-
-
 def assemble():
     groups = defaultdict(list)
     for (batch, radius, count), (vertices, faces, indices) in batches.items():
@@ -576,7 +494,7 @@ def assemble():
             )
         bm.normal_update()
         for f in bm.faces:
-            f.smooth = batch in ("Undertow", "Rope", "Raft", "Noodle", "Ring", "Spray", "Flume") or (
+            f.smooth = batch in ("Rope", "Raft", "Noodle", "Ring", "Spray", "Flume") or (
                 count > 1 and max(map(abs, f.normal)) < 0.999
             )
         uv = bm.loops.layers.uv.new("Surface")
@@ -608,7 +526,7 @@ def assemble():
     bpy.ops.object.convert(target="MESH")
     bpy.ops.object.join()
     bpy.context.object.name = "Wayfinding"
-    for name in ("Undertow", "Rope", "Raft", "Noodle", "Ring"):
+    for name in ("Rope", "Raft", "Noodle", "Ring"):
         if name in bpy.data.objects:
             bpy.data.objects[name].hide_render = True
 
@@ -619,13 +537,13 @@ def preview():
     bs.inputs["Transmission Weight"].default_value = 0.74
     bs.inputs["IOR"].default_value = 1.333
     normal = water.node_tree.nodes.new("ShaderNodeNormalMap")
-    normal.inputs["Strength"].default_value = 0.45
+    normal.inputs["Strength"].default_value = 0.03
     tex = texture(water.node_tree.nodes, "ripple0", True)
     water.node_tree.links.new(tex.outputs[0], normal.inputs[1])
     water.node_tree.links.new(normal.outputs[0], bs.inputs["Normal"])
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, pool_end / 2, -1.52))
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, pool_end / 2, 0))
     surface = bpy.context.object
-    surface.scale = (22, pool_end, 3.04)
+    surface.scale = (22, pool_end, 1)
     surface.data.materials.append(water)
     for uv in surface.data.uv_layers.active.data:
         uv.uv *= 31
@@ -676,7 +594,6 @@ else:
     import halls
 
     views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
-leviathan()
 assemble()
 if "--preview" in sys.argv:
     preview()
@@ -775,10 +692,14 @@ def export():
         export_image_format="NONE",
         export_vertex_color="ACTIVE",
     )
+    if room == 1:
+        # Uncompressed source for the offshore scale view.
+        (cache / "turnstiles.glb").write_bytes((cache / "shell.glb").read_bytes())
 
 
 if "--preview" not in sys.argv:
     bake_fixtures()
     bake()
-    preview()
+    if "--no-preview" not in sys.argv:
+        preview()
     export()

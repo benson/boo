@@ -1,5 +1,6 @@
 ﻿import * as T from 'three'
-import { passage, poolMaterial, puddles, uniforms } from './turnstiles.js'
+import { renderOcean, submerged } from './ocean.js'
+import { poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { clamp } from './game.js'
 
@@ -14,7 +15,6 @@ sun.position.set(4, 9, -3)
 const sky = new T.HemisphereLight(0xfff9ec, 0x8adad6, 0.48)
 scene.add(sun, sky)
 const time = { value: 0 },
-  darkness = { value: 0 },
   attack = { value: 0 }
 const hdr = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 })
 const environments = new Map()
@@ -37,7 +37,6 @@ Object.assign(mat.uniforms, {
   size,
   attack,
   reflectOn: reflect,
-  rise: { value: 0 },
   viewTex: { value: refract.texture },
   depthTex: { value: refract.depthTexture },
 })
@@ -59,7 +58,6 @@ const quad = new T.Mesh(
   new T.ShaderMaterial({
     uniforms: {
       time,
-      darkness,
       frame: { value: hdr.texture },
       toneMappingExposure: { value: 0.9 },
       size,
@@ -70,7 +68,7 @@ const quad = new T.Mesh(
     fragmentShader: `
     #include <tonemapping_pars_fragment>
     uniform sampler2D frame;
-    uniform float time,darkness,fade,sub;
+    uniform float time,fade,sub;
     uniform vec2 size;
     void main(){
       vec2 p=gl_FragCoord.xy/size-.5;
@@ -85,7 +83,7 @@ const quad = new T.Mesh(
         col+=clamp(halo-1.05,0.,4.)*.024;
       }
       col=ACESFilmicToneMapping(col);
-      col*=1.-d*(.52+darkness*1.45);
+      col*=1.-d*.52;
       col=mix(col,col*vec3(.04,.33,.4),sub);
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(col*(1.-fade),1.);
@@ -101,6 +99,7 @@ export function resize(half, reflections) {
   camera.updateProjectionMatrix()
   renderer.setSize(w, h, false)
   size.value.set(w, h)
+  uniforms.resolution.value.copy(size.value)
   for (const rt of [refract, hdr]) rt.setSize(w, h)
   water.getRenderTarget().setSize(Math.ceil(w / 2), Math.ceil(h / 2))
   reflect.value = reflections
@@ -108,8 +107,6 @@ export function resize(half, reflections) {
 
 export function draw(p, room) {
   time.value = p.time + p.death
-  darkness.value = clamp((p.stare - 2.4) / 2.7, 0, 1)
-  mat.uniforms.rise.value = clamp((p.stare - 5.1) / 0.9, 0, 1)
   attack.value = p.stare >= 6 ? Math.min(p.y + 2.2, p.death * 14) : 0
   const sub = clamp((p.death - 0.18) * 3, 0, 1)
   quad.material.uniforms.sub.value = sub
@@ -133,15 +130,19 @@ export function draw(p, room) {
     environments.set(room, rt.texture)
     scene.environment = rt.texture
   }
-  passage(renderer, camera, size.value, p, room, darkness.value)
+  renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
   puddles(renderer, scene, camera, size.value, reflect.value && !deep && p.y < 3.5)
   if (!deep && sub < 0.6) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = true
   }
+  // Keep the same animal visible through the plunge after an attack.
+  const skyColor = scene.background
+  if (sub >= 0.6) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
   renderer.render(scene, camera)
+  scene.background = skyColor
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
 }
