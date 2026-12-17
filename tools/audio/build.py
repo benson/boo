@@ -183,6 +183,18 @@ save('pump', norm(seamless(norm(pump[:n], rms=-20) + 0.7 * norm(fan[:n], rms=-20
 save('pipe', norm(seamless(filt(load('fs550919', 60, 34), 'high', 40), 30, 3), rms=-22))
 bank('clank', shots(filt(load('fs269694'), 'high', 50), 4, 1.6, gap=1.0, below=50), peak=-2)
 
+# Zone 3 and the ending --------------------------------------------------
+# Wave pool swell: dense rushing water, dulled, as a loop the game moves along
+# with the travelling crest.
+save('swell', norm(seamless(filt(filt(load('fs437017'), 'low', 1400), 'high', 60), 10.5, 2), rms=-18))
+# Wind off the open ocean for the Dry Room door: a big fan, heavily dulled,
+# its level breathing slowly the way gusts do.
+fan = filt(filt(load('fs453546', 0, 30), 'low', 700), 'high', 40)
+gust = 0.55 + 0.45 * np.sin(np.linspace(0, 2 * np.pi * 3, len(fan))) * np.sin(np.linspace(0, 2 * np.pi * 1.3, len(fan)) + 1)
+save('wind', norm(seamless(fan * gust, 27, 3), rms=-20))
+# Calm open-water waves breaking softly (lake shore recording).
+save('waves', norm(seamless(filt(load('fs528067'), 'high', 50), 18, 3), rms=-20))
+
 # Impulse responses -----------------------------------------------------
 # Measured early reflections (first 80 ms of a real concrete space) joined to
 # a decaying-noise tail whose reverb time per band matches a tiled hall:
