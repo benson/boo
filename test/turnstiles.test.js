@@ -1,5 +1,6 @@
 import { metresPerUnit, swim, turnPeriod } from '../src/ocean.js'
 import { Object3D, Vector3 } from 'three'
+import { MeshoptDecoder } from 'meshoptimizer'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -8,6 +9,50 @@ const props = [[], ['Rope'], ['Raft', 'Ring', 'Noodle', 'Spray'], ['Flume', 'Gla
 for (const n of [1, 2, 3, 4]) {
   const bytes = readFileSync(`public/assets/room${n}.glb`)
   const doc = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)))
+
+  test(`Room 1-${n} has no submerged landing or floor beneath the water`, async () => {
+    await MeshoptDecoder.ready
+    const bin = bytes.subarray(28 + bytes.readUInt32LE(12))
+    function decode(id) {
+      const accessor = doc.accessors[id]
+      const view = doc.bufferViews[accessor.bufferView].extensions.EXT_meshopt_compression
+      const { byteOffset, byteLength, byteStride, count, mode } = view
+      const data = new Uint8Array(count * byteStride)
+      MeshoptDecoder.decodeGltfBuffer(
+        data,
+        count,
+        byteStride,
+        bin.subarray(byteOffset, byteOffset + byteLength),
+        mode,
+      )
+      const Type = { 5126: Float32Array, 5125: Uint32Array, 5123: Uint16Array }[
+        accessor.componentType
+      ]
+      return new Type(data.buffer)
+    }
+
+    // The shell and fittings use world coordinates. Ignore the flume exit
+    // beyond the far wall and the downward-facing ends of the supports.
+    const end = n === 4 ? 43 : doc.nodes.find((o) => o.name === 'room').extras.length
+    const a = new Vector3(),
+      b = new Vector3(),
+      c = new Vector3()
+    for (const node of doc.nodes.filter((o) => ['Bath', 'Detail'].includes(o.name))) {
+      for (const { attributes, indices } of doc.meshes[node.mesh].primitives) {
+        if (doc.accessors[attributes.POSITION].min[1] >= 0) continue
+        const p = decode(attributes.POSITION),
+          ix = decode(indices)
+        for (let i = 0; i < ix.length; i += 3) {
+          a.fromArray(p, ix[i] * 3)
+          if (a.y >= -0.001 || -a.z > end) continue
+          b.fromArray(p, ix[i + 1] * 3)
+          c.fromArray(p, ix[i + 2] * 3)
+          const normal = b.sub(a).cross(c.sub(a))
+          assert.ok(normal.y <= 0.99 * normal.length(), `Submerged face at ${a.toArray()}`)
+        }
+      }
+    }
+  })
 
   test(`Room 1-${n} embeds its surface, lighting and water maps`, () => {
     assert.ok(bytes.length < 25_000_000)

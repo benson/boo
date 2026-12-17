@@ -23,7 +23,7 @@ The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the 
 
 ## The shared ocean
 
-The browser draws one creature beneath all four halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
+The browser draws one creature beneath all four halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
 
 To regenerate the normal map, Cycles portraits, browser mesh and scale views, run the following after building Turnstiles. The scale views use its unpacked shell in `art/turnstiles/build/`.
 

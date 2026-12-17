@@ -67,9 +67,9 @@ vec3 haze(vec3 endPoint){
        +mist(endPoint,vec3(2.392,3.53,-24.)));
 }
 vec2 ripple(vec2 p) {
-  vec2 a = texture2D(waveA,p*.19+clock*vec2(.004,.002)).rg;
-  vec2 b = texture2D(waveB,p.yx*.29-clock*vec2(.003,.005)).gr;
-  return a+b-1.;
+  vec2 a = texture2D(waveA,p*.082+clock*vec2(.00063,.00037)).rg;
+  vec2 b = texture2D(waveB,p.yx*.11-clock*vec2(.00035,.00052)).gr;
+  return (a+b-1.)*.19;
 }`
 
 function glaze(material, lightMap, corners) {
@@ -132,10 +132,10 @@ function glaze(material, lightMap, corners) {
         // Oblique projection keeps the moving highlights on vertical surfaces too.
         vec2 q=p+bathPoint.y*vec2(.74,.61);
         vec2 bend=ripple(q*.47);
-        float light=texture2D(focus,q*.171+bend*.086+clock*.003).r
-                   +texture2D(focus,q.yx*.218-bend*.052-clock*.004).r;
+        float light=texture2D(focus,q*.171+bend*.057+clock*.00045).r
+                   +texture2D(focus,q.yx*.218-bend*.04-clock*.00055).r;
         float wet=1.-smoothstep(-.15,1.25,bathPoint.y);
-        outgoingLight+=vec3(.053,.17,.14)*max(light-.32,0.)*wet*clamp(length(outgoingLight)*3.,.12,1.);
+        outgoingLight+=vec3(.026,.082,.07)*max(light-.32,0.)*wet*clamp(length(outgoingLight)*3.,.12,1.);
         outgoingLight*=mix(vec3(1.),vec3(.24,.85,.82),wet*.53);
       }
       if(abs(bathPoint.y-.5)<.024){
@@ -175,7 +175,7 @@ vec3 hash3(vec3 p) {
 // Store distance subtracted from 600 m. Clear texels (alpha 1) then
 // recede into the deep when filtered instead of producing a near halo.
 vec4 obstruction(vec2 uv){
-  float depth=600.-textureLod(submerged,uv,4.).a;
+  float depth=600.-textureLod(submerged,uv,5.).a;
   float blur=.4+5.65*smoothstep(30.,210.,depth);
   vec4 form=textureLod(submerged,uv,blur);
   form.a=600.-form.a;
@@ -190,42 +190,49 @@ vec3 scatter(vec3 origin,vec3 ray,float distanceToBody,bool windowView,vec2 uv){
     textureLod(submerged,uv+stepUV.xy,5.).a-textureLod(submerged,uv-stepUV.xy,5.).a,
     textureLod(submerged,uv+stepUV.yx,5.).a-textureLod(submerged,uv-stepUV.yx,5.).a);
   float pressure=exp(-hit*.006);
+  // The darkest part of a shaft is over the mass. Some of the lost
+  // light scatters into adjacent, unobstructed columns.
+  float openSea=smoothstep(140.,460.,hit);
+  float fringe=length(gradient)/(80.+length(gradient))*openSea;
+  float scatterGain=mix(.66,1.16,openSea)+.18*fringe;
   vec2 outward=pressure*(-gradient/(60.+length(gradient))+.62*(uv-.5));
   // Unproject the screen gradient and sample upstream in world space.
   vec3 flow=vec3(outward,0.)*mat3(viewMatrix);
   vec3 sum=vec3(0.);
   float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
-  vec3 loss=windowView?vec3(.024,.011,.008):vec3(.023,.0085,.0067);
-  for(int i=0;i<28;i++){
-    float u=(float(i)+.45+.1*jitter)/28.;
+  vec3 loss=windowView?vec3(.024,.011,.008):vec3(.024,.0096,.0072);
+  const int steps=44;
+  for(int i=0;i<steps;i++){
+    float u=(float(i)+.395+.21*jitter)/float(steps);
     float t=310.*u*u;
     if(t>hit+15.) break;
-    float dt=620.*u/28.;
+    float dt=620.*u/float(steps);
     vec3 v=origin+ray*t;
     vec2 light=v.xz-vec2(.34,-.21)*v.y;
     float wake=smoothstep(.08,.94,t/max(hit,1.));
     light-=(flow.xz-vec2(.34,-.21)*flow.y)*(1.+13.*wake);
     float bend=textureLod(waveA,light*.004+clock*.0008,2.).r;
-    float slot=abs(fract(light.x*.023+.24*bend)-.5);
-    float beam=exp(-slot*slot*67.);
-    float lens=textureLod(focus,light*vec2(.006,.003)+clock*.0007,1.7).r;
-    float filaments=.58+.42*cos(47.*slot+5.*bend);
-    float shafts=beam*filaments*(.24+lens*2.1);
+    float slot=abs(fract(.02*light.x+.002*light.y+.18*bend+.055*sin(light.y*.072))-.5);
+    float beam=exp(-slot*slot*59.);
+    float lens=textureLod(focus,light*vec2(.005,.003)+clock*.00046,1.9).r;
+    float filaments=.63+.37*cos(41.*slot+6.*bend);
+    float shafts=beam*filaments*(.27+lens*2.38);
     float unblocked=1.-smoothstep(hit-dt,hit+dt,t);
     // More absorption in the penumbra, and complete occlusion at the hide.
-    float penumbra=1.-.83*smoothstep(.02,1.,t/hit);
-    vec3 layer=origin+ray*(310.*pow((float(i)+.5)/28.,2.));
+    float penumbra=1.-.94*smoothstep(.03,.81,t/hit);
+    vec3 layer=origin+ray*(310.*pow((float(i)+.5)/float(steps),2.));
     vec2 sheet=(windowView?layer.xy:layer.xz)*.14;
     sheet+=vec2(.009,-.012)*clock+.074*sin(sheet.yx+clock*.18);
     sheet-=(windowView?flow.xy:flow.xz)*(.39+2.*wake);
     vec3 seed=hash3(vec3(floor(sheet),float(i)));
     float r=length(fract(sheet)-(.08+.84*seed.xy));
     float size=.005+.00023*t;
-    float mote=(1.-smoothstep(size*.12,size,r))*step(.28,seed.z);
+    float mote=(1.-smoothstep(size*.12,size,r))*step(.53,seed.z);
     vec3 trans=exp(-loss*t);
-    sum+=unblocked*trans*penumbra*((.00057+.0063*shafts)*dt+mote*(.18+1.43*shafts));
+    float scatterLight=(.00032+.0078*shafts)*scatterGain;
+    sum+=unblocked*trans*penumbra*(scatterLight*dt+mote*(.18+1.86*shafts));
   }
-  return sum*(windowView?vec3(.074,.47,.8):vec3(.28,1.08,1.05));
+  return sum*(windowView?vec3(.074,.47,.8):vec3(.21,.99,1.13));
 }`
 
 function observationWindow() {
@@ -372,19 +379,27 @@ export function poolMaterial(base) {
         offset=vec2(0.);
         depth=linearZ(texture2D(depthTex,uv).r)-surface;
       }
-      vec3 bed=texture2D(viewTex,uv+offset).rgb;
+      vec3 structure=texture2D(viewTex,uv+offset).rgb;
       // No pool bed. Only actual structure intersecting the refracted
       // ray (a pier, the rim, a toy) can interrupt the ocean view.
       vec4 form=obstruction(uv+offset);
       float hit=form.a;
-      vec3 ocean=form.rgb;
-      vec3 ray=-eye;
-      vec3 shafts=scatter(wp,ray,hit,false,uv+offset);
-      vec3 trans=exp(-max(depth,0.)*vec3(1.36,.85,.87));
-      vec3 pool=mix(ocean+.72*shafts,bed,trans);
-      vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.077).rgb : vec3(.24,.47,.49);
-      float fresnel=pow(1.-clamp(dot(eye,normalize(vec3(n.x,1.,n.y))),0.,1.),4.);
-      pool=mix(pool,reflected,(.021+.84*fresnel));
+      vec3 ocean=form.rgb*mix(vec3(1.),vec3(.36,.48,.64),smoothstep(24.,130.,hit));
+      vec3 shafts=scatter(wp,-eye,hit,false,uv+offset);
+      // Fade the short piers and walls before their cut ends. A miss
+      // samples only open water, regardless of the hall background.
+      float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
+      float below=path*abs(eye.y);
+      vec3 trans=exp(-path*vec3(1.38,.85,.87))*(1.-smoothstep(.45,2.45,below));
+      vec3 pool=mix(ocean+.78*shafts,structure,trans);
+      // The ceiling banks look like lane markings in a downward view.
+      // Keep the mirror at grazing angles, with clear transmission below.
+      float facing=clamp(dot(eye,normalize(vec3(n.x,1.,n.y))),0.,1.);
+      float mirror=(1.-smoothstep(.18,.5,facing))*pow(1.-facing,3.6);
+      if(mirror>0.){
+        vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.055).rgb : vec3(.24,.47,.49);
+        pool=mix(pool,reflected,mirror);
+      }
       for(int i=0;i<toyCount;i++){
         vec4 toy=toys[i];
         vec2 delta=abs(p-toy.xy);

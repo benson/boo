@@ -318,7 +318,7 @@ def hall():
 
 def deck(x, y, w, l, wet=False, island=False):
     collider(x, y, 0.5, w, l, "wet" if wet else "tile")
-    wall(x, y, 0.085, w - 0.06, l - 0.06, 0.61)
+    wall(x, y, 0.195, w - 0.06, l - 0.06, 0.39)
     wall(x, y, 0.405, w - 0.035, l - 0.035, 0.154, "Mortar" if island else "Porcelain")
     box(x, y, 0.265, w - 0.036, l - 0.036, 0.095, "Petrol" if wet else "Pink")
     # Individually fired tiles on the six landings, recessed into a grout bed.
@@ -367,42 +367,25 @@ def deck(x, y, w, l, wet=False, island=False):
                 3,
             )
     if island:
-        wall(x, y, -1.55, 0.84, 1, 2.92)
-        box(x, y, -0.33, 1.13, 1.28, 0.28, "Milk", 0.045)
+        wall(x, y, -1.45, 0.84, 1, 3.1)
         # Low, shielded spill onto the next jump face.
         area((x, y - 1.09, 0.11), 9, 1.35, 0.12, (0.23, 0.82, 1), (0, -1, -0.46))
         for t in [-1, 1]:
             box(x + t * 0.69, y - 0.987, 0.12, 0.21, 0.035, 0.046, "Blue")
-    else:
-        s = y + (l / 2 - 0.35) * (1 if y < 0 else -1)
-        box(x, s, 0.501, 3.72, 0.22, 0.008, "Rubber")
-        for j in range(106):
-            box(x + (j - 52.5) * 0.035, s, 0.505, 0.024, 0.216, 0.012, "Steel", 0.003)
 
 
 def fittings():
     for s in [3.1, 14.2, 26]:
         for y in (s - 0.32, s + 0.32):
-            path = [(7.2, y, -2), (7.2, y, 0.9)]
+            path = [(7.2, y, 0.01), (7.2, y, 0.9)]
             path += [
                 (7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)
             ]
             pipe(path + [(7.98, y, 0.35)], 0.044, axis=(0, 1, 0))
             rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
-        for i in range(7):
-            box(7.2, s, 0.34 - i * 0.32, 0.135, 0.64, 0.048, "Steel")
-        wall(8.35, s, 0.003, 1.24, 2.12, 0.72)
-        for d in [-1, 1]:
-            rod((8.77, s + 1.6 * d, -0.76), (8.66, s + 1.6 * d, -0.76), 0.24, "Steel", 24)
-            rod(
-                (8.67, s + 1.6 * d, -0.76),
-                (8.63, s + 1.6 * d, -0.76),
-                0.18,
-                "Blue" if d < 0 else "Steel",
-                24,
-            )
-            if d < 0:
-                area((8.55, s + 1.6 * d, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
+        box(7.2, s, 0.34, 0.135, 0.64, 0.048, "Steel")
+        wall(8.35, s, 0.18, 1.24, 2.12, 0.36)
+        area((8.55, s - 1.6, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
     # School pool pace clock, two hands and raised minute marks.
     for r, y, mat in [(0.98, 31.77, "Petrol"), (0.91, 31.68, "Chrome"), (0.88, 31.61, "Milk")]:
         rod((4.96, y, 2.22), (4.96, y - 0.12, 2.22), r, mat, 64)
@@ -554,13 +537,13 @@ def preview():
     bs.inputs["Transmission Weight"].default_value = 0.74
     bs.inputs["IOR"].default_value = 1.333
     normal = water.node_tree.nodes.new("ShaderNodeNormalMap")
-    normal.inputs["Strength"].default_value = 0.45
+    normal.inputs["Strength"].default_value = 0.03
     tex = texture(water.node_tree.nodes, "ripple0", True)
     water.node_tree.links.new(tex.outputs[0], normal.inputs[1])
     water.node_tree.links.new(normal.outputs[0], bs.inputs["Normal"])
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, pool_end / 2, -1.52))
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, pool_end / 2, 0))
     surface = bpy.context.object
-    surface.scale = (22, pool_end, 3.04)
+    surface.scale = (22, pool_end, 1)
     surface.data.materials.append(water)
     for uv in surface.data.uv_layers.active.data:
         uv.uv *= 31

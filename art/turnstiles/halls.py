@@ -117,9 +117,6 @@ def basin(h, bays, accent):
                 box(8.6 * d, y, h - 1.94, 0.4, pitch - 0.8, 0.095, "Milk")
                 for j in [-1, 0, 1]:
                     box(8.64 * d, y + j * pitch * 0.22, h - 1.34, 0.1, 0.075, 1.18, "Milk")
-            if i % 2 == 0:
-                rod((8.85 * d, y, -0.71), (8.58 * d, y, -0.71), 0.28, "Chrome", 20)
-                rod((8.62 * d, y, -0.71), (8.56 * d, y, -0.71), 0.21, "Blue", 20)
     for i in range(bays):
         y = (i + 0.5) * pitch
         wall(0, y - pitch / 2, h - 0.17, 18, 0.32, 0.38, "Terrazzo")
@@ -281,8 +278,7 @@ def fountain(x, y, h, mat):
         x,
         y,
         [
-            (0.52, -3),
-            (0.52, -0.21),
+            (0.52, 0),
             (0.46, 0.09),
             (0.26, 0.21),
             (0.18, 0.52),
@@ -330,7 +326,7 @@ def fountain(x, y, h, mat):
                     (
                         x + d * cos(a) + jet * cos(b),
                         y + d * sin(a) + jet * sin(b),
-                        h - 0.12 - (h + 0.03) * t**1.5,
+                        (h - 0.12) * (1 - t**1.5),
                     )
                     for b in (j * TAU / 5 for j in range(5))
                 ]
@@ -367,7 +363,7 @@ def fountains():
                     for a in (k * pi / 24 for k in range(25))
                 ]
                 pipe(
-                    [(d * 5.6 + 1.29, y + 0.48 * j, -3), *path, (d * 5.6 - 1.29, y + 0.48 * j, -3)],
+                    [(d * 5.6 + 1.29, y + 0.48 * j, 0), *path, (d * 5.6 - 1.29, y + 0.48 * j, 0)],
                     0.105,
                     mat,
                     12,
