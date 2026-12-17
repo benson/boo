@@ -28,15 +28,28 @@ export const bank = {
   squeak: n('squeak', 4),
   knock: n('knock', 3),
   splash: n('splash', 2),
+  clank: n('clank', 4),
 }
 
-const loopsUsed = ['tone-hall', 'hvac', 'deep', 'underwater', 'slide', 'roar', 'breath', 'breath-fast']
+const loopsUsed = ['buzz', 'pump', 'pipe', 'tone-hall', 'hvac', 'deep', 'underwater', 'slide', 'roar', 'breath', 'breath-fast']
 bank.all = [...new Set([...Object.values(bank).flatMap((v) => (Array.isArray(v) ? v : Object.values(v).flat())), ...loopsUsed])]
 
-// Per-room acoustics and levels (dB). Each room is a tiled hall of its own size.
+// Per-room acoustics and levels (dB). Zone 1 rooms are tiled halls of
+// different sizes; Zone 2 is the plant: concrete tunnels, tube lights, pumps.
+// buzz/pump/pipe are optional machinery beds; paUnder puts the PA speaker
+// under the water.
+const lido = { tone: -21.5, hvac: -24, lap: -23, dripEvery: 2.2 }
+const plant = { tone: -25, hvac: -30, lap: -24, dripEvery: 1.6, buzz: -24, pipe: -30, pump: -32 }
 export const rooms = {
-  1: { ir: 'hall', tone: -21.5, hvac: -24, lap: -23, deep: -34, dripEvery: 2.2, length: 32 },
-  2: { ir: 'hall-long', tone: -21.5, hvac: -26, lap: -22, deep: -32, dripEvery: 2.6, length: 107 },
-  3: { ir: 'hall', tone: -22.5, hvac: -24, lap: -22, deep: -32, dripEvery: 1.8, length: 51 },
-  4: { ir: 'tower', tone: -21.5, hvac: -26, lap: -23, deep: -30, dripEvery: 2.4, length: 72 },
+  1: { ...lido, ir: 'hall', deep: -34 },
+  2: { ...lido, ir: 'hall-long', tone: -21.5, hvac: -26, lap: -22, deep: -32, dripEvery: 2.6 },
+  3: { ...lido, ir: 'hall', tone: -22.5, lap: -22, deep: -32, dripEvery: 1.8 },
+  4: { ...lido, ir: 'tower', hvac: -26, deep: -30, dripEvery: 2.4 },
+  5: { ...plant, ir: 'tunnel', deep: -30, paUnder: true },
+  6: { ...plant, ir: 'hall-long', deep: -29, pump: -20, buzz: -28 },
+  7: { ...plant, ir: 'lockers', deep: -29, pipe: -34, dripEvery: 1.2 },
+  8: { ...plant, ir: 'shaft', deep: -26, buzz: -30, pipe: null, lap: -20, dripEvery: 1.4 },
+  // Rooms without their own entry yet (new zones) borrow a dim, deep hall.
+  default: { ...lido, ir: 'hall', deep: -26, tone: -26 },
 }
+export const roomSpec = (n) => rooms[n] || rooms.default

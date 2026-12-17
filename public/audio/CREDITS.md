@@ -13,11 +13,15 @@ Most are CC0 or public domain and need no credit; they are listed anyway so each
 | West Pacific blue whale call (10x speed) (below) | NOAA PMEL Acoustics Program | Public domain (US Gov, NOAA PMEL) | https://www.pmel.noaa.gov/acoustics/whales/sounds/whalewav/wblue26s10x.wav |
 | NERVOUS BREATHING.wav (breath) | ThatMisfit | CC0 1.0 | https://freesound.org/people/ThatMisfit/sounds/388773/ |
 | quiet respiration woman.wav (breath) | dynamique | CC0 1.0 | https://freesound.org/people/dynamique/sounds/554735/ |
+| neon tube fluorescent light hum cu2.flac (buzz) | kyles | CC0 1.0 | https://freesound.org/people/kyles/sounds/454098/ |
 | Water_dripping_echoing.wav (drips) | deleted_user_2104797 | CC0 1.0 | https://freesound.org/people/deleted_user_2104797/sounds/166326/ |
 | Drops in the small cave (drips) | Selector | CC0 1.0 | https://freesound.org/people/Selector/sounds/402929/ |
+| Concrete Tunnel 05 (ir) | recordinghopkins | CC BY 4.0 | https://freesound.org/people/recordinghopkins/sounds/175363/ |
 | Large Stairwell IR (ir) | LewisEmmott5 | CC0 1.0 | https://freesound.org/people/LewisEmmott5/sounds/732025/ |
+| Small Corridor IR (ir) | LewisEmmott5 | CC0 1.0 | https://freesound.org/people/LewisEmmott5/sounds/732030/ |
 | 4.1s Long Parking Garage IR Reverb (ir) | djericmark | CC0 1.0 | https://freesound.org/people/djericmark/sounds/732457/ |
 | Popping a Balloon in one of the biggest parking halls of Finland (IR / Impulse Response, 32FP 192kHz) (ir) | modusmogulus | CC0 1.0 | https://freesound.org/people/modusmogulus/sounds/843277/ |
+| Balloon Pop, 300m Long Steel Tunnel (192khz IR Sample / Impulse Response) (ir) | modusmogulus | CC0 1.0 | https://freesound.org/people/modusmogulus/sounds/846029/ |
 | nose-breathing.aif (landing) | Simsym23 | CC0 1.0 | https://freesound.org/people/Simsym23/sounds/251225/ |
 | Cloth Rustle 2.wav (landing) | zazz.sound.design | CC0 1.0 | https://freesound.org/people/zazz.sound.design/sounds/435290/ |
 | FX salto-descalzo-baldosa G4.wav (landing) | eldiariosonoro_ | CC BY 4.0 | https://freesound.org/people/eldiariosonoro_/sounds/540591/ |
@@ -27,15 +31,18 @@ Most are CC0 or public domain and need no credit; they are listed anyway so each
 | London Gatwick Airport Boarding Call PA Announcements and Ambience (pa) | Liam125 | CC0 1.0 | https://freesound.org/people/Liam125/sounds/159719/ |
 | Store Public Addess Chimes2.wav (pa) | nigelcoop | CC0 1.0 | https://freesound.org/people/nigelcoop/sounds/238428/ |
 | hamp rope creaks (platforms) | 6polnic | CC0 1.0 | https://freesound.org/people/6polnic/sounds/231438/ |
+| Metal,Ladder,Clank,Hit,Clatter,Great,Hall.wav (platforms) | jaimage | CC0 1.0 | https://freesound.org/people/jaimage/sounds/269694/ |
 | metal ladder rungs soft.wav (platforms) | alec_mackay | CC0 1.0 | https://freesound.org/people/alec_mackay/sounds/463659/ |
-| air_mattress_steps_creaky.wav (platforms) | j1987 | CC0 1.0 | https://freesound.org/people/j1987/sounds/532128/ |
 | air_mattress_squeeze.wav (platforms) | j1987 | CC0 1.0 | https://freesound.org/people/j1987/sounds/532129/ |
 | air_mattress_bump.wav (platforms) | j1987 | CC0 1.0 | https://freesound.org/people/j1987/sounds/532130/ |
 | air_mattress_steps_wet.wav (platforms) | j1987 | CC0 1.0 | https://freesound.org/people/j1987/sounds/532133/ |
 | Hitting a foam board 04 Single Shot (platforms) | velcronator | CC0 1.0 | https://freesound.org/people/velcronator/sounds/733136/ |
+| room tone large industrial ventilation fan like inflated building.flac (roomtone) | kyles | CC0 1.0 | https://freesound.org/people/kyles/sounds/453546/ |
 | Ambience: Deep Ventilation Hum (roomtone) | Sheyvan | CC0 1.0 | https://freesound.org/people/Sheyvan/sounds/524286/ |
 | Empty swimming pool. Ambient. Water (roomtone) | ReflektWave | CC0 1.0 | https://freesound.org/people/ReflektWave/sounds/832010/ |
-| Water Pipe Flow 210914-006.wav (slide) | JackRabbott | CC0 1.0 | https://freesound.org/people/JackRabbott/sounds/700254/ |
+| Indoor Public Pool Roomtone (roomtone) | Gokiaranger | CC0 1.0 | https://freesound.org/people/Gokiaranger/sounds/884106/ |
+| WATERFALL - 5 (slide) | SamuelGremaud | CC0 1.0 | https://freesound.org/people/SamuelGremaud/sounds/437017/ |
+| FXSaSc Water Inside Pipe Tube Rushing Dripping Greece 12 (slide) | Profispiesser | CC0 1.0 | https://freesound.org/people/Profispiesser/sounds/550919/ |
 | jump-into-water-02.flac (splash) | yurkobb | CC0 1.0 | https://freesound.org/people/yurkobb/sounds/280220/ |
 | 5 meters dive.wav (splash) | bruno.auzet | CC0 1.0 | https://freesound.org/people/bruno.auzet/sounds/529794/ |
 | water movement body step out of pool splash drips.flac (splash) | kyles | CC0 1.0 | https://freesound.org/people/kyles/sounds/637948/ |

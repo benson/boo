@@ -14,6 +14,7 @@ const scenarios = {
   ],
   idle1: [[['wait', 60]], 60],
   pa1: [[['wait', 100]], 100],
+  idle: [[['walk', 2], ['wait', 30]], 30],
   // Room 4: chairs, the ladder, then the slide down through the glass.
   run4: [[['walk', 5.2], ['jump', 9.2, 0.65], ['jump', 13.2], ['jump', 17], ['wait', 1], ['ride'], ['wait', 20]], 32],
   // Room 2: along the lane ropes (creeping on them, jumping between).
