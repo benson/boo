@@ -1,12 +1,14 @@
 ﻿# boo · Lido
 
-A desktop first-person platformer through four flooded halls. Use Node 22.12+ and a WebGL 2 browser.
+A desktop first-person platformer through eight flooded halls. Use Node 22.12+ and a WebGL 2 browser.
 
 ```sh
 npm install && npm run dev
 ```
 
-Open the printed **/boo/** URL and click Enter Lido for mouse capture. WASD moves, the mouse looks, Space jumps, Shift slows movement and Esc pauses. Walk into ladders to climb and steer with A/D in the slide. The towel saves CP1 locally. New game clears the save and chalk tally.
+Open the printed **/boo/** URL and click Enter Lido for mouse capture. WASD moves, the mouse looks, Space jumps, Shift slows movement and Esc pauses. Walk into ladders to climb and steer with A/D in the slide. Walking onto the towel saves the zone checkpoint locally. New game clears both saves and chalk tallies.
+
+Open `/boo/?room=2` to start Plant or use a full room id like `?room=2-3`. During play, use `[` and `]` to cycle through rooms. Press L or Esc for the numbered room list.
 
 ## Rebuild the models
 
@@ -17,13 +19,13 @@ python -m pip install numpy pillow
 python art/lido.py
 ```
 
-Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fast lighting check, run `python art/turnstiles/build.py 3 --preview`. Append `--reuse` if the common maps already exist under `art/turnstiles/build/`. Blender runs in background mode. Full builds write Meshopt GLBs to `public/assets/` and 1080p Cycles images to `art/previews/zone1-hifi/`.
+Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fast lighting check, run `python art/turnstiles/build.py 3 --preview`. Append `--reuse` if the common maps already exist under `art/turnstiles/build/`. Blender runs in background mode. Full builds write Meshopt GLBs to `public/assets/`. Zone 1 builds also render Cycles previews. To rebuild Plant only, use `python art/lido.py 5 6 7 8`. Plant reuses the Blender kit builders in `art/kit/`. The swimmer is loaded directly from `public/kit/`. See [the kit guide](art/kit/README.md) to rebuild it.
 
 The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the architecture into UV1 and the fixtures, signs and flume per corner. Each hall embeds its lightmap, normal and caustic maps, and any moving props. Blender +Y becomes Three.js −Z. Platform dimensions and timings live in the GLB extras.
 
 ## The shared ocean
 
-The browser draws one creature beneath all four halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
+The browser draws one creature beneath all eight halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
 
 To regenerate the normal map, Cycles portraits, browser mesh and scale views, run the following after building Turnstiles. The scale views use its unpacked shell in `art/turnstiles/build/`.
 
@@ -44,4 +46,4 @@ Select GitHub Actions as the repository's Pages source before deployment. The Pa
 
 ## Scope
 
-Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. It ends at the entrance to Plant. Zones 2–3 and the ending remain unbuilt. At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning, cross-browser performance checks and recorded audio remain open.
+Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. The flume leads to CP2 at Filter Gallery. Balance across pipes and leave the yellow grilles promptly. Ride each Pump Hall circuit to the next landing. Cross the benches, lockers and shower dividers in Changing Rooms, then descend the Drain Shaft to the Deep End entrance. Zone 3 and the ending remain unbuilt. At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning, cross-browser performance checks and recorded audio remain open.

@@ -29,6 +29,17 @@ export function player(s = -4) {
   }
 }
 
+export function spawn(n) {
+  const p = player(n === 1 ? -4 : -2)
+  if (n === 8) Object.assign(p, { y: 12.1, s: 2.55, yaw: -1.76, pitch: -0.27 })
+  return p
+}
+
+export function atExit(p, n, length) {
+  if (n === 8) return p.s < -1 && p.grounded?.type === 'threshold' && p.y < 1
+  return p.s >= length + (p.ride ? 0 : 2)
+}
+
 export function gazeRate(samples, watching) {
   if (!samples[12 * 4]) return 0
   let coverage = 0
@@ -36,8 +47,10 @@ export function gazeRate(samples, watching) {
   return (coverage / (25 * 255)) * (watching ? 1.75 : 1)
 }
 
-export function stare(p, rate, dt) {
-  p.stare = clamp(p.stare + dt * (rate || -0.25), 0, 6)
+export function stare(p, rate, dt, room = 1) {
+  // Keep effects and sound on the original six-unit scale.
+  const limit = room >= 5 ? 4 : 6
+  p.stare = clamp(p.stare + (dt * (rate || -0.25) * 6) / limit, 0, 6)
   if (p.stare >= 6) p.death = 0.001
 }
 
@@ -47,6 +60,7 @@ export function platform(data, x, s) {
     x,
     s,
     x0: x,
+    s0: s,
     y: data.top,
     age: 0,
     away: 0,
@@ -59,8 +73,9 @@ export function platform(data, x, s) {
 
 // Closest point on a rectangular footprint or annulus to the capsule axis.
 function overlaps(b, x, s) {
-  const dx = abs(b.x - x),
-    ds = abs(b.s - s)
+  const a = b.angle || 0
+  const dx = abs((b.x - x) * cos(a) + (b.s - s) * sin(a))
+  const ds = abs((b.s - s) * cos(a) - (b.x - x) * sin(a))
   if (b.type === 'ring') {
     const r = hypot(dx, ds)
     return r <= 0.99 + radius && r >= 0.37 - radius
@@ -104,6 +119,37 @@ function updateFloat(b, p, dt) {
   b.tilt += (ds * scale + rock * 0.12 * cos(4 * t) - b.tilt) * follow
 }
 
+// Integrate a smooth slowdown into a three-second stall at the passing wake.
+export function pumpClock(t) {
+  const ease = (u) => {
+    const x = clamp(u, 0, 1)
+    return x * x * x * (1 - x / 2) + Math.max(0, u - 1)
+  }
+  return t - ease(t - 7) + ease(t - 11)
+}
+
+export function machinery(b, p, dt) {
+  const on = p.grounded === b
+  if (b.type === 'pad') {
+    const a = pumpClock(p.time) * 0.72 + b.phase
+    const x = 2.12 * sin(a),
+      s = b.s0 - 3.1 * cos(a)
+    if (on) {
+      p.x += x - b.x
+      p.s += s - b.s
+    }
+    b.x = x
+    b.s = s
+    b.y = b.top + 0.025 * sin(2 * a) + 0.09 * clamp((p.stare - 5.1) / 0.9, 0, 1) * sin(4 * p.time)
+  } else if (b.type === 'grille') {
+    if (on || b.age) b.age += dt
+    b.drop = clamp((b.age - 0.72) * 2.2, 0, 1.34)
+    b.y = b.top - b.drop
+  } else if (b.type === 'bank') {
+    b.roll += ((on ? clamp((b.x - p.x) * 0.53, -0.36, 0.36) : 0) - b.roll) * (1 - Math.exp(-5 * dt))
+  }
+}
+
 function balance(p, b, side, moving, slow, dt) {
   if (!b || b.w >= 0.4) {
     p.sway *= Math.exp(-8 * dt)
@@ -135,7 +181,10 @@ export function tick(p, blocks, room, length, keys, dt) {
     p.sway = -p.x
     return
   }
-  for (const b of blocks) if (b.floating) updateFloat(b, p, dt)
+  for (const b of blocks) {
+    if (b.floating) updateFloat(b, p, dt)
+    else if (room >= 5) machinery(b, p, dt)
+  }
   if (p.ladder) {
     const b = p.ladder
     p.y += dt * 2.4
@@ -173,8 +222,19 @@ export function tick(p, blocks, room, length, keys, dt) {
     oldS = p.s
   p.x += vx * dt
   p.s = max(-5.5, p.s + vs * dt)
-  if (p.s < 0.5 || p.s > length - 0.5) p.x = clamp(p.x, -1.6, 1.6)
-  p.x = clamp(p.x, -6.3, 7.6)
+  if (room === 8) {
+    if (p.s < 2 && abs(p.x) < 2.35 && (p.y >= 11.76 || p.y < 3.6)) {
+      p.x = clamp(p.x, -2.04, 2.04)
+      p.s = max(-4.55, p.s)
+    } else {
+      const scale = 14.59 / max(14.59, hypot(p.x, p.s - 16))
+      p.x *= scale
+      p.s = 16 + (p.s - 16) * scale
+    }
+  } else {
+    if (p.s < 0.5 || p.s > length - 0.5) p.x = clamp(p.x, -1.6, 1.6)
+    p.x = clamp(p.x, -6.3, 7.6)
+  }
   for (const b of blocks) {
     if (!overlaps(b, p.x, p.s)) continue
     if (
@@ -191,6 +251,7 @@ export function tick(p, blocks, room, length, keys, dt) {
     }
     if (
       !b.floating &&
+      b !== p.grounded &&
       !['seat', 'ladder'].includes(b.type) &&
       b.top > p.y + 0.04 &&
       p.y + 1.8 > b.top - 0.6
@@ -213,11 +274,19 @@ export function tick(p, blocks, room, length, keys, dt) {
   for (const b of blocks) {
     if (!overlaps(b, p.x, p.s)) continue
     const h = height(b, p)
-    if (h > top && (p.grounded === b || (before >= h - 0.001 && p.y <= h && p.vy <= 0))) {
+    if (
+      h > top &&
+      (p.grounded === b ||
+        (p.grounded && (b.type === 'towel' || b.type === 'beam') && abs(before - h) < 0.04) ||
+        (before >= h - 0.001 && p.y <= h && p.vy <= 0))
+    ) {
       support = b
       top = h
     }
   }
+  // A missed shaft jump cannot skip a whole revolution by landing
+  // on the exit directly under the starting balcony.
+  if (room === 8 && support && p.vy < -10) p.death = 0.001
   if (support) {
     if (!p.grounded && support.w < 0.4) {
       p.sway = clamp(

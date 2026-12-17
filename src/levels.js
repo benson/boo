@@ -6,6 +6,10 @@ export const levels = [
   { id: '1-2', name: 'Lap Pool' },
   { id: '1-3', name: 'Kiddie Fountains' },
   { id: '1-4', name: 'Slide Tower' },
+  { id: '2-1', name: 'Filter Gallery' },
+  { id: '2-2', name: 'Pump Hall' },
+  { id: '2-3', name: 'Changing Rooms' },
+  { id: '2-4', name: 'Drain Shaft' },
 ]
 
 export function startRoom(search, rooms = levels) {

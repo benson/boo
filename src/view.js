@@ -2,6 +2,7 @@ import * as T from 'three'
 import { renderOcean, submerged } from './ocean.js'
 import { poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
+import { reflectPanel } from './panels.js'
 import { clamp, gazeRate } from './game.js'
 
 export const renderer = new T.WebGLRenderer({ powerPreference: 'high-performance' })
@@ -18,6 +19,7 @@ const time = { value: 0 },
   attack = { value: 0 }
 const hdr = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 })
 const environments = new Map()
+const plantAir = new T.Color(0x99b6af)
 const air = new T.Color(0xe2efea)
 const refract = new T.WebGLRenderTarget(1, 1)
 refract.depthTexture = new T.DepthTexture(1, 1)
@@ -137,12 +139,15 @@ export function draw(p, room) {
   quad.material.uniforms.fade.value = clamp((p.death - 0.55) / 2, 0, 1)
   const deep = room === 4 && p.s > 41
   const descent = room === 4 ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
-  scene.fog.color.copy(air).lerp(scene.background, descent)
+  const plant = room >= 5
+  sky.intensity = plant ? 0.31 : 0.48
+  sun.intensity = plant ? 0.14 : 0.29
+  scene.fog.color.copy(plant ? plantAir : air).lerp(scene.background, descent)
   scene.fog.density = room === 2 ? 0.017 : 0.023 + 0.042 * descent
   water.visible = false
   const length = uniforms.poolLength.value
   water.position.z = -length / 2
-  water.scale.set(22 / 18, length / 110, 1)
+  water.scale.set((room === 8 ? 34 : 22) / 18, length / 110, 1)
   scene.environment = environments.get(room) ?? null
   scene.environmentIntensity = 1.18
   if (!scene.environment) {
@@ -156,6 +161,7 @@ export function draw(p, room) {
   }
   const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
   puddles(renderer, scene, camera, size.value, reflect.value && !deep && p.y < 3.5)
+  if (room >= 7) reflectPanel(renderer, scene, camera, reflect.value)
   if (!deep && sub < 0.6) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)

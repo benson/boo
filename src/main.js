@@ -1,4 +1,4 @@
-import { player, tick, stare } from './game.js'
+import { spawn, tick, stare, atExit } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter } from './rooms.js'
 import { levelSelect, levels, roomShortcut, startRoom } from './levels.js'
@@ -8,8 +8,14 @@ const $ = (s) => document.querySelector(s)
 const canvas = renderer.domElement,
   keys = new Set()
 const saveKey = 'boo.lido'
-let deaths = Number(localStorage.getItem(saveKey)),
-  p,
+const plantKey = 'boo.plant'
+const checkpoint = (n) => (n >= 5 ? 5 : 1)
+const tallyKey = (n) => (n >= 5 ? plantKey : saveKey)
+const resume = () => (localStorage.getItem(plantKey) !== null ? 5 : 1)
+const saved = () => resume() === 5 || localStorage.getItem(saveKey) !== null
+// Match Plant volumes to the existing four impulse lengths.
+const acoustics = (n) => [0, 1, 2, 3, 4, 1, 2, 3, 4][n]
+let p,
   room,
   loading = false,
   finished = false
@@ -43,7 +49,7 @@ if (levelSelect) {
 function menu() {
   $('main').hidden = active
   const level = levels[room.n - 1]
-  $('header span').textContent = finished ? 'Lido complete' : level.name
+  $('header span').textContent = finished ? 'Deep End entrance' : level.name
   $('header span:last-child').textContent = [room.n, levels.length]
     .map((n) => String(n).padStart(2, '0'))
     .join(' / ')
@@ -62,10 +68,10 @@ function menu() {
     ? 'Play again'
     : started
       ? 'Resume'
-      : localStorage.getItem(saveKey) !== null
+      : saved()
         ? 'Continue'
         : 'Enter Lido'
-  $('#new').hidden = !started && localStorage.getItem(saveKey) === null
+  $('#new').hidden = !started && !saved()
   $('#play').disabled = loading
 }
 async function change(n) {
@@ -73,9 +79,9 @@ async function change(n) {
   $('#play').disabled = true
   $('#rooms').inert = true
   acc = 0
-  room = await enter(n, deaths)
-  p = player(n === 1 ? -4 : -2)
-  resetAudio(n)
+  room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
+  p = spawn(n)
+  resetAudio(acoustics(n))
   render()
   last = performance.now()
   loading = false
@@ -87,11 +93,11 @@ function play(reset, target) {
   startAudio()
   if (reset) {
     localStorage.removeItem(saveKey)
-    deaths = 0
+    localStorage.removeItem(plantKey)
   }
   if (target) change(target)
   else if (reset || finished) change(1)
-  else if (!started) resetAudio(room.n)
+  else if (!started) resetAudio(acoustics(room.n))
   finished = false
   started = true
   canvas.requestPointerLock()
@@ -141,8 +147,9 @@ function frame(now) {
   if (p.death) {
     p.death += dt
     if (p.death >= 2.55) {
-      localStorage.setItem(saveKey, String(++deaths))
-      return change(1)
+      const key = tallyKey(room.n)
+      localStorage.setItem(key, String(Number(localStorage.getItem(key)) + 1))
+      return change(checkpoint(room.n))
     }
   } else {
     acc += dt
@@ -150,21 +157,26 @@ function frame(now) {
       tick(p, room.blocks, room.n, room.length, keys, step)
       acc -= step
     }
-    if (p.grounded?.type === 'towel' && localStorage.getItem(saveKey) === null)
-      localStorage.setItem(saveKey, String(deaths))
-    if (p.ride && p.s >= room.length) {
+    const key = tallyKey(room.n)
+    if (p.grounded?.type === 'towel' && localStorage.getItem(key) === null)
+      localStorage.setItem(key, '0')
+    if (atExit(p, room.n, room.length)) {
+      if (room.n < levels.length) return change(room.n + 1)
       finished = true
       document.exitPointerLock()
       return
     }
-    if (p.s >= room.length + 2) return change(room.n + 1)
   }
   const rate = render()
-  if (!p.ride && !p.death) stare(p, rate, dt)
+  if (!p.ride && !p.death) stare(p, rate, dt, room.n)
   sound(p, room)
 }
 
-change(levelSelect ? startRoom(location.search) : 1)
+change(
+  levelSelect && new URLSearchParams(location.search).has('room')
+    ? startRoom(location.search)
+    : resume(),
+)
   .then(() => requestAnimationFrame(frame))
   .catch((err) => {
     $('#play').textContent = 'Load failed · Reload to retry'
