@@ -389,16 +389,17 @@ export function sound(p, room) {
   if (t > state.paAt) {
     state.paAt = t + 60 + random() * 120
     const at = [random() < 0.5 ? -6 : 7.5, 4, p.s + (random() < 0.5 ? -1 : 1) * (30 + random() * 25)]
-    const o = { at, ref: 3, filter: { type: 'bandpass', freq: 1100, q: 0.6 } }
-    play(pick(bank.chime), { ...o, gain: dB(-12), wet: 2 })
-    play(pick(bank.pa), { ...o, gain: dB(-12), wet: 2.5, delay: 2.4, filter: { type: 'bandpass', freq: 800, q: 0.9 } })
+    // Mostly heard as reverb: the far speaker's direct sound barely arrives.
+    const o = { at, ref: 3, wet: 1.2 }
+    play(pick(bank.chime), { ...o, gain: dB(-26), filter: { type: 'bandpass', freq: 1000, q: 0.5 } })
+    play(pick(bank.pa), { ...o, gain: dB(-31), delay: 2.4, filter: { type: 'bandpass', freq: 650, q: 0.45 } })
   }
 
   // Something very large, far below, moving.
   if (t > state.groanAt) {
     state.groanAt = t + 45 + random() * 60
     // A blue whale's call, slowed back to its true pitch: felt more than heard.
-    play(pick(bank.moan), { bus: below, gain: dB(spec.deep + 14), rate: 0.25 + random() * 0.08, wet: 0, filter: { freq: 220 } })
+    play(pick(bank.moan), { bus: below, gain: dB(spec.deep + 10), rate: 0.25 + random() * 0.08, wet: 0, filter: { freq: 220 } })
   }
 
   // Floating toys: each on its own clock, an occasional soft bump on still
@@ -417,6 +418,18 @@ export function sound(p, room) {
     if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-28 + 8 * rock) * vary(0.3), rate: vary(0.1) })
   }
 
-  // The slide at the end of the Lido.
-  if (p.ride && !state.ride) state.ride = loop('slide', { bus: body, gain: dB(-6), wet: 0.3 })
+  // The slide: water rushing in the tube, louder as you pick up speed. Once
+  // the tube drops below the surface the hall fades behind the glass and the
+  // ocean, and what lives in it, close in.
+  if (p.ride) {
+    if (!state.ride) state.ride = loop('slide', { bus: body, gain: 0, wet: 0.15 })
+    const submerged = min(1, max(0, -p.y / 12))
+    state.ride?.level.gain.setTargetAtTime(dB(-14 + 6 * min(1, p.ride / 2.5)), now, 0.3)
+    ride(world, dB(-30 * submerged), now, 0.5)
+    if (state.deep) state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (1 + 6 * submerged), now, 1)
+    if (submerged > 0.5 && !state.passed) {
+      state.passed = true
+      play(pick(bank.moan), { bus: below, gain: dB(-8), rate: 0.28, wet: 0, filter: { freq: 220 } })
+    }
+  }
 }

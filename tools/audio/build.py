@@ -161,7 +161,12 @@ save('roar', norm(trim(filt(denoise(load('commons_Humpbackwhale2', 0, None, 2.0)
 bank('creak', shots(filt(load('fs231438'), 'high', 80), 4, 1.0, gap=0.8, below=40), peak=-5)
 bank('squeak', shots(filt(load('fs532129'), 'high', 80), 4, 0.9, gap=0.7, below=40), peak=-5)
 bank('knock', shots(filt(load('fs733136'), 'high', 60), 1, 0.6) + [trim(filt(load('fs532130'), 'high', 60), 45)] + shots(filt(load('fs532133'), 'high', 60), 1, 0.5), peak=-5)
-save('slide', norm(seamless(filt(load('fs700254', 2), 'high', 40), 25, 2), rms=-18))
+# The slide: dense rushing water, band-limited like water heard inside a
+# fibreglass tube, over the low resonance of water running through a pipe.
+rush = filt(filt(load('fs437017'), 'high', 150), 'low', 5000)
+pipe = filt(load('fs550919', 30, 20), 'low', 400)
+n = int(12.5 * SR)
+save('slide', norm(seamless(norm(rush[:n], rms=-20) + 0.5 * norm(pipe[:n], rms=-20), 10.5, 2), rms=-16))
 
 # Distant PA: a store chime, and a stretch of airport announcement that the
 # game band-limits and buries in reverb so it is never intelligible.
