@@ -1,8 +1,8 @@
 ﻿import * as T from 'three'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { prepareBath } from './turnstiles.js'
+import { prepareBath, activateBath, uniforms } from './turnstiles.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { camera, scene, tile } from './view.js'
+import { camera, scene } from './view.js'
 import { platform, clamp } from './game.js'
 
 const cache = new Map(),
@@ -19,7 +19,7 @@ function load(name) {
             '.glb?v=' +
             __ASSET_VERSIONS__[name + '.glb'],
         )
-        .then((g) => (name === 'room1' ? prepareBath(g) : g.scene)),
+        .then(prepareBath),
     )
   return cache.get(name)
 }
@@ -74,6 +74,7 @@ export function exposure(room) {
 
 function makeRopes(source, hall, count) {
   const meshes = []
+  if (!count) return meshes
   source.traverse((o) => {
     if (!o.isMesh) return
     const m = new T.InstancedMesh(o.geometry, o.material, count * 8)
@@ -86,9 +87,10 @@ function makeRopes(source, hall, count) {
 
 let current
 export async function enter(n, deaths) {
-  const [hall, props] = await Promise.all([load('room' + n), load('props')])
+  const hall = await load('room' + n)
+  const { templates } = activateBath(hall, n)
   if (n < 4) load('room' + (n + 1))
-  if (current) scene.remove(current.hall, current.long, current.pale)
+  if (current) scene.remove(current.hall)
   if (!hall.userData.ready) {
     hall.userData.ready = true
     const blocks = []
@@ -98,27 +100,27 @@ export async function enter(n, deaths) {
         o.layers.disableAll()
         blocks.push(platform(o.userData, o.position.x, -o.position.z))
       }
-      if (['Tile', 'Wet'].includes(o.material?.name)) tile(o.material)
     })
-    if (n === 1) {
-      const box = new T.BoxGeometry()
-      const hidden = new T.MeshBasicMaterial({ visible: false })
-      for (const b of blocks) {
-        const proxy = new T.Mesh(box, hidden)
-        proxy.position.set(b.x, b.top - 0.3, -b.s)
-        proxy.scale.set(b.w, 0.6, b.l)
-        hall.add(proxy)
-      }
+    // Static bevels are skipped by gaze rays. Use the same footprints as
+    // collision, keeping the actual meshes for ropes and tilting toys.
+    const box = new T.BoxGeometry()
+    const hidden = new T.MeshBasicMaterial({ visible: false })
+    for (const b of blocks) {
+      if (b.floating) continue
+      const proxy = new T.Mesh(box, hidden)
+      proxy.position.set(b.x, b.top - 0.3, -b.s)
+      proxy.scale.set(b.w, 0.6, b.l)
+      hall.add(proxy)
     }
     hall.userData.blocks = blocks
     hall.userData.ropes = makeRopes(
-      props.getObjectByName('Rope'),
+      templates.rope,
       hall,
       blocks.filter((b) => b.type === 'rope').length,
     )
     for (const b of blocks)
       if (b.floating && b.type !== 'rope') {
-        b.model = props.getObjectByName(b.type[0].toUpperCase() + b.type.slice(1)).clone()
+        b.model = templates[b.type].clone()
         hall.add(b.model)
       }
   }
@@ -127,31 +129,10 @@ export async function enter(n, deaths) {
     hall.add(tally)
     marks(deaths)
   }
-  const long = props.getObjectByName('Leviathan').clone(),
-    pale = props.getObjectByName('Pale').clone()
-  long.traverse((o) => {
-    if (!o.material) return
-    o.material.fog = false
-    o.material.onBeforeCompile = (shader) => {
-      shader.uniforms.drift = { value: 0 }
-      o.material.userData.shader = shader
-      shader.vertexShader =
-        'uniform float drift;\n' +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\n transformed.x+=sin(position.z*.092+drift)*2.6;',
-        )
-    }
-  })
-  pale.traverse((o) => {
-    if (o.material) o.material.emissive.setHex(0xc4e3c7)
-  })
-  scene.add(hall, long, pale)
+  scene.add(hall)
   current = {
     n,
     hall,
-    long,
-    pale,
     length: hall.getObjectByName('room').userData.length,
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
@@ -160,8 +141,9 @@ export async function enter(n, deaths) {
 
 const transform = new T.Object3D()
 export function pose(room, p) {
-  const { hall, long, pale, n } = room
+  const { hall } = room
   let index = 0
+  uniforms.toyCount.value = 0
   for (const b of room.blocks) {
     if (b.type === 'rope') {
       for (let i = 0; i < 8; i++) {
@@ -174,6 +156,12 @@ export function pose(room, p) {
         index++
       }
     } else if (b.model) {
+      uniforms.toys.value[uniforms.toyCount.value++].set(
+        b.x,
+        -b.s,
+        b.type === 'ring' ? -1 : b.w * 0.48,
+        b.l * 0.48,
+      )
       const h = { ring: 0.62, raft: 0.36, noodle: 0.12 }[b.type]
       b.model.scale.y = 1 - b.drop * 0.65
       b.model.position.set(b.x, b.y - h * b.model.scale.y, -b.s)
@@ -184,23 +172,6 @@ export function pose(room, p) {
     m.instanceMatrix.needsUpdate = true
     m.computeBoundingSphere()
   }
-  const t = p.time
-  long.traverse((o) => {
-    const shader = o.material?.userData.shader
-    if (shader) shader.uniforms.drift.value = t
-  })
-  long.visible = n !== 1 || !!p.death
-  long.position.set(8 * Math.sin(t * 0.26), -10, 177 - t * 16)
-  long.rotation.y = 0.05 * Math.sin(t * 0.3)
-  if (n === 4 && p.ride) long.position.set(16, -14, -38)
-  const rise = clamp((p.stare - 5.1) / 0.9, 0, 1)
-  pale.visible = rise > 0 || !!p.death
-  pale.position.set(p.x, -9 + rise * 6.5, -p.s)
-  pale.scale.setScalar(0.12 + rise * 0.83)
-  if (p.death) {
-    long.position.set(p.x + 12 - p.death * 26, -2.8, -p.s - 2)
-    long.scale.set(0.8, 0.43, 1)
-  } else long.scale.setScalar(1)
   camera.position.set(
     p.x,
     T.MathUtils.lerp(p.y + 1.65, -1.35, clamp((p.death - 0.16) * 2.3, 0, 1)),

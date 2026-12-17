@@ -1,4 +1,4 @@
-﻿import { test } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { player, tick, stare, platform } from '../src/game.js'
@@ -13,7 +13,12 @@ function route(n) {
   const length = nodes.find((b) => b.name === 'room').extras.length
   const p = player(n === 1 ? -4 : -2)
   function move(to, x = 0, jump = false, slow = false) {
-    if (jump) p.buffer = 0.1
+    if (jump) {
+      // Release movement to land near the centre on shorter transfers.
+      for (let i = 0; !p.grounded && i < 48; i++) tick(p, blocks, n, length, new Set(), step)
+      assert.ok(p.grounded, JSON.stringify({ to, x, p }))
+      p.buffer = 0.1
+    }
     const keys = new Set(['KeyW'])
     if (slow) keys.add('ShiftLeft')
     const start = p.time
@@ -27,8 +32,8 @@ function route(n) {
 }
 test('Turnstiles – walk through gate and jump each gap', () => {
   const { move, length } = route(1)
-  move(3.8)
-  for (const [i, x] of [0.3, 1.4, 0.4, -0.9, -1.5, -0.2].entries()) move(7.45 + i * 3.65, x, true)
+  move(3)
+  for (const [i, x] of [0.3, 1.4, 0.4, -0.9, -1.5, -0.2].entries()) move(6.95 + i * 3.65, x, true)
   move(length + 2, 0, true)
 })
 test('Lap Pool – ten ropes, including the wake', () => {
@@ -36,24 +41,22 @@ test('Lap Pool – ten ropes, including the wake', () => {
   move(3.8, -0.36)
   for (let i = 0; i < 10; i++) {
     const x = i % 2 ? 0.36 : -0.36
-    move(11.4 + 10 * i, x, false, true)
+    move(9.37 + 10 * i, x, false, true)
     move(13.65 + 10 * i, i === 9 ? 0 : -x, true)
   }
   move(length + 2)
 })
 test('Kiddie Fountains – stairs, low drop, both rings, noodles and rafts', () => {
   const { move, length } = route(3)
-  move(3.5)
-  for (let i = 0; i < 3; i++) move(5.17 + i * 1.5, 0, true)
-  move(9.15, 0, true)
-  move(9.22, 0, false, true)
+  move(2.9)
+  for (let i = 0; i < 4; i++) move(6.5 + i * 3.6, 0, true)
   for (const [s, x] of [
-    [12.45, 0],
-    [15.96, 0.45],
-    [18.94, 0.5],
-    [21.77, -0.2],
-    [25, -0.65],
-    [27.55, 0],
+    [23.05, 0],
+    [27.1, 0.45],
+    [31.5, 0.5],
+    [35.63, -0.2],
+    [39.91, -0.98],
+    [44.21, 0],
   ])
     move(s, x, true)
   move(length + 2, 0, true)
@@ -95,21 +98,38 @@ test('ground speed, instant stop, slow walk, coyote jump and buffered landing', 
   assert.equal(p.grounded, null)
   p.buffer = 0.1
   run(1, 'KeyS')
-  assert.ok(p.vy > 6)
-  run(66, 'KeyS')
+  assert.ok(p.vy > 4.79)
+  run(114, 'KeyS')
   assert.ok(p.vy < 0)
   p.buffer = 0.1
   run(11)
-  assert.ok(p.vy > 6)
+  assert.ok(p.vy > 4.3)
 })
 
 test('falling below the surface kills and an expired coyote jump cannot rescue it', () => {
   const p = player(0)
   p.coyote = 0.08
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 48; i++) {
     if (i === 12) p.buffer = 0.1
     tick(p, [], 1, 30, new Set(), step)
     if (p.death) break
   }
   assert.ok(p.death && p.y <= -0.05)
+})
+
+test('a full-speed jump peaks 1.25 m up and carries 4.1 m on level ground', () => {
+  const floor = platform({ type: 'tile', top: 0.5, w: 4, l: 20 }, 0, 0)
+  const p = player(0)
+  p.grounded = floor
+  p.buffer = 0.1
+  const keys = new Set(['KeyW'])
+  let peak = 0
+  for (let i = 0; i < 150; i++) {
+    tick(p, [floor], 1, 30, keys, step)
+    peak = Math.max(peak, p.y - floor.top)
+    if (p.grounded) break
+  }
+  assert.equal(p.grounded, floor)
+  assert.ok(Math.abs(peak - 1.25) < 0.001)
+  assert.ok(Math.abs(p.s - 4.1) < 4 * step + 0.0001)
 })
