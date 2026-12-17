@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { submerged, toSculpt } from './ocean.js'
+import { submerged, aperture, toSculpt } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
 // The main decks share one height. Capture their view of the fixtures once
@@ -24,6 +24,7 @@ export function puddles(renderer, scene, camera, size, enabled) {
 }
 
 export const uniforms = {
+  plant: { value: false },
   resolution: { value: new T.Vector2() },
   poolLength: { value: 32 },
   ceiling: { value: 3.88 },
@@ -49,7 +50,7 @@ uniform vec2 resolution;
 uniform vec3 probePosition;
 uniform mat4 wetMatrix;
 uniform sampler2D wetGlass;
-uniform bool wetEnabled;
+uniform bool wetEnabled,plant;
 
 // Closest approach of the visible ray segment to an ellipsoidal light pool.
 // The two banks are centred on bays 1 and 4 of the Blender rig.
@@ -127,6 +128,11 @@ function glaze(material, lightMap, corners) {
       #ifdef CORNER_BAKE
         outgoingLight+=diffuseColor.rgb*bounce*(1.-metalnessFactor)*.91;
       #endif
+      if(plant && bathPoint.x>0. && bathPoint.z<0. && bathPoint.z>-5. && bathPoint.y>ceiling-1.3){
+        // A single ballast flutters very occasionally.
+        float pulse=smoothstep(.95,1.,sin(clock*.63)) * pow(abs(sin(clock*17.)),8.);
+        outgoingLight*=1.-.18*pulse*step(2.,max(outgoingLight.g,outgoingLight.b));
+      }
       if(bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
         vec2 p=bathPoint.xz;
         // Oblique projection keeps the moving highlights on vertical surfaces too.
@@ -235,9 +241,9 @@ vec3 scatter(vec3 origin,vec3 ray,float distanceToBody,bool windowView,vec2 uv){
   return sum*(windowView?vec3(.074,.47,.8):vec3(.21,.99,1.13));
 }`
 
-function observationWindow() {
+function observationWindow(shaft) {
   return new T.ShaderMaterial({
-    uniforms,
+    uniforms: shaft ? { ...uniforms, submerged: aperture } : uniforms,
     vertexShader: `
       varying vec3 pane;
       void main(){
@@ -251,11 +257,15 @@ function observationWindow() {
       varying vec3 pane;
       void main(){
         vec3 ray=normalize(pane-cameraPosition);
-        vec2 uv=gl_FragCoord.xy/resolution;
+        vec2 uv=plant?vec2(.5+pane.x/14.5,.5+(pane.y-6.85)/7.):gl_FragCoord.xy/resolution;
         vec4 form=obstruction(uv);
         float hit=form.a;
         vec3 abyss=form.rgb*vec3(.24,.49,.61);
         abyss+=scatter(cameraPosition,ray,hit,true,uv);
+        if(plant){
+          gl_FragColor=vec4(abyss*vec3(1.35,2.,1.3),1.);
+          return;
+        }
         float ring=abs(fract(-pane.z*.25)-.5);
         float rails=pow(abs(pane.x)/1.61,12.);
         abyss+=vec3(.022,.046,.065)*(.32*rails+pow(2.*ring,24.));
@@ -276,7 +286,7 @@ export async function prepareBath({ scene: hall, parser }) {
   lightMap.generateMipmaps = false
   lightMap.minFilter = T.LinearFilter
   const templates = {}
-  for (const name of ['Rope', 'Raft', 'Noodle', 'Ring']) {
+  for (const name of ['Rope', 'Raft', 'Noodle', 'Ring', 'Grille', 'Pad', 'Bank', 'Wheel']) {
     const model = hall.getObjectByName(name)
     if (!model) continue
     templates[name.toLowerCase()] = model.removeFromParent()
@@ -291,7 +301,7 @@ export async function prepareBath({ scene: hall, parser }) {
   hall.traverse((o) => {
     if (!o.isMesh) return
     if (o.name === 'Glass') {
-      o.material = observationWindow()
+      o.material = observationWindow(hall.getObjectByName('room').userData.shaft)
       o.raycast = () => {}
       return
     }
@@ -333,6 +343,14 @@ export async function prepareBath({ scene: hall, parser }) {
     // Stare rays use the exported walking surfaces instead of every bevel.
     o.raycast = () => {}
   })
+  hall.userData.wheels = []
+  for (const o of hall.children.filter((o) => o.name.startsWith('flywheel'))) {
+    const wheel = templates.wheel.clone()
+    wheel.scale.setScalar(1.74)
+    wheel.position.copy(o.position)
+    hall.add(wheel)
+    hall.userData.wheels.push(wheel)
+  }
   return hall
 }
 
@@ -345,8 +363,9 @@ export function activateBath(hall, n) {
   uniforms.focus.value = c
   const length = n === 4 ? 43 : hall.getObjectByName('room').userData.length
   uniforms.poolLength.value = length
-  uniforms.ceiling.value = [0, 3.88, 4.56, 6.24, 16.6][n]
-  uniforms.probePosition.value.set(0, n === 4 ? 8 : 1.6, -length * 0.45)
+  uniforms.plant.value = n >= 5
+  uniforms.ceiling.value = [0, 3.88, 4.56, 6.24, 16.6, 4.85, 9.4, 5.26, 17][n]
+  uniforms.probePosition.value.set(0, n === 4 || n === 8 ? 8 : 1.6, -length * 0.45)
   return active
 }
 
@@ -392,7 +411,9 @@ export function poolMaterial(base) {
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
       float below=path*abs(eye.y);
       vec3 trans=exp(-path*vec3(1.38,.85,.87))*(1.-smoothstep(.45,2.45,below));
-      vec3 pool=mix(ocean+.78*shafts,structure,trans);
+      vec3 deep=ocean+.78*shafts;
+      if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
+      vec3 pool=mix(deep,structure,trans);
       // The ceiling banks look like lane markings in a downward view.
       // Keep the mirror at grazing angles, with clear transmission below.
       float facing=clamp(dot(eye,normalize(vec3(n.x,1.,n.y))),0.,1.);

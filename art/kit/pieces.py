@@ -719,14 +719,15 @@ def circuit(t):
     for d in D:
         rod((0.33 * d, 0, 0.32), (1.09 * d, 0, 0.23), 0.091, "chrome")
 
-    def floatpad():
-        box(0, -1.46, 0.44, 1.56, 1.07, 0.33, "pink", 0.152)
-        for j in range(7):
-            box(0.2 * (j - 3), -1.46, 0.614, 0.182, 0.93, 0.061, "snow", 0.029)
-        for d in D:
-            handle(d * 0.48, -1.91, 0.617, 0.31, 0.076, "teal", 0.02)
-
     place(floatpad, angle=-0.65 + t * 1.3)
+
+
+def floatpad():
+    box(0, -1.46, 0.44, 1.56, 1.07, 0.33, "pink", 0.152)
+    for j in range(7):
+        box(0.2 * (j - 3), -1.46, 0.614, 0.182, 0.93, 0.061, "snow", 0.029)
+    for d in D:
+        handle(d * 0.48, -1.91, 0.617, 0.31, 0.076, "teal", 0.02)
 
 
 @piece(33, "Fast flume", "Ride the chute and lean to line up the exit.", True, 33, 33)

@@ -2,7 +2,17 @@ import * as T from 'three'
 
 // Metres. The halls sit alongside one another in a single ocean coordinate
 // system. Move the camera between their local origins, never tile the animal.
-const origins = [null, [-36, 0], [-124, 18], [96, 0], [-92, 49]]
+const origins = [
+  null,
+  [-36, 0],
+  [-124, 18],
+  [96, 0],
+  [-92, 49],
+  [-72, -26],
+  [12, -15],
+  [55, -18],
+  [79, -45],
+]
 const ocean = new T.Scene()
 const clear = new T.Color()
 const sea = new T.Color(0.002, 0.023, 0.047)
@@ -35,6 +45,14 @@ const hit = new T.WebGLRenderTarget(1, 1, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const submerged = { value: hit.texture }
+const side = new T.WebGLRenderTarget(768, 432, {
+  type: T.HalfFloatType,
+  generateMipmaps: true,
+  minFilter: T.LinearMipmapLinearFilter,
+})
+export const aperture = { value: side.texture }
+const rakingLight = { value: false }
+const sideEye = new T.PerspectiveCamera(58, 16 / 9, 0.25, 2000)
 let body,
   elapsed = 0,
   previous = 0
@@ -57,6 +75,7 @@ export async function loadCreature(loader, focus, clock) {
       uniforms: {
         clock,
         bend,
+        rakingLight,
         pupil: { value: pupil },
         socket: { value: socket },
         ocular: { value: name === 'Eye' || name === 'Iris' },
@@ -103,6 +122,7 @@ export async function loadCreature(loader, focus, clock) {
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
       fragmentShader: `
+      uniform bool rakingLight;
       uniform vec3 albedo;
       uniform float clock,wet;
       uniform sampler2D dermis,focus;
@@ -126,6 +146,10 @@ export async function loadCreature(loader, focus, clock) {
         float mottling=.8+.24*sin(p.z*7.+p.x*5.+4.*relief.x);
         vec3 film=albedo*(.23+1.08*lens)*diffuse*mottling+wet*.13*gloss;
         vec3 dusk=vec3(.002,.023,.047);
+        if(rakingLight){
+          float rim=pow(1.-max(0.,dot(n,v)),2.);
+          film+=vec3(.055,.28,.27)*(.24+1.8*lens)*(rim+.76*max(0.,dot(n,normalize(vec3(.48,1.,-.2)))));
+        }
         gl_FragColor=vec4(mix(film*attenuation,dusk,smoothstep(70.,520.,d)),max(1.,600.-d));
       }`,
     })
@@ -175,6 +199,15 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   if (p.ride && p.s > 41) eye.rotateX(-0.79)
   eye.updateProjectionMatrix()
   bend.value = swim(body, eye.position, p.stare, elapsed)
+  // A flank lifts past the shaft aperture and the pump wake. Keep this
+  // independent of the player's exposure and yield to the actual approach.
+  const surge =
+    room === 8
+      ? T.MathUtils.smoothstep(p.s, 21, 29) * T.MathUtils.smoothstep(p.y, 3, 6)
+      : room === 6
+        ? Math.max(0, 1 - Math.abs(time - 9) / 4)
+        : 0
+  body.position.y += surge * (room === 8 ? 92 : 42) * (1 - T.MathUtils.smoothstep(p.stare, 2.4, 6))
   body.updateMatrixWorld()
   const watching = follow(body, eye.position)
   // The water shader uses the local hall coordinate system.
@@ -185,6 +218,24 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   hit.setSize(Math.ceil(size.x * 0.75), Math.ceil(size.y * 0.75))
   renderer.setRenderTarget(hit)
   renderer.render(ocean, eye)
+  if (room === 8) {
+    // Refraction through the flooded side of the shaft looks across the
+    // rising head. Render the same live mesh without changing the gaze pass.
+    sideEye.position
+      .set(7.8, 1.9, 3.7 + 1.65 * Math.sin(p.time * 0.17))
+      .applyMatrix4(body.matrixWorld)
+    sideEye.position.y += 105 * (1 - surge)
+    sideEye.lookAt(
+      target
+        .set(4.2, 1.4, 1.8)
+        .applyMatrix4(body.matrixWorld)
+        .addScaledVector(T.Object3D.DEFAULT_UP, 58 * (1 - surge)),
+    )
+    renderer.setRenderTarget(side)
+    rakingLight.value = true
+    renderer.render(ocean, sideEye)
+    rakingLight.value = false
+  }
   renderer.setClearColor(clear, alpha)
   return watching
 }

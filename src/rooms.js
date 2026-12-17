@@ -4,12 +4,33 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { prepareBath, activateBath, uniforms } from './turnstiles.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { camera, scene } from './view.js'
-import { platform, clamp } from './game.js'
+import { encounters, showPeeker } from './peekers.js'
+import { platform, clamp, pumpClock, machinery } from './game.js'
+import { mountPanels } from './panels.js'
 import { levels } from './levels.js'
 
 const cache = new Map(),
   loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 const animal = loadCreature(loader, uniforms.focus, uniforms.clock)
+const swimmer = loader
+  .loadAsync(import.meta.env.BASE_URL + 'kit/55-late-swimmer.glb')
+  .then(({ scene: head }) => {
+    // Only the top of the cap breaks the water. Blend it with the actual
+    // water behind it and keep it out of the reflection and refraction passes.
+    let crown
+    head.traverse((o) => {
+      if (o.material?.name === 'snow') crown = o
+    })
+    crown.removeFromParent()
+    crown.material = new T.MeshLambertMaterial({
+      color: 0x719490,
+      transparent: true,
+      depthWrite: false,
+    })
+    crown.scale.setScalar(0.8)
+    crown.layers.set(1)
+    return crown
+  })
 function load(name) {
   if (!cache.has(name))
     cache.set(
@@ -73,7 +94,7 @@ function makeRopes(source, hall, count) {
 
 let current
 export async function enter(n, deaths) {
-  const [hall] = await Promise.all([load('room' + n), animal])
+  const [hall, head] = await Promise.all([load('room' + n), swimmer, animal])
   const { templates } = activateBath(hall, n)
   if (n < levels.length) load('room' + (n + 1))
   if (current) scene.remove(current.hall)
@@ -94,23 +115,30 @@ export async function enter(n, deaths) {
       blocks.filter((b) => b.type === 'rope').length,
     )
     for (const b of blocks)
-      if (b.floating && b.type !== 'rope') {
+      if (templates[b.type] && b.type !== 'rope') {
         b.model = templates[b.type].clone()
         hall.add(b.model)
       }
   }
-  if (n === 1) {
+  head.visible = false
+  hall.add(head)
+  if (n === 1 || n === 5) {
     tally.position.copy(hall.getObjectByName('chalk').position)
     hall.add(tally)
     marks(deaths)
   }
+  mountPanels(hall)
   scene.add(hall)
   current = {
     n,
+    head,
+    encounters: encounters(n, Math.random, hall.userData.peekHistory),
     hall,
     length: hall.getObjectByName('room').userData.length,
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
+  hall.userData.peekHistory = current.encounters.history
+  for (const b of current.blocks) if (b.type === 'pad') machinery(b, { time: 0, stare: 0 }, 0)
   return current
 }
 
@@ -130,6 +158,9 @@ export function pose(room, p) {
         for (const m of hall.userData.ropes) m.setMatrixAt(index, transform.matrix)
         index++
       }
+    } else if (b.model && !b.floating) {
+      b.model.position.set(b.x, b.y, -b.s)
+      b.model.rotation.z = b.roll
     } else if (b.model) {
       uniforms.toys.value[uniforms.toyCount.value++].set(
         b.x,
@@ -154,5 +185,7 @@ export function pose(room, p) {
   )
   camera.rotation.set(p.pitch, p.yaw, (-p.sway * Math.PI) / 15, 'YXZ')
   camera.updateMatrixWorld()
+  showPeeker(room, camera, p)
+  for (const wheel of hall.userData.wheels) wheel.rotation.z = pumpClock(p.time) * 0.72
   hall.updateMatrixWorld()
 }

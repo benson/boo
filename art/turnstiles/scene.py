@@ -11,8 +11,8 @@ from mathutils import Vector
 
 here = Path(__file__).resolve().parent
 cache = here / "build"
-room = next((int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a in ("1", "2", "3", "4")), 1)
-length = [0, 32, 107, 51, 72][room]
+room = next((int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a in "12345678" and len(a) == 1), 1)
+length = [0, 32, 107, 51, 72, 39, 38, 40, 32][room]
 pool_end = 43 if room == 4 else length
 previews = here.parent / "previews/zone1-hifi"
 previews.mkdir(parents=True, exist_ok=True)
@@ -526,7 +526,7 @@ def assemble():
     bpy.ops.object.convert(target="MESH")
     bpy.ops.object.join()
     bpy.context.object.name = "Wayfinding"
-    for name in ("Rope", "Raft", "Noodle", "Ring"):
+    for name in ("Rope", "Raft", "Noodle", "Ring", "Grille", "Pad", "Bank", "Wheel"):
         if name in bpy.data.objects:
             bpy.data.objects[name].hide_render = True
 
@@ -591,11 +591,14 @@ if room == 1:
 else:
     sys.path.insert(0, str(here))
     sys.modules["lido_kit"] = sys.modules[__name__]
-    import halls
-
-    views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
+    if room >= 5:
+        import plant
+        plant.build()
+    else:
+        import halls
+        views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
 assemble()
-if "--preview" in sys.argv:
+if "--preview" in sys.argv and room < 5:
     preview()
 
 
@@ -667,7 +670,7 @@ def bake():
 def bake_fixtures():
     # A lightmap chart per curved fitting or letter would waste more area
     # on padding than on shading. Store their diffuse bake at mesh corners.
-    scene.cycles.samples = 256
+    scene.cycles.samples = 96 if room >= 5 else 256
     for name in ["Detail", "Wayfinding", "Flume"]:
         if name not in bpy.data.objects:
             continue
@@ -700,6 +703,6 @@ def export():
 if "--preview" not in sys.argv:
     bake_fixtures()
     bake()
-    if "--no-preview" not in sys.argv:
+    if "--no-preview" not in sys.argv and room < 5:
         preview()
     export()
