@@ -1,4 +1,4 @@
-import { metresPerUnit, swim } from '../src/ocean.js'
+import { metresPerUnit, swim, turnPeriod } from '../src/ocean.js'
 import { Object3D, Vector3 } from 'three'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -58,11 +58,40 @@ const bounds = animal.meshes.flatMap((m) =>
 )
 const jaw = Math.max(...bounds.map((b) => b.max[2]))
 
-test('the shared browser model retains its eyes, teeth, fins and kilometre scale', () => {
+test('the shared browser model retains its wet eyes, closed mouth, mantle, arms and kilometre scale', () => {
   assert.ok(asset.length < 6_000_000)
-  for (const name of ['Hide', 'Web', 'Iris', 'Ivory', 'Gum', 'Throat', 'Keel'])
+  for (const name of [
+    'Hide',
+    'Fold',
+    'Mouth',
+    'Eye',
+    'Iris',
+    'Mantle',
+    'Arm',
+    'Sucker',
+    'Scar',
+    'Shell',
+  ])
     assert.ok(animal.meshes.find((m) => m.name === name)?.primitives.length)
+  for (const name of ['Eye', 'Iris']) {
+    const material = animal.materials.find((m) => m.name === name)
+    assert.ok(material)
+    assert.ok(!material.emissiveFactor?.some((v) => v > 0))
+  }
   assert.ok((jaw - Math.min(...bounds.map((b) => b.min[2]))) * metresPerUnit > 1000)
+})
+
+test('the animal turns over five minutes and drifts slowly between stares', () => {
+  const model = new Object3D()
+  const eye = new Vector3()
+  swim(model, eye, 0, 0)
+  const initial = model.rotation.y
+  const rest = model.position.clone()
+  swim(model, eye, 0, 1)
+  assert.ok(model.position.distanceTo(rest) < 2)
+  assert.equal(turnPeriod, 300)
+  swim(model, eye, 0, turnPeriod)
+  assert.ok(Math.abs(model.rotation.y - initial - 2 * Math.PI) < 1e-6)
 })
 
 test('approach is reversible and the leading jaw reaches water level at full stare', () => {
@@ -78,8 +107,19 @@ test('approach is reversible and the leading jaw reaches water level at full sta
   const midway = poseAt(4.2)
   assert.ok(rest.y < midway.y && midway.y < poseAt(5.1).y)
   const top = poseAt(6)
-  assert.equal(top.x, eye.x)
-  assert.equal(top.z, eye.z)
+  // Find the leading vertex in the actual GLB and check contact after turning.
+  const a = bounds.find((b) => b.max[2] === jaw)
+  const view = animal.bufferViews[a.bufferView]
+  const base = 28 + asset.readUInt32LE(12) + (view.byteOffset ?? 0) + (a.byteOffset ?? 0)
+  const lip = new Vector3()
+  for (let i = 0; i < a.count; i++) {
+    const at = base + i * (view.byteStride ?? 12)
+    if (asset.readFloatLE(at + 8) > lip.z)
+      lip.set(asset.readFloatLE(at), asset.readFloatLE(at + 4), asset.readFloatLE(at + 8))
+  }
+  assert.ok(model.localToWorld(lip).distanceTo(new Vector3(eye.x, 0, eye.z)) < 0.01)
+  assert.ok(top.distanceTo(poseAt(5.9)) < 1)
+  assert.ok(rest.distanceTo(poseAt(2.5)) < 1)
   assert.ok(Math.abs(top.y + jaw * metresPerUnit) < 0.15)
   assert.deepEqual(poseAt(4.2), midway)
   assert.deepEqual(poseAt(1), rest)

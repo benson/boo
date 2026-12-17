@@ -172,37 +172,60 @@ vec3 hash3(vec3 p) {
   p+=dot(p,p.yxz+33.33);
   return fract((p.xxy+p.yxx)*p.zyx);
 }
-vec3 scatter(vec3 origin,vec3 ray,float distanceToBody,bool windowView){
-  float hit=distanceToBody*.18;
+// Store distance subtracted from 600 m. Clear texels (alpha 1) then
+// recede into the deep when filtered instead of producing a near halo.
+vec4 obstruction(vec2 uv){
+  float depth=600.-textureLod(submerged,uv,4.).a;
+  float blur=.4+5.65*smoothstep(30.,210.,depth);
+  vec4 form=textureLod(submerged,uv,blur);
+  form.a=600.-form.a;
+  return form;
+}
+// The coarse depth samples measure the space occupied behind a ray.
+// Use the gradient to push suspended matter away from the advancing front.
+vec3 scatter(vec3 origin,vec3 ray,float distanceToBody,bool windowView,vec2 uv){
+  float hit=distanceToBody;
+  vec2 stepUV=vec2(.046,0.);
+  vec2 gradient=vec2(
+    textureLod(submerged,uv+stepUV.xy,5.).a-textureLod(submerged,uv-stepUV.xy,5.).a,
+    textureLod(submerged,uv+stepUV.yx,5.).a-textureLod(submerged,uv-stepUV.yx,5.).a);
+  float pressure=exp(-hit*.006);
+  vec2 outward=pressure*(-gradient/(60.+length(gradient))+.62*(uv-.5));
+  // Unproject the screen gradient and sample upstream in world space.
+  vec3 flow=vec3(outward,0.)*mat3(viewMatrix);
   vec3 sum=vec3(0.);
   float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
-  vec3 loss=windowView?vec3(.29,.109,.082):vec3(.212,.076,.066);
-  for(int i=0; i<20; i++){
-    float t=(float(i)+.35+.3*jitter)*2.06;
-    vec3 v=origin+t*ray;
-    float depth=max(.0,-v.y);
-    vec2 light=v.xz+vec2(.34,-.21)*depth;
-    // Broken bands of light from the skylights and overhead strips.
-    float bend=textureLod(waveA,light*.037+clock*.002,2.).r;
-    float slot=abs(fract(light.x*.216+.12*bend)-.5);
-    float beam=exp(-slot*slot*112.);
-    float filaments=.5+.5*cos(56.*slot+6.*bend);
-    float lens=textureLod(focus,light*vec2(.071,.028)+clock*.002,1.4).r;
-    float shafts=(.018+beam)*(.28+lens*2.1)*(.37+filaments);
-    float unblocked=1.-smoothstep(hit-1.,hit+1.,t);
-    // Sparse motes drift with the displaced water. Sample a plane across
-    // each stratum rather than a screen-space overlay.
-    vec3 layer=origin+(float(i)+.5)*2.06*ray;
-    vec2 sheet=windowView?layer.xy:layer.xz;
-    sheet+=vec2(.019,-.036)*clock+.083*sin(sheet.yx+clock*.8);
+  vec3 loss=windowView?vec3(.024,.011,.008):vec3(.023,.0085,.0067);
+  for(int i=0;i<28;i++){
+    float u=(float(i)+.45+.1*jitter)/28.;
+    float t=310.*u*u;
+    if(t>hit+15.) break;
+    float dt=620.*u/28.;
+    vec3 v=origin+ray*t;
+    vec2 light=v.xz-vec2(.34,-.21)*v.y;
+    float wake=smoothstep(.08,.94,t/max(hit,1.));
+    light-=(flow.xz-vec2(.34,-.21)*flow.y)*(1.+13.*wake);
+    float bend=textureLod(waveA,light*.004+clock*.0008,2.).r;
+    float slot=abs(fract(light.x*.023+.24*bend)-.5);
+    float beam=exp(-slot*slot*67.);
+    float lens=textureLod(focus,light*vec2(.006,.003)+clock*.0007,1.7).r;
+    float filaments=.58+.42*cos(47.*slot+5.*bend);
+    float shafts=beam*filaments*(.24+lens*2.1);
+    float unblocked=1.-smoothstep(hit-dt,hit+dt,t);
+    // More absorption in the penumbra, and complete occlusion at the hide.
+    float penumbra=1.-.83*smoothstep(.02,1.,t/hit);
+    vec3 layer=origin+ray*(310.*pow((float(i)+.5)/28.,2.));
+    vec2 sheet=(windowView?layer.xy:layer.xz)*.14;
+    sheet+=vec2(.009,-.012)*clock+.074*sin(sheet.yx+clock*.18);
+    sheet-=(windowView?flow.xy:flow.xz)*(.39+2.*wake);
     vec3 seed=hash3(vec3(floor(sheet),float(i)));
-    float r=length(fract(sheet)-(.07+.86*seed.xy));
-    float size=.008+.00165*t;
-    float mote=(1.-smoothstep(size*.16,size,r))*step(.31,seed.z);
+    float r=length(fract(sheet)-(.08+.84*seed.xy));
+    float size=.005+.00023*t;
+    float mote=(1.-smoothstep(size*.12,size,r))*step(.28,seed.z);
     vec3 trans=exp(-loss*t);
-    sum+=unblocked*trans*((.078+1.58*mote)*shafts+.27*mote);
+    sum+=unblocked*trans*penumbra*((.00057+.0063*shafts)*dt+mote*(.18+1.43*shafts));
   }
-  return sum*(windowView?vec3(.078,.48,.86):vec3(.29,.93,1.));
+  return sum*(windowView?vec3(.074,.47,.8):vec3(.28,1.08,1.05));
 }`
 
 function observationWindow() {
@@ -221,12 +244,11 @@ function observationWindow() {
       varying vec3 pane;
       void main(){
         vec3 ray=normalize(pane-cameraPosition);
-        vec4 form=textureLod(submerged,gl_FragCoord.xy/resolution,1.32);
-        float up=smoothstep(-.65,.74,ray.y);
-        vec3 blue=mix(vec3(.001,.006,.019),vec3(.004,.082,.137),up);
-        float visibility=smoothstep(95.,188.,form.a)*(1.-smoothstep(218.,388.,form.a));
-        vec3 abyss=mix(blue,form.rgb*vec3(.44,.62,.77),visibility);
-        abyss+=scatter(cameraPosition,ray,mix(2000.,form.a,visibility),true);
+        vec2 uv=gl_FragCoord.xy/resolution;
+        vec4 form=obstruction(uv);
+        float hit=form.a;
+        vec3 abyss=form.rgb*vec3(.24,.49,.61);
+        abyss+=scatter(cameraPosition,ray,hit,true,uv);
         float ring=abs(fract(-pane.z*.25)-.5);
         float rails=pow(abs(pane.x)/1.61,12.);
         abyss+=vec3(.022,.046,.065)*(.32*rails+pow(2.*ring,24.));
@@ -353,12 +375,11 @@ export function poolMaterial(base) {
       vec3 bed=texture2D(viewTex,uv+offset).rgb;
       // No pool bed. Only actual structure intersecting the refracted
       // ray (a pier, the rim, a toy) can interrupt the ocean view.
-      float dist=textureLod(submerged,uv+offset,0.).a;
-      vec4 form=textureLod(submerged,uv+offset,.26+1.45*smoothstep(70.,296.,dist));
-      float hit=form.a>1.?form.a:2000.;
+      vec4 form=obstruction(uv+offset);
+      float hit=form.a;
       vec3 ocean=form.rgb;
       vec3 ray=-eye;
-      vec3 shafts=scatter(wp,ray,hit,false);
+      vec3 shafts=scatter(wp,ray,hit,false,uv+offset);
       vec3 trans=exp(-max(depth,0.)*vec3(1.36,.85,.87));
       vec3 pool=mix(ocean+.72*shafts,bed,trans);
       vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.077).rgb : vec3(.24,.47,.49);

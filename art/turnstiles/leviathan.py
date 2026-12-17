@@ -55,8 +55,8 @@ def material(name, c, r=0.38, sss=0, emit=0):
     bs.inputs["Roughness"].default_value = r
     bs.inputs["Subsurface Weight"].default_value = sss
     bs.inputs["Subsurface Scale"].default_value = 0.085
-    if name not in ("Iris","Eye"):
-        bs.inputs["Specular IOR Level"].default_value=.21
+    if name not in ("Iris", "Eye"):
+        bs.inputs["Specular IOR Level"].default_value = 0.21
     if emit:
         bs.inputs["Emission Color"].default_value = (*c, 1)
         bs.inputs["Emission Strength"].default_value = emit
@@ -72,17 +72,17 @@ def material(name, c, r=0.38, sss=0, emit=0):
 
         ramp = nodes.new("ShaderNodeValToRGB")
         a, b = ramp.color_ramp.elements
-        a.position = 0.31
+        a.position = 0.35
         a.color = (*(k * 0.23 for k in c), 1)
-        b.position = 0.71
+        b.position = 0.674
         b.color = (*(k * 1.9 for k in c), 1)
         link(texture(1.75), ramp.inputs[0])
         link(ramp.outputs[0], bs.inputs[0])
         bump = nodes.new("ShaderNodeBump")
-        bump.inputs["Distance"].default_value = 0.049
+        bump.inputs["Distance"].default_value = 0.081
         bump.inputs["Strength"].default_value = 0.56
         link(texture(19), bump.inputs["Height"])
-        if name in ("Fold", "Hide", "Mantle","Arm"):
+        if name in ("Fold", "Hide", "Mantle", "Arm"):
             tex = nodes.new("ShaderNodeTexImage")
             tex.image = dermis
             tex.projection = "BOX"
@@ -97,16 +97,18 @@ def material(name, c, r=0.38, sss=0, emit=0):
     return m
 
 
-material("Hide",(.026,.034,.038),.69,.08)
-material("Fold",(.034,.043,.045),.64,.12)
-material("Mantle",(.023,.029,.033),.72,.1)
-material("Arm",(.037,.046,.052),.58,.16)
-material("Sucker",(.098,.086,.075),.57,.08)
-material("Eye",(.0012,.0026,.0031),.114)
-material("Iris",(.018,.022,.018),.19)
-material("Mouth",(.005,.003,.004),.57)
-material("Shell",(.217,.192,.153),.83)
-material("Scar",(.152,.142,.132),.68,.09)
+material("Hide", (0.017, 0.023, 0.026), 0.69, 0.08)
+material("Fold", (0.034, 0.043, 0.045), 0.64, 0.12)
+material("Mantle", (0.023, 0.029, 0.033), 0.72, 0.1)
+material("Arm", (0.037, 0.046, 0.052), 0.58, 0.16)
+material("Sucker", (0.098, 0.086, 0.075), 0.57, 0.08)
+material("Eye", (0.0012, 0.0026, 0.0031), 0.114)
+material("Iris", (0.026, 0.027, 0.02), 0.14)
+material("Pit", (0.009, 0.007, 0.005), 0.8)
+material("Bruise", (0.071, 0.046, 0.042), 0.86)
+material("Mouth", (0.005, 0.003, 0.004), 0.57)
+material("Shell", (0.143, 0.126, 0.104), 0.83)
+material("Scar", (0.116, 0.106, 0.09), 0.68, 0.09)
 data = defaultdict(lambda: ([], []))
 
 
@@ -169,159 +171,310 @@ def bez(points, r, mat="Hide", steps=24, flat=1):
 
 # A broad U-shaped seam wraps from the chin to the two jaw hinges.
 def lip(a):
-    x=sin(a)
-    return V((4.96*x,-5.93+5.24*abs(x)**3,-1.48-.69*x*x+.084*cos(a)+.064*sin(6*x)))
+    x = sin(a)
+    return V(
+        (4.96 * x, -5.93 + 5.24 * abs(x) ** 3, -1.48 - 0.69 * x * x + 0.054 * cos(a) + 0.064 * sin(6 * x))
+    )
+
 
 def wear(p):
-    return noise.noise_vector(p*.78)*.107+noise.noise_vector(p*3.3)*.034
+    return noise.noise_vector(p * 0.78) * 0.107 + noise.noise_vector(p * 3.3) * 0.034
 
-def barrel(a,y):
-    s,c=sin(a),cos(a)
-    f=max(.005,1-((y-4)/19)**2)**.54
-    width=6.08*f*(1-.009*(y-4))
-    h=5.09*f
+
+def barrel(a, y):
+    s, c = sin(a), cos(a)
+    f = max(0.005, 1 - ((y - 4) / 19) ** 2) ** 0.54
+    width = 6.08 * f * (1 - 0.009 * (y - 4))
+    h = 5.09 * f
     # Weight settling into the underside of the mantle.
-    sag=.7*sin(y*.32)+.11*(y-4)
-    p=V((width*s+.64*sin(.23*(y-4)),y,h*c+.56-sag))
-    fold=.23*sin(2.24*y+2*c+.64*sin(3*a))*exp(-((y-7)/4)**2)
-    p+=V((s,0,c))*(fold+.13*sin(8*a+.16*y))
+    sag = 0.7 * sin(y * 0.32) + 0.11 * (y - 4)
+    p = V((width * s + 0.64 * sin(0.23 * (y - 4)), y, h * c + 0.56 - sag))
+    fold = 0.23 * sin(2.24 * y + 2 * c + 0.64 * sin(3 * a)) * exp(-(((y - 7) / 4) ** 2))
+    p += V((s, 0, c)) * (fold + 0.13 * sin(8 * a + 0.16 * y))
     return p
 
-def muzzle(a,t):
-    s,c=sin(a),cos(a)
-    start=lip(a)
-    end=barrel(a,4)
+
+def muzzle(a, t):
+    s, c = sin(a), cos(a)
+    start = lip(a)
+    end = barrel(a, 4)
     # A heavy melon over the thin lip, with pleated expandable throat below.
-    u=1-t
-    upper=max(c,0)
-    lower=max(-c,0)
-    q=V((5.51*s,start.y-.65-1.42*upper,-1.74+6.71*upper-3.34*lower))
-    r=V((6.94*s,-2.91+1.63*abs(s),.32+6.57*upper-5.8*lower))
-    p=start*u**3+3*q*u*u*t+3*r*u*t*t+end*t**3
-    p.z-=lower**3*(.088*cos(34*a)+.06*cos(58*a))*sin(t*pi)
-    p.y+=.13*sin(28*t+2*s)*sin(t*pi)*upper
+    u = 1 - t
+    upper = max(c, 0)
+    lower = max(-c, 0)
+    q = V((5.51 * s, start.y - 0.65 - 1.42 * upper, -1.74 + 6.71 * upper - 3.34 * lower))
+    r = V((6.94 * s, -2.91 + 1.63 * abs(s), 0.32 + 6.57 * upper - 5.8 * lower))
+    p = start * u**3 + 3 * q * u * u * t + 3 * r * u * t * t + end * t**3
+    p.z -= lower**3 * (0.088 * cos(34 * a) + 0.06 * cos(58 * a)) * sin(t * pi)
+    p.y += 0.13 * sin(28 * t + 2 * s) * sin(t * pi) * upper
     return p
 
-def hide(fn,a,t):
-    p=fn(a,t)
-    return p+wear(p)
 
-def patch(fn,lo,hi,n,m,mat):
-    mesh([[hide(fn,tau*i/n,lo+(hi-lo)*j/m) for i in range(n)] for j in range(m+1)],mat)
-
-patch(muzzle,0,1,116 if lod else 380,40 if lod else 156,"Hide")
-patch(barrel,4,23,116 if lod else 380,58 if lod else 220,"Mantle")
-def cleft(a,t):
-    p=lip(a)
-    p.y+=4*t
-    p.x*=1-t
-    p.z-=.62*t
+def hide(fn, a, t):
+    p = fn(a, t)
+    p += wear(p)
+    if fn == muzzle:
+        # Healed rake wounds. A dished trough with swollen, uneven margins.
+        for aa, tt in [(0.47, 0.22), (0.76, 0.63), (2.02, 0.22)]:
+            if not tt - 0.04 < t < tt + 0.34:
+                continue
+            v = (t - tt) / 0.30
+            for i in range(3):
+                x = abs(a) - aa - 0.069 * i - 0.71 * v - 0.013 * sin(12 * v + aa)
+                r = exp(-1350 * x * x)
+                p += V((sin(a), -0.68, cos(a))) * 0.125 * r * (1 - 2 * r) * max(0, sin(pi * v))
     return p
-patch(cleft,0,1,96,8,'Mouth')
-for j in range(3):
-    strand(lambda t:hide(muzzle,tau*t,.013+j*.029),lambda t:(.088+.052*j)*(.9+.16*sin(15*tau*t)),'Fold',288,closed=True)
 
-def frame(fn,a,t):
-    p=fn(a,t)
-    u=(fn(a+.001,t)-p).normalized()
-    w=(fn(a,t+.001)-p).normalized()
-    n=u.cross(w).normalized()
-    if n.dot(V((sin(a),-.3,cos(a))))<0:n=-n
-    return p,u,n.cross(u),n
 
-def circle(p,u,v,n,profile,mat,steps=16):
-    mesh([[p+z*n+r*(u*cos(a)+v*sin(a)) for a in (i*tau/steps for i in range(steps))]
-          for z,r in profile],mat)
+def patch(fn, lo, hi, n, m, mat):
+    mesh([[hide(fn, tau * i / n, lo + (hi - lo) * j / m) for i in range(n)] for j in range(m + 1)], mat)
 
-def crust(fn,a,t,count,scale):
-    p,u,v,n=frame(fn,a,t)
+
+patch(muzzle, 0, 1, 116 if lod else 380, 40 if lod else 156, "Hide")
+patch(barrel, 4, 23, 116 if lod else 380, 58 if lod else 220, "Mantle")
+
+
+def cleft(a, t):
+    p = lip(a)
+    p.y += 4 * t
+    p.x *= 1 - t
+    p.z -= 0.62 * t
+    return p
+
+
+patch(cleft, 0, 1, 96, 8, "Mouth")
+for j in range(2):
+    strand(
+        lambda t: hide(muzzle, tau * t, 0.015 + j * (0.045 + 0.017 * cos(t * tau * 3))),
+        lambda t: (0.107 + 0.086 * j) * (0.95 + 0.23 * sin(6 * tau * t)),
+        "Fold",
+        288,
+        closed=True,
+    )
+
+
+def frame(fn, a, t):
+    p = fn(a, t)
+    u = (fn(a + 0.001, t) - p).normalized()
+    w = (fn(a, t + 0.001) - p).normalized()
+    n = u.cross(w).normalized()
+    if n.dot(V((sin(a), -0.3, cos(a)))) < 0:
+        n = -n
+    return p, u, n.cross(u), n
+
+
+def circle(p, u, v, n, profile, mat, steps=16):
+    mesh(
+        [
+            [p + z * n + r * (u * cos(a) + v * sin(a)) for a in (i * tau / steps for i in range(steps))]
+            for z, r in profile
+        ],
+        mat,
+    )
+
+
+def crust(fn, a, t, count, scale):
+    p, u, v, n = frame(fn, a, t)
     for j in range(count):
-        b=a+rng.gauss(0,.102)
-        h=t+rng.gauss(0,.086 if fn==muzzle else .74)
-        if fn==muzzle and not .07<h<.97:continue
-        p,u,v,n=frame(fn,b,h)
-        p+=wear(p)
-        r=scale*rng.uniform(.24,1)**2
-        if lod and r<scale*.63:continue
-        circle(p,u,v,n,[(z*r,w*r) for z,w in [(-.8,1.18),(.29,1),(.94,.64),(1,.44),(.29,.09)]],
-            'Shell' if j%4 else 'Scar',7 if lod else 11)
+        b = a + rng.gauss(0, 0.102)
+        h = t + rng.gauss(0, 0.086 if fn == muzzle else 0.74)
+        if fn == muzzle and not 0.07 < h < 0.97:
+            continue
+        p, u, v, n = frame(fn, b, h)
+        p += wear(p)
+        r = scale * rng.uniform(0.24, 1) ** 2
+        if lod and r < scale * 0.63:
+            continue
+        circle(
+            p,
+            u,
+            v,
+            n,
+            [(z * r, w * r) for z, w in [(-0.8, 1.18), (0.29, 1), (0.94, 0.64), (1, 0.44), (0.54, 0.29)]],
+            "Shell" if j % 4 else "Scar",
+            7 if lod else 11,
+        )
+        if not lod:
+            circle(p, u, v, n, [(r * 0.81, r * 0.38), (r * 0.62, 0.015)], "Pit", 10)
+    for j in range(8):
+        b = a + rng.gauss(0.15, 0.07)
+        h = t + rng.gauss(0, 0.056 if fn == muzzle else 0.52)
+        p, u, v, n = frame(fn, b, h)
+        r = scale * rng.uniform(0.5, 1.66)
+        circle(
+            p + wear(p),
+            u,
+            v,
+            n,
+            [(z * r, w * r) for z, w in [(-0.58, 1), (0.24, 0.67), (0.069, 0.22)]],
+            "Bruise",
+            10,
+        )
 
-for d in [-1,1]:
+
+for d in [-1, 1]:
     # Just two eyes. Wet globes lie under an overhanging fold and a soft lower lid.
-    a=d*1.275
-    p,u,v,n=frame(muzzle,a,.446)
-    v*=d
-    u*=-d
-    p+=wear(p)
-    ball(p,(.557,.557,.557),"Eye")
-    circle(p,u,v,n,[(.32,.39),(.49,.296),(.553,.23)],"Iris",40)
-    for i in range(5):
-        def orbit(t):
-            b=t*tau
-            h=sin(b)*(.36+.14*i)
-            w=cos(b)*(.69+.27*i)
-            bulge=.39-.088*i+.155*max(sin(b),0)
-            return p+v*w+u*(h-.095*w-.086*w*w)+n*(bulge-.122*w*w+.022*sin(8*b))
-        strand(orbit,lambda t:(.202 if i==0 else .17+.05*i)*(.82+.19*sin(tau*t+.65)), "Fold" if i%2==0 else "Hide",92,closed=True)
+    a = d * 1.147
+    p, u, v, n = frame(muzzle, a, 0.405)
+    v *= -1
+    u *= -d
+    p += wear(p)
+    # Lower the outer corners and break the eye socket up into bags and a brow.
+    ball(p + n * 0.09, (0.71, 0.71, 0.71), "Eye")
+    circle(p, u, v, n, [(0.626, 0.38), (0.763, 0.31), (0.79, 0.27)], "Iris", 40)
+    circle(p, u, v, n, [(0.752, 0.26), (0.797, 0.212), (0.809, 0.01)], "Eye", 40)
+    for j in range(2):
+        for side in [1, -1]:
+
+            def lid(t):
+                w = (2 * t - 1) * (1.05 + 0.63 * j)
+                h = side * (0.405 + 0.30 * j) * sin(pi * t) ** 0.87 + 0.51 * w - 0.068 * w * w
+                h += 0.055 * sin(t * 9 + side)
+                return (
+                    p
+                    + v * w
+                    + u * h
+                    + n * (0.52 + 0.095 * side - 0.235 * j - 0.39 * w * w + 0.057 * cos(t * 10))
+                )
+
+            strand(
+                lid,
+                lambda t: 0.075 + (0.208 + 0.036 * side + 0.085 * j) * sin(t * pi) ** 0.59,
+                "Fold" if not j else "Hide",
+                84,
+            )
+    for i in range(7):
+        strand(
+            lambda t: (
+                p
+                + v * (0.51 + t * 1.14)
+                + u * (-0.14 + i * 0.083 + 0.24 * t + i * t * 0.078 + 0.029 * sin(t * 14 + i))
+                + n * (0.41 - 0.83 * t + 0.044 * sin(i * 5 + t * 4))
+            ),
+            lambda t: (0.037 + 0.033 * sin(t * pi)) * (1 - t) ** 0.5,
+            "Fold",
+            25,
+        )
     # Heavy seams below the eye and behind the hinge.
     for j in range(4):
-        strand(lambda t:hide(muzzle,d*(1.65+.094*j+.064*sin(t*4)),.09+.91*t),
-            lambda t:(.095+.043*j)*sin(pi*t)**.7,'Fold',85)
+        strand(
+            lambda t: hide(muzzle, d * (1.65 + 0.094 * j + 0.064 * sin(t * 4)), 0.09 + 0.91 * t),
+            lambda t: (0.095 + 0.043 * j) * sin(pi * t) ** 0.7,
+            "Fold",
+            85,
+        )
     for j in range(4):
-        strand(lambda t:hide(barrel,d*(.53+1.91*t),4.8+j*1.13+1.7*sin(t*3.5)),
-            lambda t:(.33-.043*j)*sin(pi*t)**.55,'Fold',88)
+        strand(
+            lambda t: hide(barrel, d * (0.53 + 1.91 * t), 4.8 + j * 1.13 + 1.7 * sin(t * 3.5)),
+            lambda t: (0.33 - 0.043 * j) * sin(pi * t) ** 0.55,
+            "Fold",
+            88,
+        )
     # Long, asymmetrical rake marks with a puckered margin.
-    for k in range(3):
-        aa,tt=[(.57,.21),(.92,.55),(2.07,.16)][k]
-        for j in range(4-k):
+    for i, (aa, tt) in enumerate([(0.47, 0.22), (0.76, 0.63), (2.02, 0.22)]):
+        for j in range(3 if d == 1 else 2):
+
             def gash(t):
-                a=d*(aa+.06*j+.51*t+.012*sin(21*t+j))
-                h=tt+.21*t+.009*sin(11*t)
-                return hide(muzzle,a,h)
-            strand(gash,lambda t:(.066+.018*sin(21*t))*sin(pi*t)**.67,'Scar',52)
-    crust(muzzle,d*.85,.235,138 if d==1 else 62,.231)
-    crust(muzzle,d*1.71,.578,94,.19)
-    crust(barrel,d*.72,6,192,.31)
-    crust(barrel,d*1.27,14,112,.22)
+                a = d * (aa + 0.069 * j + 0.71 * t + 0.013 * sin(12 * t + aa))
+                return hide(muzzle, a, tt + 0.3 * t)
+
+            strand(gash, lambda t: (0.047 + 0.019 * sin(40 * t + j)) * sin(pi * t) ** 0.8, "Scar", 99)
+    crust(muzzle, d * 0.85, 0.235, 138 if d == 1 else 62, 0.231)
+    crust(muzzle, d * 1.71, 0.578, 94, 0.19)
+    for j in range(4):
+
+        def wound(t):
+            a = d * (1.18 + j * 0.049 + 0.44 * t + 0.013 * sin(17 * t + j))
+            return hide(barrel, a, 6.5 + 7.3 * t + 0.25 * j)
+
+        strand(wound, lambda t: (0.081 + 0.026 * sin(35 * t + j)) * sin(t * pi) ** 0.56, "Scar", 112)
+    crust(barrel, d * 0.72, 6, 192, 0.31)
+    crust(barrel, d * 1.27, 14, 112, 0.22)
 
     # Wide flippers with missing bites and a frayed trailing margin.
-    def flipper(t,b):
-        s=cos(b)
-        edge=max(s,0.)**4
-        tear=sum(depth*exp(-((t-at)/width)**2) for at,width,depth in
-            [(.38,.04,.31),(.51,.016,.39),(.77,.065,.54),(.89,.022,.28)])
-        notch=edge*(tear+.058*sin(162*t)+.074*sin(64*t+d))
-        chord=(.46+.68*sin(pi*t)**.46)*(1-t)**.39
-        return V((d*(4.45+9.75*t+sin(4*t)+.42*s),5.9+9.24*t+chord*(4*s-6*notch),
-            -1.4-5.92*t+1.46*sin(6*t+.38*d)+.61*chord*sin(b)+.51*s))
-    mesh([[flipper(t,b)+.4*wear(flipper(t,b)) for b in
-           (tau*i/(18 if lod else 48) for i in range(18 if lod else 48))]
-           for t in (j/(85 if lod else 240) for j in range(86 if lod else 241))],'Mantle')
+    def flipper(t, b):
+        s = cos(b)
+        edge = max(s, 0.0) ** 4
+        tear = sum(
+            depth * exp(-(((t - at) / width) ** 2))
+            for at, width, depth in [
+                (0.38, 0.04, 0.31),
+                (0.51, 0.016, 0.39),
+                (0.77, 0.065, 0.54),
+                (0.89, 0.022, 0.28),
+            ]
+        )
+        notch = edge * (tear + 0.058 * sin(162 * t) + 0.074 * sin(64 * t + d))
+        chord = (0.46 + 0.68 * sin(pi * t) ** 0.46) * (1 - t) ** 0.39
+        return V(
+            (
+                d * (4.45 + 9.75 * t + sin(4 * t) + 0.42 * s),
+                5.9 + 9.24 * t + chord * (4 * s - 6 * notch),
+                -1.4 - 5.92 * t + 1.46 * sin(6 * t + 0.38 * d) + 0.61 * chord * sin(b) + 0.51 * s,
+            )
+        )
+
+    mesh(
+        [
+            [
+                flipper(t, b) + 0.4 * wear(flipper(t, b))
+                for b in (tau * i / (18 if lod else 48) for i in range(18 if lod else 48))
+            ]
+            for t in (j / (85 if lod else 240) for j in range(86 if lod else 241))
+        ],
+        "Mantle",
+    )
 
     # Eight curling arms. Transport paired rows of recessed suckers along
     # the underside of each arm. The last part of each tip curls back.
     for j in range(4):
-        length=[23,33,39,31][j]+d*2
+        length = [23, 33, 39, 31][j] + d * 2
+
         def arm(t):
-            curl=t*t
-            a=5.67*t+.82*j+.42*d
-            return V((d*((2.05+1.84*j)*(.36+.64*min(1,t*4))+(.55+j*.45)*sin(a)+curl*4.92*cos(a*1.81)),
-               10.5+length*t-5.4*t**6+curl*2.21*sin(a*1.81),
-               -3.05+j*.75-7.3*t+2.57*sin(a+.56)+5.4*curl*sin(1.81*a)))
+            curl = t * t
+            a = 5.67 * t + 0.82 * j + 0.42 * d
+            return V(
+                (
+                    d
+                    * (
+                        (2.05 + 1.84 * j) * (0.31 + 0.69 * min(1, t * 2.9))
+                        + (0.55 + j * 0.45) * sin(a)
+                        + curl * 4.92 * cos(a * 1.81)
+                    ),
+                    13.8 + length * t - 5.4 * t**6 + curl * 2.21 * sin(a * 1.81),
+                    -3.05
+                    + j * 0.75
+                    - (12.3 - j * 2.56) * t
+                    + 2.82 * sin(a + 0.56)
+                    + 6.4 * curl * sin(1.81 * a),
+                )
+            )
+
         def girth(t):
-            return (1.82-.142*j)*(1.004-t)**.91*(.95+.064*cos(13*t+j))
-        strand(arm,girth,'Arm',222)
-        for i in range(6,62,2 if lod else 1):
-            t=i/69
-            w=(arm(t+.001)-arm(t-.001)).normalized()
-            for k in [-1,1]:
-                normal=V((d*(.58+.36*k),-.31,-.71+.4*k))
-                u=normal.cross(w).normalized()
-                n=w.cross(u).normalized()
-                radius=girth(t)*.241
-                p=arm(t)+n*girth(t)*.91
-                circle(p,u,w,n,[(a*radius,b*radius) for a,b in
-                    [(-.51,.84),(.26,.71),(.67,1),(.76,.72),(.31,.05)]],"Sucker",7 if lod else 16)
+            return (2.05 - 0.12 * j) * (1.004 - t) ** 0.74 * (0.95 + 0.064 * cos(13 * t + j))
+
+        strand(arm, girth, "Arm", 222)
+        for i in range(6, 62, 2 if lod else 1):
+            t = i / 69
+            w = (arm(t + 0.001) - arm(t - 0.001)).normalized()
+            for k in [-1, 1]:
+                normal = V((d * (0.74 + 0.43 * k), -0.31, -0.64 + 0.38 * k))
+                u = normal.cross(w).normalized()
+                n = w.cross(u).normalized()
+                radius = girth(t) * 0.293
+                p = arm(t) + n * girth(t) * 0.91
+                circle(
+                    p,
+                    u,
+                    w,
+                    n,
+                    [
+                        (a * radius, b * radius)
+                        for a, b in [(-0.51, 0.84), (0.26, 0.71), (0.67, 1), (0.76, 0.72), (0.31, 0.05)]
+                    ],
+                    "Sucker",
+                    7 if lod else 16,
+                )
 
 
 def assemble():
@@ -375,10 +528,14 @@ def studio():
     light((7, 8, 9), (0, 2, 1), 6200, 7, (0.29, 0.74, 1))
     light((6, -10, -1), (0, 1, 0), 640, 5, (1, 0.53, 0.29))
     light((-9, 21, 12), (0, 24, -2), 10500, 12, (0.37, 0.75, 1))
-    light((-7, 4, -7), (0, 4, 0), 2200, 6, (0.25, 0.64, 0.68))
-    shot("creature-maw", (9, -24, 1.1), (0, 0, .14), 32)
-    shot("creature-flank", (-23, -14, 5), (-1, 6, -.7), 25)
-    shot("creature-spine", (47, -9, 29), (0, 16, -4), 31)
+    light((-7, 4, -9), (0, 4, 0), 2200, 6, (0.25, 0.64, 0.68))
+    light((13, -11, 5), (3, 0, 1), 1750, 3, (0.81, 0.85, 0.78))
+    light((-14, -9, 1), (-4, 0, 0), 980, 2, (0.73, 0.8, 0.84))
+    light((14, 28, -12), (0, 20, -4), 7400, 9, (0.45, 0.64, 0.74))
+    light((4, -5, -5), (1, 2, 1), 148, 4, (0.78, 0.72, 0.65))
+    shot("creature-maw", (16, -24, 1.4), (1, 1, 0.14), 33)
+    shot("creature-flank", (-26, -10, 2), (-1, 6, -1.4), 26)
+    shot("creature-spine", (55, 4, 17), (0, 18, -4.9), 28)
 
 
 def sea(far=False):
@@ -406,7 +563,7 @@ def sea(far=False):
         obj = light(
             pos,
             (x + 3, 8, 0),
-            rng.uniform(650, 3100) if far else rng.uniform(300, 1320),
+            rng.uniform(440, 2020) if far else rng.uniform(300, 1320),
             1,
             (0.43, 0.91, 1),
         )
@@ -415,12 +572,13 @@ def sea(far=False):
         obj.data.size_y = 5
         obj.data.spread = 1.05 if far else 0.24
     if far:
+        light((-8, 36, -6), (0, 41, 1), 6800, 12, (0.1, 0.64, 0.85))
         light((18, 6, 12), (0, 18, 0), 14500, 12, (0.14, 0.56, 0.74))
         light((-14, 19, -20), (0, 22, 0), 22000, 17, (0.13, 0.58, 0.84))
     else:
-        light((-6, -10, 3), (0, 2, 0), 2200, 7, (0.43, 0.86, 1))
+        light((-12, -9, 1), (0, 2, 0), 4300, 7, (0.43, 0.86, 1))
         light((6, 12, 6), (0, 8, 0), 9600, 7, (0.22, 0.78, 1))
-        shot("creature-submerged", (-10, -22, -5), (0, 4, .45), 29)
+        shot("creature-submerged", (-18, -20, -4), (0, 4, 0.45), 33)
 
 
 def offshore():
@@ -474,8 +632,8 @@ def offshore():
     snow.materials.append(material("Plankton", (0.18, 0.37, 0.41), 0.42, emit=0.23))
     scene.collection.objects.link(bpy.data.objects.new("Snow", snow))
     for name, pos, target, lens in [
-        ("scale-ocean", (74, 3, 29), (0, 15, -3), 27),
-        ("scale-waterline", (12, -3.1, 5), (0, -3.8, 0), 30),
+        ("scale-ocean", (88, 6, 43), (0, 21, -4), 25),
+        ("scale-waterline", (19, -2.2, 6), (0, -1.72, 0), 29),
     ]:
         cam.location = pos
         forward = (V(target) - V(pos)).normalized()
@@ -496,6 +654,10 @@ if lod:
         export_image_format="NONE",
     )
 elif "scale" in sys.argv:
+    for obj in scene.objects:
+        if obj.type == "MESH":
+            obj.location.y += 4
+    rng = Random(713)
     sea(True)
     offshore()
 elif "water" in sys.argv:
