@@ -21,7 +21,20 @@ Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fa
 
 The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the architecture into UV1 and the fixtures, signs and flume per corner. Each hall embeds its lightmap, normal and caustic maps, and any moving props. Blender +Y becomes Three.js −Z. Platform dimensions and timings live in the GLB extras.
 
-A perspective pass records the first obstruction below the water. A second view from above controls how the passing body cuts off caustics. The water shader integrates light and suspended particles down the remaining column. Each hall gets a reflection probe. With reflections enabled, water and wet decks also get half-resolution planar reflections.
+## The shared ocean
+
+The browser draws one creature beneath all four halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans over a kilometre. The underwater camera uses the hall's world origin. Open water and the slide window sample the same pass, which stores lit colour and hit distance so suspended particles and shafts stop at the animal. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
+
+To regenerate the normal map, Cycles portraits, browser mesh and scale views, run the following after building Turnstiles. The scale views use its unpacked shell in `art/turnstiles/build/`.
+
+```powershell
+python art/turnstiles/dermis.py
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py --
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- lod
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- scale
+```
+
+The sculpt and LOD sample the same anatomical sections. The browser version uses fewer rings, simpler ray and tooth cross-sections, and fewer armour plates. Add `draft` after `--` for low-sample renders in the build directory. Full-size renders go to `art/previews/leviathan/`.
 
 ## Verification and deployment
 

@@ -1,4 +1,5 @@
 ﻿import * as T from 'three'
+import { loadCreature } from './ocean.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { prepareBath, activateBath, uniforms } from './turnstiles.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -7,6 +8,7 @@ import { platform, clamp } from './game.js'
 
 const cache = new Map(),
   loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+const animal = loadCreature(loader, uniforms.focus, uniforms.clock)
 function load(name) {
   if (!cache.has(name))
     cache.set(
@@ -87,7 +89,7 @@ function makeRopes(source, hall, count) {
 
 let current
 export async function enter(n, deaths) {
-  const hall = await load('room' + n)
+  const [hall] = await Promise.all([load('room' + n), animal])
   const { templates } = activateBath(hall, n)
   if (n < 4) load('room' + (n + 1))
   if (current) scene.remove(current.hall)

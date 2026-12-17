@@ -1,3 +1,5 @@
+import { metresPerUnit, swim } from '../src/ocean.js'
+import { Object3D, Vector3 } from 'three'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -28,7 +30,7 @@ for (const n of [1, 2, 3, 4]) {
     assert.deepEqual(finishes, new Set(expected))
   })
 
-  test(`Room 1-${n} keeps moving props, lighting attributes and the submerged mesh`, () => {
+  test(`Room 1-${n} keeps moving props and lighting attributes without a local creature`, () => {
     const mesh = (name) => doc.meshes[doc.nodes.find((n) => n.name === name).mesh]
     for (const name of props[n - 1]) assert.ok(mesh(name).primitives.length)
     const baked = ['Bath', 'Detail', 'Wayfinding']
@@ -42,8 +44,44 @@ for (const n of [1, 2, 3, 4]) {
           doc.accessors[attributes.POSITION].count,
         )
     }
-    const { min, max } = doc.accessors[mesh('Undertow').primitives[0].attributes.POSITION]
-    assert.ok(max[2] - min[2] >= 200)
-    assert.ok(max[1] < -3)
+    assert.equal(
+      doc.nodes.some((node) => node.name === 'Undertow'),
+      false,
+    )
   })
 }
+
+const asset = readFileSync('public/assets/leviathan.glb')
+const animal = JSON.parse(asset.subarray(20, 20 + asset.readUInt32LE(12)))
+const bounds = animal.meshes.flatMap((m) =>
+  m.primitives.map((p) => animal.accessors[p.attributes.POSITION]),
+)
+const jaw = Math.max(...bounds.map((b) => b.max[2]))
+
+test('the shared browser model retains its eyes, teeth, fins and kilometre scale', () => {
+  assert.ok(asset.length < 6_000_000)
+  for (const name of ['Hide', 'Web', 'Iris', 'Ivory', 'Gum', 'Throat', 'Keel'])
+    assert.ok(animal.meshes.find((m) => m.name === name)?.primitives.length)
+  assert.ok((jaw - Math.min(...bounds.map((b) => b.min[2]))) * metresPerUnit > 1000)
+})
+
+test('approach is reversible and the leading jaw reaches water level at full stare', () => {
+  const model = new Object3D()
+  model.scale.setScalar(metresPerUnit)
+  const eye = new Vector3(90, 2, -17)
+  function poseAt(t) {
+    swim(model, eye, t, 3)
+    return model.position.clone()
+  }
+  const rest = poseAt(0)
+  assert.deepEqual(rest, poseAt(2.4))
+  const midway = poseAt(4.2)
+  assert.ok(rest.y < midway.y && midway.y < poseAt(5.1).y)
+  const top = poseAt(6)
+  assert.equal(top.x, eye.x)
+  assert.equal(top.z, eye.z)
+  assert.ok(Math.abs(top.y + jaw * metresPerUnit) < 0.15)
+  assert.deepEqual(poseAt(4.2), midway)
+  assert.deepEqual(poseAt(1), rest)
+  assert.equal(model.scale.x, metresPerUnit)
+})
