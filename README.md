@@ -10,22 +10,18 @@ Open the printed **/boo/** URL and click Enter Lido for mouse capture. WASD move
 
 ## Rebuild the models
 
-The exported GLBs are checked in. To regenerate them, set `BLENDER` to the Blender executable (tested with 4.5.18 LTS) and run `python art/lido.py`. Alternatively, in PowerShell run
-
-```powershell
-& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/lido.py --
-```
-
-Room 1-1 also requires Node dependencies from `npm ci`, system Python with NumPy and Pillow, and an OptiX-capable GPU. To rebuild just Turnstiles and its two 1080p Cycles renders, run
+The GLBs are checked in. Set `BLENDER` to the Blender executable (tested with 4.5.18 LTS) and use system Python with NumPy and Pillow, Node dependencies from `npm ci` and an OptiX-capable GPU.
 
 ```powershell
 python -m pip install numpy pillow
-python art/turnstiles/build.py
+python art/lido.py
 ```
 
-Use `--preview` for quick lighting checks in `art/turnstiles/build/` or `--reuse` to reuse previously generated surface maps. The generator bakes diffuse light into UV1 for the architecture and landings and per corner for the fittings and lettering. The Meshopt GLB embeds all WebP maps, including the lightmap, ripple normals and caustic texture. The game renders the rolling body from the player's perspective and uses a separate overhead view for its shadow and wake. A reflection probe covers the room. With reflections enabled, the water and wet landings each get a half-resolution planar reflection.
+Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fast lighting check, run `python art/turnstiles/build.py 3 --preview`. Append `--reuse` if the common maps already exist under `art/turnstiles/build/`. Blender runs in background mode. Full builds write Meshopt GLBs to `public/assets/` and 1080p Cycles images to `art/previews/zone1-hifi/`.
 
-Append numbers to either `art/lido.py` command to select shared props (0) or rooms (1–4). The generator writes GLBs to `public/assets/` and local Cycles previews to `art/previews/`. Room coordinates use metres with forward along Blender +Y, converted to Three.js −Z. Platform dimensions and timings live in the GLB extras.
+The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the architecture into UV1 and the fixtures, signs and flume per corner. Each hall embeds its lightmap, normal and caustic maps, and any moving props. Blender +Y becomes Three.js −Z. Platform dimensions and timings live in the GLB extras.
+
+A perspective pass records the first obstruction below the water. A second view from above controls how the passing body cuts off caustics. The water shader integrates light and suspended particles down the remaining column. Each hall gets a reflection probe. With reflections enabled, water and wet decks also get half-resolution planar reflections.
 
 ## Verification and deployment
 
@@ -35,4 +31,4 @@ Select GitHub Actions as the repository's Pages source before deployment. The Pa
 
 ## Scope
 
-Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. It ends at the entrance to Plant. Zones 2–3 and the ending remain unbuilt. The controller uses the specified speed, jump height and gravity, giving 2.53 m of level flight before edge allowances. Human difficulty tuning, cross-browser performance checks, baked lighting for rooms 1-2 through 1-4 and recorded audio remain open.
+Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. It ends at the entrance to Plant. Zones 2–3 and the ending remain unbuilt. At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning, cross-browser performance checks and recorded audio remain open.

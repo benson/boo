@@ -1,7 +1,11 @@
-﻿// Metres, seconds. s increases into the hall (world -Z). y is foot height.
+// Metres, seconds. s increases into the hall (world -Z). y is foot height.
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 const { abs, hypot, sin, cos, max, sign } = Math
 const radius = 0.3
+// A level jump at full speed covers 4.1 m. Integrate constant acceleration
+// with a midpoint step to keep the apex independent of the physics rate.
+const airtime = 4.1 / 4
+const gravity = (8 * 1.25) / airtime ** 2
 const floating = ['rope', 'ring', 'raft', 'noodle']
 export function player(s = -4) {
   return {
@@ -150,7 +154,7 @@ export function tick(p, blocks, room, length, keys, dt) {
     p.steps += hypot(vx, vs) * dt
   }
   if (p.buffer > 0 && p.coyote > 0) {
-    p.vy = Math.sqrt(2 * 22 * 1.1)
+    p.vy = (gravity * airtime) / 2
     p.grounded = null
     p.coyote = p.buffer = 0
   }
@@ -194,8 +198,8 @@ export function tick(p, blocks, room, length, keys, dt) {
     return
   }
   const before = p.y
-  p.y += (p.vy - 11 * dt) * dt
-  p.vy -= 22 * dt
+  p.y += (p.vy - (gravity * dt) / 2) * dt
+  p.vy -= gravity * dt
   let support = null,
     top = -Infinity
   for (const b of blocks) {

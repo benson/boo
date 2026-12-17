@@ -13,6 +13,12 @@ Target: **liminal / backrooms**. Hazy, soft, quiet, empty, slightly too bright a
 - Keep the lower ceilings (Benson asked for those) and the strong reflections.
 - The horror stays in the water: the leviathan(s) below. Keep them cosmic in scale and clearly a body, and push them **deeper** so they feel abyssal rather than just under the surface: the water reads as far deeper than a pool should be, with the body softened by depth haze yet unmistakable. Room 1-1's leviathan is the model.
 
+## Benson's later direction (sent mid-run)
+
+- **Underwater light:** light shafts shining down through the water and fading into the depths, with particles, so the water reads as unreasonably deep. Realistic absorption with depth.
+- **Creatures seen through the light:** reveal the leviathan mainly by how it affects that light (occluded shafts, a vast shadow sweeping through the beams, dimming caustics, stirred particles), with at most a faint outline. Still unmistakably enormous and noticed within 20 s.
+- **Jump:** about 15% higher and further (roughly 1.25 m high, 4.1 m running), Portal-tight feel kept. Recheck all gaps and adjust layouts.
+
 ## Work
 
 1. **Room 1-1 tone pass:** relight and clean up Room 1-1 to the target above (rebake), and push its leviathan deeper. Do not remodel it.
@@ -26,3 +32,5 @@ Benson uses this PC while you work. Run Blender only with `-b`. Run every browse
 ## Deliver
 
 Branch `zone1-hifi`, commit in logical steps, push, open a PR against `main`, and do not merge it. Put Cycles renders and in-game screenshots (1920x1080 PNG) for every room in `art/previews/zone1-hifi/`, including each room's leviathan moment, and embed them in the PR. Do not touch DESIGN.md.
+
+- **Water surface:** mostly still for now: near-glassy, only faint slow ripples, no busy wake; caustics gentle and slow.
