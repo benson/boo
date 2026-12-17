@@ -13,6 +13,16 @@ const scenarios = {
     48,
   ],
   idle1: [[['wait', 60]], 60],
+  // Room 2: along the lane ropes (creeping on them, jumping between).
+  run2: [
+    [['walk', 3.8, -0.36], ...[0, 1, 2, 3].flatMap((i) => [['creep', 9.37 + 10 * i, i % 2 ? 0.36 : -0.36], ['jump', 13.65 + 10 * i, i % 2 ? -0.36 : 0.36]]), ['wait', 3], ['fall', 3]],
+    48,
+  ],
+  // Room 3: rafts, rings and noodles.
+  run3: [
+    [['walk', 2.9], ...[0, 1, 2, 3].map((i) => ['jump', 6.5 + i * 3.6]), ...[[23.05, 0], [27.1, 0.45], [31.5, 0.5], [35.63, -0.2], [39.91, -0.98], [44.21, 0]].map(([s, x]) => ['jump', s, x]), ['wait', 4]],
+    40,
+  ],
   stare1: [[['wait', 2], ['stare', 7]], 14],
 }
 const [room = 1, name = 'run1', out = '/tmp/boo-render.wav', muted = ''] = process.argv.slice(2)
