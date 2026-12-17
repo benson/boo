@@ -1,5 +1,5 @@
 ﻿import * as T from 'three'
-import { passage, poolMaterial } from './turnstiles.js'
+import { passage, poolMaterial, puddles } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { clamp } from './game.js'
 
@@ -152,7 +152,7 @@ const quad = new T.Mesh(
       if(film)col=ACESFilmicToneMapping(col);
       col*=1.-d*(.52+darkness*1.45);
       col=mix(col,col*vec3(.04,.33,.4),sub);
-      col+=(film?.006:.016)*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
+      col+=(film ? .002 : .016)*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(col*(1.-fade),1.);
       #include <colorspace_fragment>
     }`,
@@ -187,12 +187,13 @@ export function draw(p, room) {
   water.material = bath ? pool : mat
   water.position.z = bath ? -16 : -55
   water.scale.set(bath ? 22 / 18 : 1, bath ? 32 / 110 : 1, 1)
-  sky.intensity = bath ? 0.064 : 1.85
-  sun.intensity = bath ? 0.035 : 1.7
+  sky.intensity = bath ? 0.018 : 1.85
+  sun.intensity = bath ? 0.009 : 1.7
   if (bath) {
-    scene.fog.color.setHex(0x24505b)
+    scene.fog.color.setHex(0x123340)
     scene.fog.density = 0.024
-    passage(renderer, time.value, darkness.value)
+    passage(renderer, camera, size.value, time.value, darkness.value)
+    puddles(renderer, scene, camera, size.value, reflect.value)
     if (!environment) {
       const rt = new T.WebGLCubeRenderTarget(512, { type: T.HalfFloatType })
       const probe = new T.CubeCamera(0.1, 55, rt)
@@ -202,7 +203,7 @@ export function draw(p, room) {
     }
   }
   scene.environment = bath ? environment : null
-  scene.environmentIntensity = 1.12
+  scene.environmentIntensity = 1.72
   const output = bath ? hdr : target
   quad.material.uniforms.film.value = bath
   quad.material.uniforms.frame.value = output.texture

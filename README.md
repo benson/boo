@@ -23,7 +23,7 @@ python -m pip install numpy pillow
 python art/turnstiles/build.py
 ```
 
-Use `--preview` for quick lighting checks in `art/turnstiles/build/` or `--reuse` to reuse previously generated surface maps. The generator bakes diffuse light into UV1 for the architecture and landings and per corner for the fittings and lettering. The Meshopt GLB embeds all WebP maps, including the lightmap, ripple normals and caustic texture. The game takes a reflection probe at load and projects the passing mesh into a low-resolution overhead texture shared by the shadow, wake and refracted silhouette.
+Use `--preview` for quick lighting checks in `art/turnstiles/build/` or `--reuse` to reuse previously generated surface maps. The generator bakes diffuse light into UV1 for the architecture and landings and per corner for the fittings and lettering. The Meshopt GLB embeds all WebP maps, including the lightmap, ripple normals and caustic texture. The game renders the rolling body from the player's perspective and uses a separate overhead view for its shadow and wake. A reflection probe covers the room. With reflections enabled, the water and wet landings each get a half-resolution planar reflection.
 
 Append numbers to either `art/lido.py` command to select shared props (0) or rooms (1–4). The generator writes GLBs to `public/assets/` and local Cycles previews to `art/previews/`. Room coordinates use metres with forward along Blender +Y, converted to Three.js −Z. Platform dimensions and timings live in the GLB extras.
 
