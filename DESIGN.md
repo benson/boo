@@ -76,12 +76,12 @@ The shapes below only lurk, but staring down at the water for too long makes one
 | Stage | Meter | What the player sees and hears |
 | --- | --- | --- |
 | Calm | 0–40% | Normal room. |
-| Darkening | 40–65% | The water under the player’s view loses its teal and goes toward black. Caustics on the tile fade. A faint vignette. |
+| Approach | 40–85% | The dark creature becomes visible far below and rises steadily closer. Water colour and light stay unchanged. |
 | Silence | 65–85% | All ambient sound (drips, PA, hum) ducks to silence over 0.5 s. Only the player’s footsteps and breathing remain. |
-| Rising | 85–100% | A shape rises into view directly below: a pale, featureless mass growing larger. Platforms nearby start to rock. |
+| Rising | 85–100% | The head rises directly below the player. Its jaws reach the surface at 100%. Platforms nearby start to rock. |
 | Attack | 100% | The water surface bulges up and closes over the player. Death, same fade as falling in. |
 
-When the meter drains back below a threshold, that stage reverses: the shape sinks, sound returns with a soft swell, colour comes back. Recovery is visible so the player learns the rule without a tutorial.
+As the meter drains, the creature sinks back into the depths and sound returns with a soft swell below the Silence threshold. Recovery is visible so the player learns the rule without a tutorial.
 
 **Stare limit by zone**
 
@@ -100,7 +100,7 @@ When the meter drains back below a threshold, that stage reverses: the shape sin
 4. **Light from below** (Zone 3): platforms cast sharp shadows on the ceiling and walls, giving their outlines without looking at the water.
 5. **Sound:** each floating platform has a soft knock or squeak, panned in 3D, so the player can place it by ear.
 
-**The shapes themselves.** Never shown clearly. They are dark silhouettes 50–400 m long, far below the surface, softened by depth fog. Three kinds: a very long body that passes the length of a room (an eel or whale outline, without a face), a broad flat pale mass that rises during the warning stage, and the single shape at the ending that looks back. They do not chase, do not surface outside a stare attack, and never make a sound the player can locate.
+**The shapes themselves.** Never shown clearly. They are dark silhouettes 50–400 m long, far below the surface, softened by depth fog. Three kinds: a very long body that passes the length of a room (an eel or whale outline, without a face), a broad dark mass that rises during the warning stage, and the single shape at the ending that looks back. They do not chase, do not surface outside a stare attack, and never make a sound the player can locate.
 
 ## Difficulty and checkpoints
 
@@ -138,7 +138,7 @@ Bright white tile, warm hazy daylight from skylights that cannot be outside, tea
 | --- | --- | --- | --- |
 | 1-1 Turnstiles | Dry entry corridor with turnstiles, then a hall of tile ledges over 1–2 m gaps. Arches along one wall, as in the reference images. | Walk, jump, wet-tile sliding. | A shadow passes under an open drain in the floor, too long to see both ends. |
 | 1-2 Lap Pool | A 100 m lap pool crossed on its lane ropes, with short tile islands between. | Balance on ropes, Shift to slow down. | One long shape swims the full length below the floor, bigger than the pool. A scripted wake swings the ropes. |
-| 1-3 Kiddie Fountains | Splash area with pool noodles, inflatable rings and a raft, plus one jump to a landing below eye level. | Sinking and tilting platforms. First full stare warning, forced by the low landing. | The broad pale mass rises during the warning and sinks when the player looks up. |
+| 1-3 Kiddie Fountains | Splash area with pool noodles, inflatable rings and a raft, plus one jump to a landing below eye level. | Sinking and tilting platforms. First full stare warning, forced by the low landing. | The broad dark mass rises during the warning and sinks when the player looks up. |
 | 1-4 Slide Tower | Climb three lifeguard chairs and a ladder to the top of a tower, then ride a long enclosed flume down through the floor. | Using height to plan; riding the flume. | The flume passes a window that shows the water from below, endless and blue-black. Exit into Zone 2. |
 
 ### Zone 2: Plant (service tunnels)
@@ -191,14 +191,13 @@ The look follows the two reference images: small square white tile on every surf
 - planar reflection of the room on the surface;
 - refraction, with colour fading from the zone’s shallow to deep colour by depth;
 - animated caustics projected onto tile near the surface;
-- two scrolling normal maps for ripples;
-- a `darkness` input from 0 to 1 driven by the stare meter.
+- two scrolling normal maps for ripples.
 
 Below the pool floor there is no geometry, only a depth-fog gradient to near-black, so the water reads as bottomless.
 
 **Fog.** Exponential fog per zone: warm white in Zone 1, grey-green in Zone 2, black-blue in Zone 3.
 
-**Post-processing.** Soft bloom on bright tile and light sources; slight chromatic aberration and barrel distortion at the screen edges, as in the second reference image; light film grain; vignette that strengthens with the stare meter.
+**Post-processing.** Soft bloom on bright tile and light sources; slight chromatic aberration and barrel distortion at the screen edges, as in the second reference image; light film grain.
 
 **Signage.** Clean pool signage that is slightly wrong: NO RUNNING, depth markers reading 1.2 m, 2 m, then 40 m, 400 m and 4,000 m, and room numbers that skip. Text in a plain 1980s sans serif.
 
@@ -274,7 +273,7 @@ Rooms are built from a modular kit on a 1 m grid, so Codex can assemble all 12 r
 | Asset | Notes | Triangles |
 | --- | --- | --- |
 | Long shape | 300 m body, eel or whale outline, no face; animated by vertex sway in the shader | ≤ 4,000 |
-| Pale mass | Broad flat form for the stare attack; scales up as it rises | ≤ 3,000 |
+| Dark mass | Head and jaws of the creature rising during the stare attack | ≤ 3,000 |
 | Ending shape | Partly surfaced form that turns its head toward the player; only one with an armature | ≤ 8,000 |
 | Ocean set | Large ocean plane, sky dome, horizon | ≤ 2,000 |
 
