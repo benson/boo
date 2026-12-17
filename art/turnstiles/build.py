@@ -56,30 +56,52 @@ def caustics():
     image("focus", flux, flux, flux)
 
 
+def runoff():
+    # Elongated mineral trails, fine black mould and a separate pooling mask.
+    streaks = rng.normal(size=(8, 114)).astype("f")
+    streaks = np.array(
+        Image.fromarray(np.pad(streaks, 2, mode="wrap")).resize(
+            (N, N), Image.Resampling.BICUBIC, box=(2, 2, 116, 10)
+        )
+    )
+    blotches = noise(6) + noise(18) * 0.55 + noise(61) * 0.23
+    wet = np.clip((blotches + 0.2 * noise(102) - 0.28) * 8, 0, 1)
+    return np.clip(0.35 * streaks + 0.4 * blotches + 0.2 * noise(240), 0, 1), wet
+
+
 def textures():
     # A 1.6 m repeat. The grout bed and glaze have different microstructure.
     edge = np.abs((np.arange(N, dtype="f") + 0.5) % 128 - 64)
     distance = 64 - np.maximum(edge, edge[:, None])
     for key, color, rough, grain in [
-        ("ivory", (237, 239, 232), 68, 2),
-        ("wet", (144, 191, 189), 21, 3),
-        ("grout", (183, 191, 183), 195, 9),
-        ("cast", (211, 209, 198), 175, 7),
-        ("enamel", (242, 242, 241), 80, 2),
+        ("ivory", (196, 203, 191), 83, 4),
+        ("wet", (107, 158, 158), 19, 5),
+        ("grout", (96, 108, 99), 195, 9),
+        ("cast", (132, 144, 139), 175, 7),
+        ("enamel", (186, 193, 189), 80, 2),
     ]:
         print(key, flush=True)
         clouds = noise(7) + noise(21) * 0.6 + noise(64) * 0.35
         pits = noise(380) * 0.58 + noise(980) * 0.34 + noise(N) * 0.22
         variation = clouds * grain * 0.6 + pits * grain
         ao = 252
+        grime, puddle = runoff()
+        variation -= (24 if key == "enamel" else 35) * grime
         if key in ("ivory", "wet"):
             variation += rng.normal(0, 4, (16, 16)).repeat(128, 0).repeat(128, 1)
             seam = np.clip((2.6 - distance + pits * 0.22) * 1.5, 0, 1)
             bevel = np.clip(1 - distance / 6, 0, 1) ** 2
-            ao = 252 - 55 * bevel
+            ao = 250 - 94 * bevel - grime * 50
             rough = rough + seam * 125 + clouds * 9 + pits * 6
-            variation += seam * (-64 + pits * 13) + bevel * 8
-            height = -0.95 * bevel + clouds * 0.05 + pits * (0.004 + 0.07 * seam) + noise(120) * 0.018
+            variation += seam * (-86 + pits * 15 - grime * 35) + bevel * 8
+            rough = rough * (1 - puddle) + puddle * (11 + seam * 48)
+            variation -= 23 * puddle
+            height = (
+                -(0.95 - 0.59 * puddle) * bevel
+                + clouds * 0.05
+                + pits * (0.004 + 0.07 * seam)
+                + noise(120) * 0.018
+            )
         else:
             height = pits * grain * 0.004 + noise(82) * 0.03
             rough = rough + pits * 11 + clouds * 6

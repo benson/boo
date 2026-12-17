@@ -2,7 +2,7 @@
 
 import sys
 from collections import defaultdict
-from math import cos, pi, radians, sin
+from math import cos, exp, pi, radians, sin
 from pathlib import Path
 
 import bmesh
@@ -24,9 +24,9 @@ for device in prefs.devices:
     if device.use:
         print("Cycles device", device.name, flush=True)
 scene.cycles.device = "GPU"
-scene.cycles.max_bounces = 5
+scene.cycles.max_bounces = 4
 scene.cycles.sample_clamp_indirect = 3
-scene.world = bpy.data.worlds.new("Day")
+scene.world = bpy.data.worlds.new("Night")
 scene.world.color = (0.004, 0.008, 0.012)
 
 materials = {}
@@ -89,10 +89,10 @@ material("Rubber", "101c23", 0.8)
 material("Chrome", "c6dae0", 0.18, 0.88)
 material("Steel", "8ba6ac", 0.34, 0.6)
 material("Ring", "fa593d", 0.26)
-material("Blue", "a8f6ff", emit=4)
-material("Tube", "ebfffe", emit=9)
-material("Go", "52ffbf", emit=3)
-material("Exit", "ffe5c6", emit=1.65)
+material("Blue", "a8f6ff", emit=2.4)
+material("Tube", "ebfffe", emit=5)
+material("Go", "52ffbf", emit=1.4)
+material("Exit", "ffe5c6", emit=0.42)
 material("Bone", "c2ceba", 0.78)
 
 # Gather disconnected solids by bevel width, then join by lighting treatment.
@@ -184,8 +184,10 @@ def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1)):
     light = bpy.data.lights.new("Fill", "AREA")
     light.shape, light.size, light.size_y = "RECTANGLE", w, l
     light.energy, light.color = watts, color
+    light.spread = radians(109 if direction[2] < -0.9 else 138)
     obj = bpy.data.objects.new("Fill", light)
     obj.visible_transmission = False
+    obj.visible_glossy = False
     obj.location = pos
     obj.rotation_euler = Vector(direction).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(obj)
@@ -224,7 +226,7 @@ def arcade(y):
     wall(-11, y, 2, 0.4, 5.34, 10, "Lane")
     if 15 < y < 23:
         wall(-10.76, y, 1.3, 0.06, 1.6, 2.8, "Exit")
-        area((-10, y, 2.2), 54, 1.6, 2.8, (1, 0.45, 0.36), (1, 0, 0))
+        area((-10, y, 2.2), 15, 1.6, 2.8, (1, 0.45, 0.36), (1, 0, 0))
 
 
 def hall():
@@ -253,7 +255,7 @@ def hall():
             for d in [-0.08, 0.08]:
                 rod((-0.97, s + k + d, 3.54), (0.97, s + k + d, 3.54), 0.034, "Tube" if k == 0 else "Steel")
             if k == 0:
-                area((0, s, 3.45), 32, 2, 0.3)
+                area((0, s, 3.45), 15, 2, 0.3)
     wall(0, 31.72, 3.37, 4.25, 0.23, 0.64, "Petrol")
     label(0, 31.59, 3.36, "02    LAP POOL", 0.39, "Exit")
     wall(8.96, 16, 0.36, 0.36, 32, 7.3)
@@ -270,15 +272,20 @@ def hall():
         # Twin fluorescent battens. Some of the ballasts have failed.
         for side in [-1, 1]:
             x = side * 2.48
-            lit = (side, i) in [(-1, 1), (1, 3), (-1, 5)]
+            lit = (side, i) in [(-1, 1), (1, 4)]
             box(x, s, 3.8, 0.38, 3.5, 0.14, "Steel")
             box(x, s, 3.72, 0.33, 3.4, 0.04, "Coal")
             for d in [-0.088, 0.088]:
-                rod((x + d, s - 1.6, 3.66), (x + d, s + 1.6, 3.66), 0.035, "Tube" if lit else "Steel")
+                rod(
+                    (x + d, s - 1.6, 3.66),
+                    (x + d, s + 1.6, 3.66),
+                    0.035,
+                    "Tube" if lit and d < 0 else "Steel",
+                )
             for d in [-1.64, 1.64]:
                 box(x, s + d, 3.67, 0.35, 0.11, 0.16, "Milk")
             if lit:
-                area((x, s, 3.59), 74, 0.26, 3.2, (0.64, 0.94, 1))
+                area((x, s, 3.59), 55, 0.26, 3.2, (0.48, 0.81, 1))
         # A pipe chase hugging the low ceiling and long narrow return vents.
         for x in [5.26, 5.52, -5.5]:
             rod((x, y, 3.52), (x, y + 5.34, 3.52), 0.084, "Steel")
@@ -297,8 +304,12 @@ def hall():
             label(-6.67, y + 5.33, 1.95, "NO RUNNING", 0.19, "Ring", pi / 2)
     wall(-7.1, 31.6, -0.77, 0.82, 0.85, 4.52)
 
+    # Cool reflected pools under the arches and across the damp ceiling.
+    for x, s in [(-5.7, 6), (3.1, 18), (-4.9, 26)]:
+        area((x, s, 0.06), 12, 2.8, 1.4, (0.12, 0.72, 1), (x * 0.09, 0, 1))
+
     for x, s in [(4, 4), (-4.5, 15), (2, 26)]:
-        area((x, s, -2.84), 66, 2, 2, (0.16, 0.85, 1), (0, 0, 1))
+        area((x, s, -2.84), 27, 1, 1, (0.16, 0.85, 1), (0, 0, 1))
 
 
 def deck(x, y, w, l, wet=False, island=False):
@@ -354,6 +365,8 @@ def deck(x, y, w, l, wet=False, island=False):
     if island:
         wall(x, y, -1.55, 0.84, 1, 2.92)
         box(x, y, -0.33, 1.13, 1.28, 0.28, "Milk", 0.045)
+        # Low, shielded spill onto the next jump face.
+        area((x, y - 1.09, 0.11), 9, 1.35, 0.12, (0.23, 0.82, 1), (0, -1, -0.46))
         for t in [-1, 1]:
             box(x + t * 0.69, y - 0.987, 0.12, 0.21, 0.035, 0.046, "Blue")
     else:
@@ -375,8 +388,11 @@ def fittings():
         wall(8.35, s, 0.003, 1.24, 2.12, 0.72)
         for d in [-1, 1]:
             rod((8.77, s + 1.6 * d, -0.76), (8.66, s + 1.6 * d, -0.76), 0.24, "Steel", 24)
-            rod((8.67, s + 1.6 * d, -0.76), (8.63, s + 1.6 * d, -0.76), 0.18, "Blue", 24)
-            area((8.55, s + 1.6 * d, -0.76), 36, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
+            rod(
+                (8.67, s + 1.6 * d, -0.76), (8.63, s + 1.6 * d, -0.76), 0.18, "Blue" if d < 0 else "Steel", 24
+            )
+            if d < 0:
+                area((8.55, s + 1.6 * d, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
     # School pool pace clock, two hands and raised minute marks.
     for r, y, mat in [(0.98, 31.77, "Petrol"), (0.91, 31.68, "Chrome"), (0.88, 31.61, "Milk")]:
         rod((4.96, y, 2.22), (4.96, y - 0.12, 2.22), r, mat, 64)
@@ -409,6 +425,8 @@ def fittings():
 
 
 def entrance():
+    area((0, -1.44, 3.35), 2.2, 2, 0.17, (1, 0.79, 0.57), (0, 1, 0))
+    area((0, -0.96, 2.88), 4, 1.35, 0.16, (0.55, 0.72, 1), (0, -0.1, -1))
     marker("spawn_cp1", 0, -4, 0.5)
     collider(-1.22, -2, 1, 1.18, 0.96, "towel")
     for y in [-2.36, -1.64]:
@@ -472,17 +490,58 @@ def entrance():
 
 
 def leviathan():
-    # Lengthwise folds curl away from the spine. The ends remain outside the bath.
-    for side in [0, -1, 1]:
-        rings = []
-        for j in range(141):
-            s = j * 2 - 140
-            x = 5 * sin(s * 0.083) + 1.8 * sin(s * 0.19)
-            r = 8.2 + 1.3 * sin(s * 0.13) if not side else 1.12 + 0.69 * cos(s * 0.28)
-            x += side * (9.1 + 1.9 * sin(s * 0.17 + side))
-            z = -11 if not side else -7 + 1.1 * sin(s * 0.22)
-            rings.append([(x + r * cos(t * pi / 8), s, z + 0.7 * r * sin(t * pi / 8)) for t in range(16)])
-        strip(rings, "Bone", batch="Undertow")
+    # The two ends stay in the deep. Concentrate cross sections near the
+    # exposed shoulders to keep the dorsal folds continuous in silhouette.
+    def frame(s):
+        x = 3.45 * sin(0.103 * s) + 0.93 * sin(0.198 * s + 0.5)
+        z = -11.4 + 0.48 * cos(s * 0.23) - 0.002 * max(abs(s) - 50, 0) ** 2
+        width = 5.85 + 0.86 * cos(s * 0.164) + 0.45 * sin(0.37 * s)
+        return x, z, width
+
+    def place(s, dx, dz):
+        x, z, _ = frame(s)
+        roll = 0.25 * sin(0.146 * s + 0.6)
+        return (x + dx * cos(roll) - dz * sin(roll), s, z + dz * cos(roll) + dx * sin(roll))
+
+    rings = []
+    stations = [*range(-140, -60, 4), *(i * 0.4 for i in range(-150, 151)), *range(64, 141, 4)]
+    for s in stations:
+        _, _, width = frame(s)
+        ring = []
+        for i in range(48):
+            a = (i - 24) * pi / 24
+            # Swept scutes break up the crown without giving it a face.
+            crest = 1.26 + 0.46 * sin(0.54 * s) + 0.28 * cos(1.1 * s) + 0.37 * sin(0.9 * s) ** 6
+            keel = crest * exp(-38 * a * a)
+            ribs = 0.43 * exp(-80 * (abs(a) - 0.52) ** 2) + 0.28 * exp(-96 * (abs(a) - 0.89) ** 2)
+            groove = 0.13 * cos(1.7 * s + 5 * abs(a)) * exp(-3 * (abs(a) - 0.8) ** 2)
+            r = 4.52 + 0.35 * cos(0.18 * s) + keel + ribs + groove
+            ring.append(place(s, (width + groove) * sin(a), r * cos(a)))
+        rings.append(ring)
+    strip(rings, "Bone", batch="Undertow")
+
+    # Paired swept wings grow from the flanks, then narrow into long,
+    # flexible streamers. Their bases overlap the body below the pleats.
+    for start in [-25, 3, 29]:
+        for side in [-1, 1]:
+            fin = []
+            for j in range(45):
+                t = j / 44
+                s = start - 21 * t**1.55
+                w = 0.014 + 3.5 * (1 - t) ** 1.85
+                reach = 3.8 + 9.8 * sin(1.93 * t) + 0.69 * sin(8 * t + side)
+                lift = 1.5 + 1.86 * sin(5 * t + side * 0.4) + 0.4 * sin(12 * t) - 7 * t**4
+                fin.append(
+                    [
+                        place(
+                            s + w * cos(a),
+                            side * (reach + 0.23 * cos(a)),
+                            lift + 0.42 * (1 - t) * cos(a) + (0.014 + w * 0.2) * sin(a),
+                        )
+                        for a in (i * pi / 6 for i in range(12))
+                    ]
+                )
+            strip(fin, "Bone", batch="Undertow")
 
 
 def assemble():
@@ -536,7 +595,7 @@ def assemble():
 
 
 def preview():
-    water = material("Water", "35c8cd", 0.046)
+    water = material("Water", "29777c", 0.028)
     bs = water.node_tree.nodes.get("Principled BSDF")
     bs.inputs["Transmission Weight"].default_value = 0.74
     bs.inputs["IOR"].default_value = 1.333
@@ -551,6 +610,20 @@ def preview():
     surface.data.materials.append(water)
     for uv in surface.data.uv_layers.active.data:
         uv.uv *= 31
+    # A small amount of suspended mist catches the surviving light banks.
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 16, 1.95))
+    mist = bpy.context.object
+    mist.scale = (21, 32, 3.88)
+    fog = bpy.data.materials.new("Mist")
+    fog.use_nodes = True
+    nodes = fog.node_tree.nodes
+    volume = nodes.new("ShaderNodeVolumeScatter")
+    volume.inputs["Density"].default_value = 0.011
+    volume.inputs["Anisotropy"].default_value = 0.26
+    output = nodes.get("Material Output")
+    nodes.remove(nodes.get("Principled BSDF"))
+    fog.node_tree.links.new(volume.outputs[0], output.inputs["Volume"])
+    mist.data.materials.append(fog)
     bpy.ops.object.camera_add()
     scene.camera = cam = bpy.context.object
     cam.data.lens = 20
@@ -560,6 +633,7 @@ def preview():
     scene.cycles.samples = 16 if draft else 128
     scene.cycles.use_denoising = True
     scene.view_settings.look = "AgX - Medium High Contrast"
+    scene.view_settings.exposure = 0.55
     for key, eye, target in [
         ("hall", (1.32, 3.66, 2.15), (-2, 12, 1.25)),
         ("gate", (0, -3.86, 1.94), (0, 5, 1.65)),
@@ -569,6 +643,7 @@ def preview():
         scene.render.filepath = str((cache if draft else previews) / ("cycles-" + key + ".png"))
         bpy.ops.render.render(write_still=True)
     bpy.data.objects.remove(surface, do_unlink=True)
+    bpy.data.objects.remove(mist, do_unlink=True)
 
 
 hall()
