@@ -17,7 +17,8 @@ out = root / "art/previews/leviathan"
 out.mkdir(exist_ok=True, parents=True)
 cache = root / "art/turnstiles/build"
 cache.mkdir(exist_ok=True)
-lod = "lod" in sys.argv
+near = "near" in sys.argv
+lod = "lod" in sys.argv or near
 draft = "draft" in sys.argv
 rng = Random(713)
 tau = 2 * pi
@@ -40,6 +41,7 @@ scene.view_settings.look = "AgX - Medium High Contrast"
 scene.world = bpy.data.worlds.new("Slate")
 scene.world.color = (0.008, 0.011, 0.018)
 dermis = bpy.data.images.load(str(root / "public/assets/dermis.png"))
+dermis.alpha_mode = "CHANNEL_PACKED"
 dermis.colorspace_settings.name = "Non-Color"
 materials = {}
 
@@ -110,6 +112,7 @@ material("Mouth", (0.005, 0.003, 0.004), 0.57)
 material("Shell", (0.143, 0.126, 0.104), 0.83)
 material("Scar", (0.116, 0.106, 0.09), 0.68, 0.09)
 data = defaultdict(lambda: ([], []))
+cups = defaultdict(list)
 
 
 def mesh(rows, mat, loop=False):
@@ -127,7 +130,7 @@ def mesh(rows, mat, loop=False):
 
 
 def ball(p, r, mat):
-    n = 12 if lod else 28
+    n = 64 if near else 12 if lod else 28
     mesh(
         [
             [
@@ -142,7 +145,12 @@ def ball(p, r, mat):
 
 def strand(fn, r, mat="Hide", steps=24, flat=1, closed=False):
     n = 6 if lod else 12
-    steps = max(4, steps // 3) if lod else steps
+    if near:
+        n = {"Arm": 36, "Fold": 20, "Hide": 16}.get(mat, 10)
+        if mat == "Arm":
+            steps = 256
+    elif lod:
+        steps = max(4, steps // 3)
     rows = []
     u = V((0, 1, 0))
     for i in range(steps + (not closed)):
@@ -154,7 +162,18 @@ def strand(fn, r, mat="Hide", steps=24, flat=1, closed=False):
         v = w.cross(u).normalized()
         u = v.cross(w)
         rad = r(t) if callable(r) else r
-        rows.append([p + rad * (cos(a) * u + flat * sin(a) * v) for a in (tau * k / n for k in range(n))])
+        row = []
+        for k in range(n):
+            a = tau * k / n
+            axis = cos(a) * u + flat * sin(a) * v
+            q = p + rad * axis
+            if near and mat in ("Fold", "Arm"):
+                # Long creases and small compression rings, tapered at the tips.
+                s = min(1, rad * 5)
+                crease = cos(7 * a + 5 * t + 0.6 * sin(19 * t))
+                q += axis * s * (0.014 * crease + 0.023 * noise.noise(q * 3.1))
+            row.append(q)
+        rows.append(row)
     mesh(rows, mat, closed)
 
 
@@ -230,8 +249,8 @@ def patch(fn, lo, hi, n, m, mat):
     mesh([[hide(fn, tau * i / n, lo + (hi - lo) * j / m) for i in range(n)] for j in range(m + 1)], mat)
 
 
-patch(muzzle, 0, 1, 116 if lod else 380, 40 if lod else 156, "Hide")
-patch(barrel, 4, 23, 116 if lod else 380, 58 if lod else 220, "Mantle")
+patch(muzzle, 0, 1, 288 if near else 116 if lod else 380, 112 if near else 40 if lod else 156, "Hide")
+patch(barrel, 4, 23, 288 if near else 116 if lod else 380, 135 if near else 58 if lod else 220, "Mantle")
 
 
 def cleft(a, t):
@@ -264,6 +283,26 @@ def frame(fn, a, t):
 
 
 def circle(p, u, v, n, profile, mat, steps=16):
+    if near and mat in ("Shell", "Scar", "Sucker"):
+        # Split calcareous lips and eroded rims. Keep the small central pits
+        # open and bias each mouth to one side of its foot.
+        phase = p.x * 7.49 + p.y * 1.3 + p.z * 11.2
+        shell = mat != "Sucker"
+        rows = []
+        for z, r in profile:
+            row = []
+            for i in range(steps):
+                a = i * tau / steps
+                w = cos(3*a+phase) + 0.6 * sin(5*a-phase)
+                flute = cos(9*a+phase)
+                span = r * (1 + (0.07 if shell else 0.036)*w + (0.05 if shell else 0.008)*flute)
+                height = z * (1 + (0.17 if shell else 0.04)*w)
+                if mat != "Scar":
+                    cups[mat].append((min(1, r / profile[0][1]), 0.5 + 0.5 * sin(phase)))
+                row.append(p + height*n + span*(u*cos(a) + v*sin(a)) + 0.14*z*sin(phase)*v)
+            rows.append(row)
+        mesh(rows, mat)
+        return
     mesh(
         [
             [p + z * n + r * (u * cos(a) + v * sin(a)) for a in (i * tau / steps for i in range(steps))]
@@ -283,7 +322,10 @@ def crust(fn, a, t, count, scale):
         p, u, v, n = frame(fn, b, h)
         p += wear(p)
         r = scale * rng.uniform(0.24, 1) ** 2
-        if lod and r < scale * 0.63:
+        if near:
+            # Small satellites follow the same seeded colonies as the coarse mesh.
+            p = hide(fn, b, h)
+        if lod and r < scale * (0.18 if near else 0.63):
             continue
         circle(
             p,
@@ -292,9 +334,9 @@ def crust(fn, a, t, count, scale):
             n,
             [(z * r, w * r) for z, w in [(-0.8, 1.18), (0.29, 1), (0.94, 0.64), (1, 0.44), (0.54, 0.29)]],
             "Shell" if j % 4 else "Scar",
-            7 if lod else 11,
+            (24 if r > scale * 0.58 else 12) if near else 7 if lod else 11,
         )
-        if not lod:
+        if not lod or near:
             circle(p, u, v, n, [(r * 0.81, r * 0.38), (r * 0.62, 0.015)], "Pit", 10)
     for j in range(8):
         b = a + rng.gauss(0.15, 0.07)
@@ -321,8 +363,8 @@ for d in [-1, 1]:
     p += wear(p)
     # Lower the outer corners and break the eye socket up into bags and a brow.
     ball(p + n * 0.09, (0.71, 0.71, 0.71), "Eye")
-    circle(p, u, v, n, [(0.626, 0.38), (0.763, 0.31), (0.79, 0.27)], "Iris", 40)
-    circle(p, u, v, n, [(0.752, 0.26), (0.797, 0.212), (0.809, 0.01)], "Eye", 40)
+    circle(p, u, v, n, [(0.626, 0.38), (0.763, 0.31), (0.79, 0.27)], "Iris", 96 if near else 40)
+    circle(p, u, v, n, [(0.752, 0.26), (0.797, 0.212), (0.809, 0.01)], "Eye", 96 if near else 40)
     for j in range(2):
         for side in [1, -1]:
 
@@ -462,6 +504,8 @@ for d in [-1, 1]:
                 u = normal.cross(w).normalized()
                 n = w.cross(u).normalized()
                 radius = girth(t) * 0.293
+                if near:
+                    radius *= 0.94 + 0.083 * sin(6.7 * i + d + k)
                 p = arm(t) + n * girth(t) * 0.91
                 circle(
                     p,
@@ -470,10 +514,14 @@ for d in [-1, 1]:
                     n,
                     [
                         (a * radius, b * radius)
-                        for a, b in [(-0.51, 0.84), (0.26, 0.71), (0.67, 1), (0.76, 0.72), (0.31, 0.05)]
+                        for a, b in (
+                            [(-1.12, 0.89), (-0.31, 0.83), (0.15, 0.72), (0.4, 0.79), (0.59, 0.95),
+                             (0.69, 0.94), (0.76, 0.76), (0.7, 0.65), (0.38, 0.49), (0.21, 0.02)]
+                            if near else [(-0.51, 0.84), (0.26, 0.71), (0.67, 1), (0.76, 0.72), (0.31, 0.05)]
+                        )
                     ],
                     "Sucker",
-                    7 if lod else 16,
+                    22 if near else 7 if lod else 16,
                 )
 
 
@@ -490,6 +538,11 @@ def assemble():
             f.smooth = True
         bm.to_mesh(m)
         bm.free()
+        if name in cups:
+            attr = m.attributes.new("_cup", "FLOAT2", "POINT")
+            assert len(cups[name]) == len(m.vertices)
+            for item, uv in zip(attr.data, cups[name]):
+                item.vector = uv
         m.materials.append(materials[name])
         obj = bpy.data.objects.new(name, m)
         scene.collection.objects.link(obj)
@@ -647,8 +700,9 @@ def offshore():
 
 if lod:
     bpy.ops.export_scene.gltf(
-        filepath=str(root / "public/assets/leviathan.glb"),
+        filepath=str(cache / "near.glb" if near else root / "public/assets/leviathan.glb"),
         export_format="GLB",
+        export_attributes=near,
         export_cameras=False,
         export_lights=False,
         export_image_format="NONE",

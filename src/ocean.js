@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { hideShader } from './hide.js'
 
 // Metres. The halls sit alongside one another in a single ocean coordinate
 // system. Move the camera between their local origins, never tile the animal.
@@ -25,17 +26,19 @@ const eye = new T.PerspectiveCamera()
 const offset = new T.Matrix4()
 const target = new T.Vector3()
 // In the bind pose the right eye sits slightly forward of the cheek.
-const socket = new T.Vector3(5.43, 1.086, 2)
-const resting = new T.Vector3(0.9, 0.06, 0.44).normalize()
+const socket = new T.Vector3(5.3913, 1.0758, 1.9261)
+const resting = new T.Vector3(0.902, 0.072, 0.43).normalize()
 const pupil = new T.Quaternion()
+const gaze = new T.Quaternion()
 const direction = new T.Vector3()
 export const toSculpt = { value: new T.Matrix4() }
-export function follow(model, viewer) {
+export function follow(model, viewer, dt = Infinity) {
   toSculpt.value.copy(model.matrixWorld).invert()
   direction.copy(viewer).applyMatrix4(toSculpt.value).sub(socket).normalize()
-  pupil.setFromUnitVectors(resting, direction)
-  const angle = pupil.angleTo(identity)
-  if (angle > 0.4) pupil.slerp(identity, 1 - 0.4 / angle)
+  gaze.setFromUnitVectors(resting, direction)
+  const angle = gaze.angleTo(identity)
+  if (angle > 0.4) gaze.slerp(identity, 1 - 0.4 / angle)
+  pupil.slerp(gaze, 1 - Math.exp(-dt * 1.7))
   const up = direction.clone().applyQuaternion(model.quaternion).y
   return angle < 0.72 && up > 0.55
 }
@@ -107,19 +110,51 @@ let body,
   elapsed = 0,
   previous = 0
 
+// Select separately per view. The shaft camera can see the near arms
+// while the head is half a kilometre away. Distances are in sculpt units.
+const headDetail = 1,
+  armDetail = 2
+const levels = []
+const localEye = new T.Vector3()
+const highByEye = new WeakMap()
+export function detailMask(point, last = 0) {
+  const { x, y, z } = point
+  const head = Math.hypot(x, y, z - T.MathUtils.clamp(z, -12, 1))
+  const arms = Math.hypot(x, y + 7, z - T.MathUtils.clamp(z, -45, -18))
+  return (
+    (head < (last & headDetail ? 15 : 13) ? headDetail : 0) |
+    (arms < (last & armDetail ? 19 : 17) ? armDetail : 0)
+  )
+}
+function drawAnimal(renderer, camera) {
+  localEye.copy(camera.position)
+  body.worldToLocal(localEye)
+  const mask = detailMask(localEye, highByEye.get(camera))
+  highByEye.set(camera, mask)
+  for (const { mesh, region, high } of levels) mesh.visible = Boolean(mask & region) === high
+  renderer.render(ocean, camera)
+}
+
 export async function loadCreature(loader, focus, clock, swell) {
   const asset = (name) =>
     import.meta.env.BASE_URL + 'assets/' + name + '?v=' + __ASSET_VERSIONS__[name]
-  const [g, skin] = await Promise.all([
+  const [near, g, skin] = await Promise.all([
+    loader.loadAsync(asset('leviathan-near.glb')),
     loader.loadAsync(asset('leviathan.glb')),
     new T.TextureLoader().loadAsync(asset('dermis.png')),
   ])
   skin.wrapS = skin.wrapT = T.RepeatWrapping
-  body = g.scene
+  body = new T.Group()
+  body.add(g.scene, near.scene)
   body.scale.setScalar(metresPerUnit)
   body.traverse((o) => {
     if (!o.isMesh) return
     const { color, name } = o.material
+    levels.push({
+      mesh: o,
+      region: name === 'Arm' || name === 'Sucker' ? armDetail : headDetail,
+      high: o.parent === near.scene,
+    })
     o.material = new T.ShaderMaterial({
       side: T.DoubleSide,
       uniforms: {
@@ -137,7 +172,8 @@ export async function loadCreature(loader, focus, clock, swell) {
         focus,
         dermis: { value: skin },
         albedo: { value: color },
-        wet: { value: name === 'Eye' || name === 'Iris' ? 1 : 0 },
+        iris: { value: name === 'Iris' },
+        cup: { value: !!o.geometry.attributes._cup },
       },
       vertexShader: `
       uniform float clock,bend,blink;
@@ -146,8 +182,12 @@ export async function loadCreature(loader, focus, clock, swell) {
       uniform vec3 socket;
       uniform bool ocular;
       vec3 track(vec3 v){return v+2.*cross(pupil.xyz,cross(pupil.xyz,v)+pupil.w*v);}
-      varying vec3 objectPoint, world, N;
+      attribute vec2 _cup;
+      varying vec2 cupUV;
+      varying vec3 objectPoint,world,N,bindNormal;
       void main(){
+        bindNormal=normal;
+        cupUV=_cup;
         vec3 p=position;
         vec3 axis=normal;
         if(lid && p.x>0. && blink>0.){
@@ -155,7 +195,7 @@ export async function loadCreature(loader, focus, clock, swell) {
           float weight=blink*(1.-smoothstep(.72,1.25,length(delta)));
           vec3 up=normalize(vec3(-.45,.53,.89));
           p-=weight*.73*dot(delta,up)*up;
-          p+=weight*.18*vec3(.9,.06,.44);
+          p+=weight*.18*vec3(.902,.072,.43);
         }
         if(ocular && p.x>0.){
           p=socket+track(p-socket);
@@ -164,12 +204,20 @@ export async function loadCreature(loader, focus, clock, swell) {
         // The pressure wave reaches the mantle and arms after the head.
         // Evaluate in bind space so crust, creases and suckers stay attached.
         float along=max(0.,-p.z);
-        float breath=sin(clock*.419-.23*along);
-        p.xy*=1.+.014*breath*smoothstep(0.,4.,6.52-p.z);
-        float arms=smoothstep(11.,49.,along);
-        float phase=clock*.218-.149*along+.11*p.x;
-        p.x+=along*.034*sin(.097*clock-.081*along)+2.1*arms*sin(phase);
-        p.y+=along*.022*cos(.11*clock-.09*along)+1.46*arms*cos(phase*.93);
+        float breath=sin(clock*.397-.21*along);
+        p.xy*=1.+.012*breath*smoothstep(0.,4.,6.52-p.z);
+        float mantle=smoothstep(1.,16.,along);
+        float arms=smoothstep(12.,47.,along);
+        // Two travelling waves, retarded up to 9 seconds along the arms.
+        // Their tangent also moves the normal so light follows the flex.
+        float delay=.18*along;
+        float stroke=.158*(clock-delay)-.076*along;
+        float trail=.185*(clock-delay)-.122*along+.081*p.x;
+        float sway=.74*mantle+2.42*arms;
+        p.x+=sway*sin(stroke)+arms*1.45*sin(trail);
+        p.y+=.43*sway*cos(stroke*.91)+arms*1.25*cos(trail);
+        axis.z-=axis.x*(.104*sway*cos(stroke)+.225*arms*cos(trail))
+               -axis.y*(.041*sway*sin(stroke*.91)+.194*arms*sin(trail));
         // Counter-rotate each successive section by its propagation delay.
         float pitch=bend*smoothstep(0.,30.,along);
         mat2 lift=mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
@@ -184,70 +232,7 @@ export async function loadCreature(loader, focus, clock, swell) {
         world=(modelMatrix*vec4(p,1.)).xyz;
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
-      fragmentShader: `
-      uniform mat4 modelMatrix;
-      uniform bool rakingLight, daylight,panorama;
-      uniform float reveal;
-      uniform vec3 albedo;
-      uniform float clock,wet;
-      uniform sampler2D dermis,focus;
-      varying vec3 objectPoint, world,N;
-      void main(){
-        vec3 v=normalize(cameraPosition-world);
-        vec3 normal=normalize(N)*(gl_FrontFacing?1.:-1.);
-        vec3 p=objectPoint;
-        vec2 uv=vec2(p.x+.61*p.z,p.y+.34*p.z)*.52;
-        vec3 relief=texture2D(dermis,uv).xyz*2.-1.;
-        vec3 n=normalize(normal+mix(.24,.011,wet)*relief.xyy);
-        float d=length(cameraPosition-world);
-        // This pass records the first obstruction. Only diffuse light from
-        // the water column grazes the hide, with a tiny wet eye catchlight.
-        vec3 sun=normalize(vec3(.34,1.,-.21));
-        vec2 q=world.xz-world.y*sun.xz;
-        float lens=texture2D(focus,q*.009+clock*.0017).r;
-        float diffuse=max(0.,dot(n,sun));
-        float gloss=pow(max(dot(n,normalize(sun+v)),0.),52.);
-        vec3 attenuation=exp(-d*vec3(.021,.009,.006));
-        float mottling=.8+.24*sin(p.z*7.+p.x*5.+4.*relief.x);
-        vec3 film=albedo*(.23+1.08*lens)*diffuse*mottling+wet*.13*gloss;
-        vec3 dusk=vec3(.002,.023,.047);
-        // Side light describes the folds at grazing incidence. The eye
-        // reflects the overhead strip, but contains no emissive material.
-        float rim=pow(1.-clamp(dot(n,v),0.,1.),2.);
-        if(panorama){
-          vec3 key=normalize(mat3(modelMatrix)*vec3(.2,rakingLight?-.75:1.,.46));
-          float edge=max(0.,dot(key,n));
-          vec3 lit=albedo*(.45+3.1*edge)*mottling+vec3(.058,.34,.39)*(.12+1.4*lens)*(rim+edge*.65);
-          gl_FragColor=vec4(lit+vec3(.002,.027,.054),2.);
-          return;
-        }
-        float closeLight=max(.48*(1.-smoothstep(85.,235.,d)),reveal);
-        vec3 rake=normalize(vec3(-.71,.52,-.35));
-        float incidence=max(0.,dot(n,rake));
-        float bars=.5+.5*cos(dot(q,vec2(.071,.036))+.16*clock+relief.y*.35);
-        film+=closeLight*(1.-wet)*(
-          vec3(.055,.31,.39)*(.26+1.32*lens)*(.24+.76*bars)*(rim+1.3*incidence)+
-          albedo*(.88+2.14*incidence)*mottling);
-        film*=1.-.37*smoothstep(.12,.32,albedo.r)*(1.-wet);
-        if(wet>.5){
-          vec3 reflection=reflect(-v,n);
-          float strip=exp(-abs(reflection.z+.28)*56.)*smoothstep(.6,1.,reflection.y);
-          film+=closeLight*(albedo*4.+vec3(.45,.87,1.)*(1.03*gloss+.47*strip+.21*rim));
-        }
-        if(daylight){
-          if(world.y<.5)discard;
-          float key=max(0.,dot(n,normalize(vec3(.62,.64,.44))));
-          vec3 skin=albedo*(1.1+key*mottling*2.)+vec3(.12,.22,.24)*key+.21*gloss;
-          skin+=vec3(.29,.42,.45)*exp(-abs(world.y-.5)*.36);
-          skin+=rim*vec3(.22,.34,.36);
-          gl_FragColor=vec4(mix(skin,vec3(1.48,1.58,1.5),smoothstep(198.,1240.,d)),1.);
-          return;
-        }
-        if(rakingLight){
-          film+=vec3(.055,.28,.27)*(.24+1.8*lens)*(rim+.76*max(0.,dot(n,normalize(vec3(.48,1.,-.2)))));
-        }
-        gl_FragColor=vec4(mix(film*attenuation,dusk,smoothstep(70.,520.,d)),max(1.,600.-d));
-      }`,
+      fragmentShader: hideShader,
     })
   })
   horizon.material.uniforms.swell = swell
@@ -290,8 +275,9 @@ export function passUnder(model, room, p) {
   const lap = room === 2,
     pump = room === 6
   const [x, z] = origins[room]
-  const t = p.crossing
-  const peak = lap ? 13 : pump ? 7 : 4.5
+  // Integrate an exponential velocity ramp from rest on crossing the trigger.
+  const t = p.crossing - 1.2 * (1 - Math.exp(-p.crossing / 1.2))
+  const peak = lap ? 11.8 : pump ? 5.8 : 3.3
   const u = (t - peak) / (lap ? 14 : 9)
   const drift = Math.tanh(u)
   const lift = 1 - T.MathUtils.smoothstep(Math.abs(u), 0.13, 1.6)
@@ -319,7 +305,8 @@ export function passUnder(model, room, p) {
 export function renderOcean(renderer, camera, size, p, room, clock) {
   // Room clocks restart at each entrance. Keep the swimming phase continuous.
   const time = p.time + p.death
-  elapsed += Math.max(0, time - previous)
+  const delta = Math.max(0, time - previous)
+  elapsed += delta
   previous = time
   clock.value = elapsed
   eye.copy(camera)
@@ -331,17 +318,16 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   bend.value = swim(body, eye.position, p.stare, elapsed)
   // A flank lifts past the shaft aperture. Keep this
   // independent of the player's exposure and yield to the actual approach.
-  const surge =
-    room === 8 ? T.MathUtils.smoothstep(p.s, 19, 26) * T.MathUtils.smoothstep(p.y, 3, 6) : 0
+  const surge = room === 8 ? T.MathUtils.smoothstep(time, 2, 14) : 0
   body.position.y += surge * 92 * (1 - T.MathUtils.smoothstep(p.stare, 2.4, 6))
   if (room >= 9 && room <= 11) {
     const free = 1 - T.MathUtils.smoothstep(p.stare, 2.4, 6)
-    const cycle = (time * 2 * Math.PI) / (room === 10 ? 8 : 18)
+    const cycle = (time * 2 * Math.PI) / (room === 10 ? 24 : 36)
     // A tighter pass under these parallel lanes keeps the head in reach
     // of the light banks even when the earlier zones took several minutes.
     body.position.x *= 1 - 0.7 * free
     body.position.z -= 60 * free
-    body.rotation.z += free * (room === 10 ? 0.22 : 0.06) * Math.sin(cycle)
+    body.rotation.z += free * (room === 10 ? 0.1 : 0.06) * Math.sin(cycle)
     body.position.y += free * (26 + 6 * Math.cos(cycle))
   }
   blink.value = 0
@@ -354,10 +340,14 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   if (daylight.value) {
     horizon.material.uniforms.clock.value = time
     body.rotation.set(-0.18, -1.32 + 1.32 * T.MathUtils.smoothstep(p.door, 9, 24), 0.61, 'YXZ')
-    body.position.set(-28, -208 + 151 * T.MathUtils.smoothstep(p.door, 2, 11), -463)
+    body.position.set(
+      -28,
+      -208 + 151 * T.MathUtils.smoothstep(p.door, 2, 11) + 2 * Math.sin(0.32 * p.door),
+      -463,
+    )
   }
   body.updateMatrixWorld()
-  const watching = follow(body, eye.position)
+  const watching = follow(body, eye.position, delta)
   // The water shader uses the local hall coordinate system.
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   const alpha = renderer.getClearAlpha()
@@ -378,7 +368,7 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
     horizon.visible = false
     renderer.setClearColor(0, 0)
     renderer.setRenderTarget(side)
-    renderer.render(ocean, reflectionEye)
+    drawAnimal(renderer, reflectionEye)
     horizon.visible = true
   }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
@@ -387,17 +377,19 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   if (room === 4 && p.ride && p.s >= 39) {
     // The curved glass of the slide looks broadside across the whole animal.
     // Keep the view on the moving mesh for the length of the flooded tunnel.
-    const travel = T.MathUtils.smoothstep(p.s, 39, 72)
+    const travel = T.MathUtils.smoothstep(p.s, 36, 78)
     eye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-    eye.position.set(27 - 5 * travel, 7, 3 - 13 * travel).applyMatrix4(body.matrixWorld)
+    eye.position
+      .set(27 - 4.5 * travel, 6 + Math.cos(travel * Math.PI), 2 - 10 * travel)
+      .applyMatrix4(body.matrixWorld)
     eye.lookAt(target.set(0, -7, -9 - 7 * travel).applyMatrix4(body.matrixWorld))
     panorama.value = true
     reveal.value = 1
   }
-  renderer.render(ocean, eye)
+  drawAnimal(renderer, eye)
   panorama.value = false
   if (room === 8 || room === 9) {
-    side.setSize(room === 8 ? 1280 : 768, room === 8 ? 720 : 432)
+    side.setSize(room === 8 ? 1600 : 768, room === 8 ? 900 : 432)
     if (room === 9) {
       // Only the reflected water sees the crown of the head this close.
       sideEye.up.set(-1, 0, 0).applyQuaternion(body.quaternion)
@@ -407,14 +399,16 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
       // Bubbles and shafts pass between the window and the underside
       // of the arm crown. Track the mantle, leaving the arm tips free.
       sideEye.up.set(0, 0, 1).applyQuaternion(body.quaternion)
-      const sweep = 3 * Math.sin(time * 0.13)
-      sideEye.position.set(-1.5 + sweep, -24 + 4 * surge, -24).applyMatrix4(body.matrixWorld)
+      const sweep = 2.6 * Math.sin(time * 0.106)
+      sideEye.position
+        .set(-1.5 + sweep, -21 - 0.9 * Math.cos(0.15 * time), -24)
+        .applyMatrix4(body.matrixWorld)
       sideEye.lookAt(target.set(-3.4 + sweep, -7, -25).applyMatrix4(body.matrixWorld))
     }
     renderer.setRenderTarget(side)
     panorama.value = room === 8
     rakingLight.value = true
-    renderer.render(ocean, sideEye)
+    drawAnimal(renderer, sideEye)
     rakingLight.value = false
     panorama.value = false
   }

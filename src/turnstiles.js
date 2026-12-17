@@ -59,11 +59,47 @@ uniform float roomTime,doorLight;
 
 // A front moves from the far wall towards the entrance, blanking each
 // lamp in sequence. Keep enough reflected light for the edges of the route.
-float bank(float s) {
-  if(hallId!=11) return 1.;
-  float station=3.6*(floor(s/3.6)+.5);
+float stationLight(float station) {
   float t=mod(roomTime+station/4.5,18.);
   return 1.-.87*smoothstep(11.9,12.5,t)*(1.-smoothstep(15.,16.3,t));
+}
+float bank(float s) {
+  if(hallId!=11) return 1.;
+  // Blend overlapping light pools between fixtures, not at the lamp.
+  float a=3.6*(floor(s/3.6-.5)+.5);
+  return mix(stationLight(a),stationLight(a+3.6),smoothstep(.48,3.12,s-a));
+}
+// Modulate the broad fill in the bake, preserving the luminous fixtures.
+// Spacings and offsets match the bays in halls.py, plant.py and deep.py.
+vec3 bounceFalloff(vec3 p){
+  float x=abs(p.x);
+  float s=-p.z;
+  if(hallId==13){
+    float dy=mod(s+2.75,3.5)-1.75;
+    float panel=exp(-.16*x*x-.26*dy*dy);
+    vec2 bench=max(abs(vec2(p.x+2.28,s-4.65))-vec2(.16,.96),0.);
+    float shade=exp(-dot(bench,bench)*13.)*(1.-smoothstep(.5,.74,p.y));
+    float baseboard=exp(-7.*abs(p.y-.5)-6.*abs(x-3.1));
+    return vec3(.38+.48*panel)*(1.-.69*shade-.43*baseboard);
+  }
+  if(hallId==8){
+    float radius=length(vec2(x,s-16.));
+    float cone=exp(-.105*(radius-13.)*(radius-13.));
+    return mix(vec3(.31,.47,.51),vec3(.92),cone*(.67+.33*smoothstep(1.,16.,p.y)));
+  }
+  if(hallId>=9){
+    float spacing=hallId==9?4.:hallId==10?7.65:hallId==11?3.6:8.;
+    float dz=mod(s,spacing)-spacing*.5;
+    float wash=exp(-.23*dz*dz-.18*max(0.,p.y));
+    return mix(vec3(.54,.63,.69),vec3(1.,1.14,1.17),wash);
+  }
+  float bays=hallId==1?6.:hallId==2?18.:hallId==3?9.:hallId==6?6.:7.;
+  float spacing=poolLength/bays;
+  float dz=mod(s,spacing)-spacing*.5;
+  float dx=plant?x-(hallId==6?3.:2.):min(x,abs(x-5.));
+  float pool=exp(-.13*dx*dx-.19*dz*dz);
+  float falloff=plant?.45:hallId==1?.69:.47;
+  return mix(vec3(.89,.97,1.)*falloff,vec3(.86,.89,.87),pool);
 }
 float glow(vec2 p) {
   float spacing=hallId==9?4.:hallId==10?7.65:hallId==11?3.6:8.;
@@ -109,7 +145,8 @@ function glaze(material, lightMap, corners) {
       `
       reflectVec = inverseTransformDirection( reflectVec, viewMatrix );
       // Parallax correction against the pool enclosure.
-      vec3 limit=mix(vec3(-8.8,-3.,-poolLength),vec3(8.8,ceiling,0.),step(vec3(0.),reflectVec));
+      float width=hallId==8?16.:hallId==11?4.25:hallId==13?3.1:8.8;
+      vec3 limit=mix(vec3(-width,-3.,-poolLength),vec3(width,ceiling,0.),step(vec3(0.),reflectVec));
       vec3 d=(limit-bathPoint)/(reflectVec+vec3(1e-6));
       float travel=min(min(d.x,d.y),d.z);
       if(travel>0.) reflectVec=bathPoint+reflectVec*travel-probePosition;
@@ -148,6 +185,11 @@ function glaze(material, lightMap, corners) {
       #ifdef CORNER_BAKE
         outgoingLight+=diffuseColor.rgb*bounce*(1.-metalnessFactor)*.91;
       #endif
+      outgoingLight*=mix(bounceFalloff(bathPoint),vec3(1.),smoothstep(1.8,4.,totalEmissiveRadiance.g));
+      // Keep grout and wet detail on the brightest route tiles through ACES.
+      if(bathPoint.y<1.1 && hallId<=4 && totalEmissiveRadiance.g<.1){
+        outgoingLight/=1.+.27*max(0.,outgoingLight.g-.52);
+      }
       if(plant && bathPoint.x>0. && bathPoint.z<0. && bathPoint.z>-5. && bathPoint.y>ceiling-1.3){
         // A single ballast flutters very occasionally.
         float pulse=smoothstep(.95,1.,sin(clock*.63)) * pow(abs(sin(clock*17.)),8.);
@@ -157,7 +199,7 @@ function glaze(material, lightMap, corners) {
         float light=bank(-bathPoint.z);
         float rim=glow(bathPoint.xz)*exp(-abs(bathPoint.y)*.88);
         outgoingLight*=mix(.16,1.,light);
-        outgoingLight+=vec3(.115,.51,.64)*rim;
+        outgoingLight+=vec3(.09,.39,.54)*rim;
         if(hallId==11 && abs(bathPoint.x)<2.4 && bathPoint.z < -4. && bathPoint.z > -50.){
           outgoingLight*=.28;
           outgoingLight+=vec3(.023,.055,.069)*smoothstep(.47,.77,bathPoint.y);
@@ -204,7 +246,7 @@ function glaze(material, lightMap, corners) {
       if(hallId==13){
         vec3 toDoor=bathPoint-vec3(0.,.5,-8.);
         float spill=exp(-.11*toDoor.z*toDoor.z-1.3*toDoor.x*toDoor.x);
-        outgoingLight+=vec3(.19,.39,.46)*spill*doorLight;
+        outgoingLight+=vec3(.36,.65,.73)*spill*doorLight;
       }
       outgoingLight+=haze(bathPoint);
       #include <opaque_fragment>`,
@@ -224,7 +266,7 @@ vec3 hash3(vec3 p) {
 // recede into the deep when filtered instead of producing a near halo.
 vec4 obstruction(vec2 uv){
   float depth=600.-textureLod(submerged,uv,5.).a;
-  float blur=.35+4.65*smoothstep(66.,265.,depth);
+  float blur=5.*smoothstep(43.,265.,depth);
   vec4 form=textureLod(submerged,uv,blur);
   form.a=600.-form.a;
   return form;
@@ -304,21 +346,27 @@ function observationWindow(shaft) {
           vec2 glass=ripple(pane.xy+pane.z*.26);
           vec4 animal=texture2D(submerged,uv+glass*.038);
           float empty=1.-smoothstep(1.,2.,animal.a);
-          float rayBand=texture2D(waveA,vec2(uv.x*.62+uv.y*.12,uv.y*.047)+clock*.0017).r;
-          vec3 volume=vec3(.008,.18,.32)*(.25+1.41*uv.y)*max(.31,.68+2.4*(rayBand-.4));
-          vec3 sea=animal.rgb*vec3(.48,.65,.71)+empty*volume;
-          float mist=.1+.23*smoothstep(.2,.86,uv.x);
-          sea+=volume*(1.-empty)*mist;
+          vec2 line=vec2(uv.x-.14*uv.y,uv.y*.064);
+          float dust=texture2D(waveA,line*.73+clock*.0012).g;
+          float rayBand=texture2D(waveB,line*.53+vec2(.04*dust,clock*.0008)).r;
+          float fall=smoothstep(.04,.95,uv.y);
+          vec3 volume=mix(vec3(.001,.015,.033),vec3(.024,.193,.223),fall);
+          volume*=.81+1.55*(rayBand-.45)+.67*(dust-.48);
+          float rear=smoothstep(.44,.99,uv.x);
+          vec3 murk=vec3(.001,.014,.029);
+          vec3 sea=mix(animal.rgb,volume,empty);
+          if(!plant)sea=mix(sea,murk,.11+.54*rear+.19*(1.-fall));
+          sea+=volume*(1.-empty)*(.027+.051*fall);
           float rib=abs(fract(-pane.z*.25)-.5);
           if(!plant)sea+=vec3(.06,.19,.22)*(pow(2.*rib,54.)+.28*pow(abs(pane.x)/1.61,8.));
           else {
             vec2 edge=min(uv,1.-uv);
             float shafts=texture2D(focus,vec2(uv.x-.16*uv.y,uv.y*.042)+clock*.002).r;
             sea*=vec3(.66,.81,.78)*(.46+.54*smoothstep(0.,.19,min(edge.x,edge.y)));
-            sea+=vec3(.024,.13,.1)*shafts*(.28+empty);
+            sea+=vec3(.019,.089,.092)*shafts*(.18+empty);
             sea+=vec3(.065,.11,.12)*pow(max(0.,1.-abs(dot(ray,vec3(0.,0.,1.)))),5.);
           }
-          gl_FragColor=vec4(sea+scatter(cameraPosition,ray,72.+empty*115.,true,uv)*.84,1.);
+          gl_FragColor=vec4(sea+scatter(cameraPosition,ray,52.+empty*105.,true,uv)*(plant?.54:.24),1.);
           return;
         }
         vec4 form=obstruction(uv);
@@ -365,7 +413,9 @@ export async function prepareBath({ scene: hall, parser }) {
       if (!o.isMesh) return
       const m = (o.material = o.material.clone())
       const rubber = ['Raft', 'Ring', 'Rope', 'Noodle'].includes(name)
-      m.emissive.copy(m.color).multiplyScalar(rubber ? 0.14 : 0.33)
+      m.emissive
+        .copy(m.color)
+        .multiplyScalar(rubber ? 0.055 : name === 'Leaf' ? 0.065 : name === 'Board' ? 0.18 : 0.26)
       if (rubber) {
         m.roughness = name === 'Noodle' ? 0.71 : 0.27
         m.onBeforeCompile = (shader) => {
@@ -383,7 +433,8 @@ export async function prepareBath({ scene: hall, parser }) {
             float seam=abs(fract((rubberPoint.z+.09)*2.5)-.5);
             float grip=1.-smoothstep(.015,.037,seam);
             float fleck=fract(sin(dot(floor(rubberPoint.xz*245.),vec2(15.37,8.91)))*2831.);
-            outgoingLight*=.86+.12*fleck-.21*grip;
+            float up=inverseTransformDirection(normal,viewMatrix).y;
+            outgoingLight*=(.86+.12*fleck-.21*grip)*(.63+.37*smoothstep(-.45,.76,up));
             #include <opaque_fragment>`,
             )
         }

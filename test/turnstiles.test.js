@@ -1,4 +1,4 @@
-import { metresPerUnit, swim, turnPeriod, follow } from '../src/ocean.js'
+import { metresPerUnit, swim, turnPeriod, follow, detailMask } from '../src/ocean.js'
 import { Object3D, Vector3 } from 'three'
 import { MeshoptDecoder } from 'meshoptimizer'
 import { test } from 'node:test'
@@ -124,6 +124,38 @@ test('the shared browser model retains its wet eyes, closed mouth, mantle, arms 
     assert.ok(!material.emissiveFactor?.some((v) => v > 0))
   }
   assert.ok((jaw - Math.min(...bounds.map((b) => b.min[2]))) * metresPerUnit > 1000)
+})
+
+test('the compressed close model retains the anatomy and adds recessed cup detail', () => {
+  const data = readFileSync('public/assets/leviathan-near.glb')
+  const near = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)))
+  assert.ok(data.length < 10_000_000)
+  assert.ok(near.extensionsRequired.includes('EXT_meshopt_compression'))
+  for (const mesh of animal.meshes) {
+    const { name } = mesh
+    const p = near.meshes.find((m) => m.name === name).primitives[0]
+    const { POSITION, NORMAL, _CUP } = p.attributes
+    assert.equal(near.accessors[POSITION].count, near.accessors[NORMAL].count)
+    if (name === 'Sucker' || name === 'Shell')
+      assert.equal(near.accessors[_CUP].count, near.accessors[POSITION].count)
+    if (['Eye', 'Fold', 'Arm', 'Sucker', 'Hide'].includes(name))
+      assert.ok(
+        near.accessors[p.indices].count > 5 * animal.accessors[mesh.primitives[0].indices].count,
+      )
+  }
+})
+
+test('broadside, close eye and shaft views select independent regions with hysteresis', () => {
+  assert.equal(detailMask(new Vector3(25, 6, -4), 3), 0)
+  assert.equal(detailMask(new Vector3(7, 7, 5)), 1)
+  assert.equal(detailMask(new Vector3(0, -21, -24)), 2)
+  assert.equal(detailMask(new Vector3(0, -7, -14)), 3)
+  const edge = new Vector3(14, 0, 0)
+  assert.equal(detailMask(edge, 1), 1)
+  assert.equal(detailMask(edge, 0), 0)
+  edge.set(0, -25, -24)
+  assert.equal(detailMask(edge, 2), 2)
+  assert.equal(detailMask(edge, 0), 0)
 })
 
 test('the animal turns over five minutes and drifts slowly between stares', () => {

@@ -33,10 +33,12 @@ To regenerate the normal map, Cycles portraits, browser mesh and scale views, ru
 python art/turnstiles/dermis.py
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py --
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- lod
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- near
+node art/turnstiles/pack.mjs creature
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- scale
 ```
 
-The sculpt and LOD sample the same anatomical sections. The browser version samples the same folds, battered mantle, arms and sucker rows at lower resolution. Add `draft` after `--` for low-sample renders in the build directory. Full-size renders go to `art/previews/leviathan/`.
+Both browser meshes sample the same anatomical sections as the sculpt. Each camera chooses the head and arm detail independently, with a two-unit overlap to prevent repeated switching near the boundary. The close mesh adds recessed suckers, finer folds and eroded shell rims. Both meshes share a triplanar normal map with pigment in its alpha channel. Add `draft` after `--` for low-sample renders in the build directory. Full-size renders go to `art/previews/leviathan/`.
 
 ## Verification and deployment
 

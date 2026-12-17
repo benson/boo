@@ -169,10 +169,10 @@ export function draw(p, room) {
   const dry = room === 13,
     deepEnd = room >= 9 && !dry
   const plant = room >= 5 && room <= 8
-  sky.intensity = deepEnd ? 0.265 : plant ? 0.31 : 0.48
-  sun.intensity = deepEnd ? 0.055 : plant ? 0.14 : 0.29
+  sky.intensity = deepEnd ? 0.265 : plant ? 0.28 : dry ? 0.29 : 0.37
+  sun.intensity = deepEnd ? 0.055 : plant ? 0.15 : dry ? 0.11 : 0.26
   scene.fog.color.copy(plant ? plantAir : air).lerp(scene.background, descent)
-  scene.fog.density = room === 2 ? 0.017 : 0.023 + 0.042 * descent
+  scene.fog.density = room === 2 ? 0.014 : 0.021 + 0.042 * descent
   if (deepEnd) {
     scene.fog.color.setHex(0x567982)
     scene.fog.density = room === 12 ? 0.027 : 0.022
@@ -182,7 +182,7 @@ export function draw(p, room) {
   water.position.z = -length / 2
   water.scale.set((room === 8 ? 34 : 22) / 18, length / 110, 1)
   scene.environment = environments.get(room) ?? null
-  scene.environmentIntensity = 1.18
+  scene.environmentIntensity = dry ? 0.72 : plant ? 0.98 : 1.1
   if (!scene.environment) {
     uniforms.wetEnabled.value = false
     const rt = new T.WebGLCubeRenderTarget(512, { type: T.HalfFloatType })

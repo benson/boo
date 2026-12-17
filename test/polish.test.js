@@ -70,6 +70,29 @@ test('a slow pass waits for the deck, then yields to the jaw without changing sc
   }
 })
 
+test('each eye pass eases off the trigger and carries through the whole arc', () => {
+  for (const room of [2, 6, 12]) {
+    const model = new Object3D()
+    const p = spawn(room)
+    const last = new Vector3()
+    const rotation = model.quaternion.clone()
+    let travel = 0
+    for (let i = 0; i <= 40 * 60; i++) {
+      p.crossing = i / 60
+      passUnder(model, room, p)
+      if (i) {
+        const step = model.position.distanceTo(last)
+        assert.ok(step < (i === 1 ? 0.003 : 0.3))
+        assert.ok(rotation.angleTo(model.quaternion) < 0.0004)
+        travel += step
+      }
+      last.copy(model.position)
+      rotation.copy(model.quaternion)
+    }
+    assert.ok(travel > 140)
+  }
+})
+
 test('the full crossing is visible through slide glass for at least five seconds', () => {
   const { p, blocks, length } = route(4)
   p.s = 18
