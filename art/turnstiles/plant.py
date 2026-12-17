@@ -115,6 +115,11 @@ def gallery(height, bays, title, accent):
 
 def filters():
     gallery(4.85, 7, "2-1   /   FILTRATION", "Pink")
+    station()
+    filter_route()
+
+
+def station():
     kit(10, -1.45, 1.5, 0.5, pi / 2)
     wall(-1.88, 1.55, 1.87, 0.15, 2.51, 2.86, "Petrol")
     box(-1.78, 1.55, 1.99, 0.064, 1.97, 1.22, "Coal")
@@ -125,6 +130,9 @@ def filters():
     for x in (-0.97, 0.97):
         box(x, 1.48, 0.533, 0.051, 0.87, 0.006, "Milk")
     collider(0, 1.48, 0.532, 2.32, 0.87, "towel")
+
+
+def filter_route():
     for d in D:
         for j in range(6):
             y = 4 + j * 6
