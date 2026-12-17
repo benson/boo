@@ -60,7 +60,7 @@
         } else if (kind === 'stare') {
           // Look down at the water for `a` seconds.
           p.pitch = -1.1
-          stare(p, 1, step)
+          stare(p, 0.9, step)
           wait += step
           tick(p, blocks, n, length, keys, step)
           if (wait >= a) (wait = 0), i++, (p.pitch = 0)
