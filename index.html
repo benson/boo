@@ -73,6 +73,44 @@
         margin: 3vh 0;
         color: #d5efea;
       }
+      #rooms {
+        border-top: 1px solid #ffffff66;
+        padding: 1em 0;
+      }
+      #rooms small {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      #rooms button {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 7px 6px;
+        font-size: 14px;
+        background: #082f3770;
+        color: inherit;
+      }
+      #rooms button[aria-current] {
+        color: #f2a7c3;
+      }
+      #rooms button:is(:hover, :focus-visible) {
+        background: #fff6df;
+        color: #13363c;
+      }
+      kbd {
+        border: 1px solid currentColor;
+        border-radius: 3px;
+        padding: 1px 5px;
+      }
+      #room-id {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        padding: 5px 8px;
+        background: #082f37aa;
+        pointer-events: none;
+      }
       summary {
         cursor: pointer;
         border-top: 1px solid #ffffff66;
@@ -100,6 +138,9 @@
           WASD &nbsp; Move &nbsp; · &nbsp; Mouse &nbsp; Look &nbsp; · &nbsp; Space &nbsp; Jump<br />Shift
           &nbsp; Walk slowly &nbsp; · &nbsp; Esc &nbsp; Pause
         </p>
+        <div id="rooms" hidden>
+          <small>Rooms <span>L &nbsp; · &nbsp; [ Prev &nbsp; ] Next</span></small>
+        </div>
         <details>
           <summary><small>Settings</small></summary>
           <label
@@ -113,6 +154,7 @@
         </details>
       </section>
     </main>
+    <small id="room-id" hidden></small>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
