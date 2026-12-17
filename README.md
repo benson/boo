@@ -1,4 +1,4 @@
-﻿# boo · Lido
+# boo · Lido
 
 A desktop first-person platformer through eight flooded halls. Use Node 22.12+ and a WebGL 2 browser.
 
@@ -46,4 +46,13 @@ Select GitHub Actions as the repository's Pages source before deployment. The Pa
 
 ## Scope
 
-Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. The flume leads to CP2 at Filter Gallery. Balance across pipes and leave the yellow grilles promptly. Ride each Pump Hall circuit to the next landing. Cross the benches, lockers and shower dividers in Changing Rooms, then descend the Drain Shaft to the Deep End entrance. Zone 3 and the ending remain unbuilt. At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning, cross-browser performance checks and recorded audio remain open.
+Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. The flume leads to CP2 at Filter Gallery. Balance across pipes and leave the yellow grilles promptly. Ride each Pump Hall circuit to the next landing. Cross the benches, lockers and shower dividers in Changing Rooms, then descend the Drain Shaft to the Deep End entrance. Zone 3 and the ending remain unbuilt. At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning and cross-browser performance checks remain open.
+
+## Sound
+
+All sounds are real recordings (CC0, public domain, or CC BY 4.0; see
+[public/audio/CREDITS.md](public/audio/CREDITS.md)), played by `src/audio.js`
+with HRTF panning and convolution reverb from measured impulse responses.
+`tools/audio/build.py` turns the raw recordings into the game's samples, and
+`node tools/audio/render.mjs <room> <scenario> out.wav` renders a scripted run
+offline so the mix can be checked (`tools/audio/analyze.py` draws a spectrogram).
