@@ -11,7 +11,10 @@ from mathutils import Vector
 
 here = Path(__file__).resolve().parent
 cache = here / "build"
-previews = here.parent / "previews/room1-hifi"
+room = next((int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a in ("1", "2", "3", "4")), 1)
+length = [0, 32, 107, 51, 72][room]
+pool_end = 43 if room == 4 else length
+previews = here.parent / "previews/zone1-hifi"
 previews.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -26,8 +29,8 @@ for device in prefs.devices:
 scene.cycles.device = "GPU"
 scene.cycles.max_bounces = 4
 scene.cycles.sample_clamp_indirect = 3
-scene.world = bpy.data.worlds.new("Night")
-scene.world.color = (0.004, 0.008, 0.012)
+scene.world = bpy.data.worlds.new("Overcast")
+scene.world.color = (0.35, 0.42, 0.46)
 
 materials = {}
 images = {}
@@ -92,12 +95,14 @@ material("Ring", "fa593d", 0.26)
 material("Blue", "a8f6ff", emit=2.4)
 material("Tube", "ebfffe", emit=5)
 material("Go", "52ffbf", emit=1.4)
-material("Exit", "ffe5c6", emit=0.42)
+material("Exit", "ffe5c6", emit=2.3)
 material("Bone", "c2ceba", 0.78)
 
 # Gather disconnected solids by bevel width, then join by lighting treatment.
 batches = defaultdict(lambda: ([], [], []))
 letters = []
+material("Mint", "61d7c7", maps="enamel")
+material("Spray", "a3eef2", 0.09, emit=0.23)
 names = list(materials)
 
 
@@ -178,13 +183,14 @@ def collider(x, y, z, w, l, kind="tile"):
     obj = marker(kind + "_col", x, y, z - 0.05, w=w, l=l, top=z, type=kind)
     obj.empty_display_type = "CUBE"
     obj.scale = (w / 2, l / 2, 0.05)
+    return obj
 
 
 def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1)):
     light = bpy.data.lights.new("Fill", "AREA")
     light.shape, light.size, light.size_y = "RECTANGLE", w, l
     light.energy, light.color = watts, color
-    light.spread = radians(109 if direction[2] < -0.9 else 138)
+    light.spread = radians(156)
     obj = bpy.data.objects.new("Fill", light)
     obj.visible_transmission = False
     obj.visible_glossy = False
@@ -198,7 +204,9 @@ def arcade(y):
     for sign in [-1, 1]:
         outline = [(0, 3.88), (2, 3.88), (2, 1.48)]
         outline += [(1.94 * cos(i * pi / 32), 1.48 + 1.94 * sin(i * pi / 32)) for i in range(17)]
-        strip([[(x, y + sign * d, z) for d, z in outline] for x in [-7.5, -6.7]], "Porcelain", 0.009, "Bath")
+        strip(
+            [[(x, y + sign * d, z) for d, z in outline] for x in [-7.5, -6.7]], "Porcelain", 0.009, "Bath"
+        )
     for i in range(30):
         a, b = i * pi / 30 + 0.001, (i + 1) * pi / 30 - 0.001
         strip(
@@ -253,9 +261,9 @@ def hall():
         for k in [-1.9, 0, 1.9]:
             box(0, s + k, 3.62, 2.12, 0.32, 0.13, "Steel")
             for d in [-0.08, 0.08]:
-                rod((-0.97, s + k + d, 3.54), (0.97, s + k + d, 3.54), 0.034, "Tube" if k == 0 else "Steel")
+                rod((-0.97, s + k + d, 3.54), (0.97, s + k + d, 3.54), 0.034, "Tube")
             if k == 0:
-                area((0, s, 3.45), 15, 2, 0.3)
+                area((0, s, 3.45), 48, 2, 0.3)
     wall(0, 31.72, 3.37, 4.25, 0.23, 0.64, "Petrol")
     label(0, 31.59, 3.36, "02    LAP POOL", 0.39, "Exit")
     wall(8.96, 16, 0.36, 0.36, 32, 7.3)
@@ -269,10 +277,12 @@ def hall():
             break
         s = y + 8 / 3
         arcade(s)
-        # Twin fluorescent battens. Some of the ballasts have failed.
+        # Wide sources wrap around the low beams, with a slight shift in temperature.
+        area((0, s, 3.48), 260, 5, 4, (1, 0.96, 0.87))
+        area((-8.6, s, 3.52), 105, 2, 4, (0.75, 0.95, 1))
+        area((6, s, 3.45), 148, 3.5, 4, (0.8, 0.95, 1))
         for side in [-1, 1]:
             x = side * 2.48
-            lit = (side, i) in [(-1, 1), (1, 4)]
             box(x, s, 3.8, 0.38, 3.5, 0.14, "Steel")
             box(x, s, 3.72, 0.33, 3.4, 0.04, "Coal")
             for d in [-0.088, 0.088]:
@@ -280,12 +290,11 @@ def hall():
                     (x + d, s - 1.6, 3.66),
                     (x + d, s + 1.6, 3.66),
                     0.035,
-                    "Tube" if lit and d < 0 else "Steel",
+                    "Tube",
                 )
             for d in [-1.64, 1.64]:
                 box(x, s + d, 3.67, 0.35, 0.11, 0.16, "Milk")
-            if lit:
-                area((x, s, 3.59), 55, 0.26, 3.2, (0.48, 0.81, 1))
+            area((x, s, 3.59), 60, 0.26, 3.2, (0.84, 0.97, 1))
         # A pipe chase hugging the low ceiling and long narrow return vents.
         for x in [5.26, 5.52, -5.5]:
             rod((x, y, 3.52), (x, y + 5.34, 3.52), 0.084, "Steel")
@@ -380,7 +389,9 @@ def fittings():
     for s in [3.1, 14.2, 26]:
         for y in (s - 0.32, s + 0.32):
             path = [(7.2, y, -2), (7.2, y, 0.9)]
-            path += [(7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)]
+            path += [
+                (7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)
+            ]
             pipe(path + [(7.98, y, 0.35)], 0.044, axis=(0, 1, 0))
             rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
         for i in range(7):
@@ -389,7 +400,11 @@ def fittings():
         for d in [-1, 1]:
             rod((8.77, s + 1.6 * d, -0.76), (8.66, s + 1.6 * d, -0.76), 0.24, "Steel", 24)
             rod(
-                (8.67, s + 1.6 * d, -0.76), (8.63, s + 1.6 * d, -0.76), 0.18, "Blue" if d < 0 else "Steel", 24
+                (8.67, s + 1.6 * d, -0.76),
+                (8.63, s + 1.6 * d, -0.76),
+                0.18,
+                "Blue" if d < 0 else "Steel",
+                24,
             )
             if d < 0:
                 area((8.55, s + 1.6 * d, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
@@ -561,7 +576,9 @@ def assemble():
             )
         bm.normal_update()
         for f in bm.faces:
-            f.smooth = batch == "Undertow" or (count > 1 and max(map(abs, f.normal)) < 0.999)
+            f.smooth = batch in ("Undertow", "Rope", "Raft", "Noodle", "Ring", "Spray", "Flume") or (
+                count > 1 and max(map(abs, f.normal)) < 0.999
+            )
         uv = bm.loops.layers.uv.new("Surface")
         for f in bm.faces:
             axis = max(range(3), key=lambda i: abs(f.normal[i]))
@@ -591,34 +608,36 @@ def assemble():
     bpy.ops.object.convert(target="MESH")
     bpy.ops.object.join()
     bpy.context.object.name = "Wayfinding"
-    bpy.data.objects["Undertow"].hide_render = True
+    for name in ("Undertow", "Rope", "Raft", "Noodle", "Ring"):
+        if name in bpy.data.objects:
+            bpy.data.objects[name].hide_render = True
 
 
 def preview():
-    water = material("Water", "29777c", 0.028)
+    water = material("Water", "43c1ba", 0.028)
     bs = water.node_tree.nodes.get("Principled BSDF")
     bs.inputs["Transmission Weight"].default_value = 0.74
     bs.inputs["IOR"].default_value = 1.333
     normal = water.node_tree.nodes.new("ShaderNodeNormalMap")
-    normal.inputs["Strength"].default_value = 1.1
+    normal.inputs["Strength"].default_value = 0.45
     tex = texture(water.node_tree.nodes, "ripple0", True)
     water.node_tree.links.new(tex.outputs[0], normal.inputs[1])
     water.node_tree.links.new(normal.outputs[0], bs.inputs["Normal"])
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 16, -1.52))
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, pool_end / 2, -1.52))
     surface = bpy.context.object
-    surface.scale = (22, 32, 3.04)
+    surface.scale = (22, pool_end, 3.04)
     surface.data.materials.append(water)
     for uv in surface.data.uv_layers.active.data:
         uv.uv *= 31
-    # A small amount of suspended mist catches the surviving light banks.
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 16, 1.95))
+    height = [0, 3.88, 4.6, 5.8, 16.5][room]
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, pool_end / 2, height / 2))
     mist = bpy.context.object
-    mist.scale = (21, 32, 3.88)
+    mist.scale = (21, pool_end, height - 0.012)
     fog = bpy.data.materials.new("Mist")
     fog.use_nodes = True
     nodes = fog.node_tree.nodes
     volume = nodes.new("ShaderNodeVolumeScatter")
-    volume.inputs["Density"].default_value = 0.011
+    volume.inputs["Density"].default_value = 0.009
     volume.inputs["Anisotropy"].default_value = 0.26
     output = nodes.get("Material Output")
     nodes.remove(nodes.get("Principled BSDF"))
@@ -633,22 +652,30 @@ def preview():
     scene.cycles.samples = 16 if draft else 128
     scene.cycles.use_denoising = True
     scene.view_settings.look = "AgX - Medium High Contrast"
-    scene.view_settings.exposure = 0.55
-    for key, eye, target in [
-        ("hall", (1.32, 3.66, 2.15), (-2, 12, 1.25)),
-        ("gate", (0, -3.86, 1.94), (0, 5, 1.65)),
-    ]:
+    scene.view_settings.exposure = -0.49 if room == 4 else 0.12 if room == 3 else 0.22
+    copies = [] if room == 1 else halls.preview_floats()
+    for key, eye, target in views:
         cam.location = eye
         cam.rotation_euler = (Vector(target) - Vector(eye)).to_track_quat("-Z", "Y").to_euler()
-        scene.render.filepath = str((cache if draft else previews) / ("cycles-" + key + ".png"))
+        scene.render.filepath = str((cache if draft else previews) / (f"cycles-{room}-" + key + ".png"))
         bpy.ops.render.render(write_still=True)
     bpy.data.objects.remove(surface, do_unlink=True)
     bpy.data.objects.remove(mist, do_unlink=True)
+    for instance in copies:
+        bpy.data.objects.remove(instance, do_unlink=True)
 
 
-hall()
-fittings()
-entrance()
+if room == 1:
+    hall()
+    fittings()
+    entrance()
+    views = [("hall", (1.32, 3.66, 2.15), (-2, 12, 1.25)), ("gate", (0, -3.86, 1.94), (0, 5, 1.65))]
+else:
+    sys.path.insert(0, str(here))
+    sys.modules["lido_kit"] = sys.modules[__name__]
+    import halls
+
+    views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
 leviathan()
 assemble()
 if "--preview" in sys.argv:
@@ -657,7 +684,7 @@ if "--preview" in sys.argv:
 
 def bake():
     shell = bpy.data.objects["Bath"]
-    caps = bpy.data.objects["Caps"]
+    caps = bpy.data.objects.get("Caps")
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.view_layer.objects.active = shell
     shell.select_set(True)
@@ -668,7 +695,10 @@ def bake():
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(
-        angle_limit=radians(65), island_margin=0.0024, margin_method="FRACTION", rotate_method="AXIS_ALIGNED"
+        angle_limit=radians(65),
+        island_margin=0.0024,
+        margin_method="FRACTION",
+        rotate_method="AXIS_ALIGNED",
     )
     bpy.ops.object.mode_set(mode="OBJECT")
     light = bpy.data.images.new("Bounce", 2048, 2048, float_buffer=True)
@@ -679,15 +709,19 @@ def bake():
         nodes.active = node
     # Bake the continuous bed, then transfer its affine UVs to the individual
     # bevelled tiles. This keeps hundreds of tiny UV islands out of the atlas.
-    caps.hide_render = True
-    scene.cycles.samples = 512
+    if caps:
+        caps.hide_render = True
+    scene.cycles.samples = 512 if room == 1 else 320
     scene.render.bake.margin_type = "EXTEND"
     bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, margin=4, uv_layer="Bounce")
     scene.view_settings.view_transform = "Standard"
-    scene.view_settings.exposure = -0.5
+    scene.view_settings.exposure = -2.5
     light.save_render(str(cache / "bounce.png"), scene=scene)
     scene.view_settings.exposure = 0
     scene.view_settings.view_transform = "AgX"
+    if not caps:
+        mesh.uv_layers.active_index = 0
+        return
     caps.hide_render = False
     from mathutils.interpolate import poly_3d_calc
 
@@ -717,7 +751,9 @@ def bake_fixtures():
     # A lightmap chart per curved fitting or letter would waste more area
     # on padding than on shading. Store their diffuse bake at mesh corners.
     scene.cycles.samples = 256
-    for name in ["Detail", "Wayfinding"]:
+    for name in ["Detail", "Wayfinding", "Flume"]:
+        if name not in bpy.data.objects:
+            continue
         bpy.ops.object.select_all(action="DESELECT")
         obj = bpy.data.objects[name]
         obj.select_set(True)

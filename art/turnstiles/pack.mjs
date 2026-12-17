@@ -95,7 +95,7 @@ const out = Buffer.concat([
   words(body.length, 0x004e4942),
   body,
 ])
-writeFileSync(new URL('../../public/assets/room1.glb', import.meta.url), out)
+writeFileSync(new URL(`../../public/assets/room${process.argv[2] || 1}.glb`, import.meta.url), out)
 console.log(out.length, 'bytes', doc.images.length, 'textures')
 for (const mesh of doc.meshes)
   console.log(

@@ -57,7 +57,7 @@ def caustics():
 
 
 def runoff():
-    # Elongated mineral trails, fine black mould and a separate pooling mask.
+    # Subtle mineral trails and a separate pooling mask.
     streaks = rng.normal(size=(8, 114)).astype("f")
     streaks = np.array(
         Image.fromarray(np.pad(streaks, 2, mode="wrap")).resize(
@@ -74,11 +74,11 @@ def textures():
     edge = np.abs((np.arange(N, dtype="f") + 0.5) % 128 - 64)
     distance = 64 - np.maximum(edge, edge[:, None])
     for key, color, rough, grain in [
-        ("ivory", (196, 203, 191), 83, 4),
-        ("wet", (107, 158, 158), 19, 5),
-        ("grout", (96, 108, 99), 195, 9),
-        ("cast", (132, 144, 139), 175, 7),
-        ("enamel", (186, 193, 189), 80, 2),
+        ("ivory", (232, 235, 225), 83, 4),
+        ("wet", (148, 191, 188), 19, 5),
+        ("grout", (168, 181, 174), 195, 9),
+        ("cast", (217, 217, 207), 175, 7),
+        ("enamel", (240, 240, 237), 80, 2),
     ]:
         print(key, flush=True)
         clouds = noise(7) + noise(21) * 0.6 + noise(64) * 0.35
@@ -86,16 +86,16 @@ def textures():
         variation = clouds * grain * 0.6 + pits * grain
         ao = 252
         grime, puddle = runoff()
-        variation -= (24 if key == "enamel" else 35) * grime
+        variation -= 7 * grime
         if key in ("ivory", "wet"):
             variation += rng.normal(0, 4, (16, 16)).repeat(128, 0).repeat(128, 1)
             seam = np.clip((2.6 - distance + pits * 0.22) * 1.5, 0, 1)
             bevel = np.clip(1 - distance / 6, 0, 1) ** 2
-            ao = 250 - 94 * bevel - grime * 50
+            ao = 250 - 53 * bevel - grime * 11
             rough = rough + seam * 125 + clouds * 9 + pits * 6
-            variation += seam * (-86 + pits * 15 - grime * 35) + bevel * 8
+            variation += seam * (-56 + pits * 9 - grime * 9) + bevel * 8
             rough = rough * (1 - puddle) + puddle * (11 + seam * 48)
-            variation -= 23 * puddle
+            variation -= 8 * puddle
             height = (
                 -(0.95 - 0.59 * puddle) * bevel
                 + clouds * 0.05
@@ -110,12 +110,15 @@ def textures():
         image(key + "-orm", ao, rough, 255)
         normal(key + "-n", height, 136)
     for i in range(2):
-        height = noise(10 + i * 4, 512) + 0.4 * noise(22, 512) + 0.14 * noise(40, 512) + 0.04 * noise(89, 512)
+        height = (
+            noise(10 + i * 4, 512) + 0.4 * noise(22, 512) + 0.14 * noise(40, 512) + 0.04 * noise(89, 512)
+        )
         normal("ripple" + str(i), height, 97)
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    room = next((a for a in args if a in ("1", "2", "3", "4")), "1")
     if "--reuse" not in args:
         textures()
     # Keep the focus map identical for incremental and full builds.
@@ -139,4 +142,4 @@ if __name__ == "__main__":
         if "--preview" not in args:
             light = Image.open(cache / "bounce.png").convert("RGB")
             light.filter(ImageFilter.GaussianBlur(0.82)).save(cache / "bounce.webp", quality=96)
-            subprocess.run(["node", here / "pack.mjs"], check=True)
+            subprocess.run(["node", here / "pack.mjs", room], check=True)
