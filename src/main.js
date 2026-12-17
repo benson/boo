@@ -1,6 +1,7 @@
 import { player, tick, stare } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter } from './rooms.js'
+import { levelSelect, levels, roomShortcut, startRoom } from './levels.js'
 import { startAudio, pauseAudio, resetAudio, setVolume, sound } from './audio.js'
 
 const $ = (s) => document.querySelector(s)
@@ -14,6 +15,7 @@ let deaths = Number(localStorage.getItem(saveKey)),
   finished = false
 let active = false,
   started = false,
+  focusRooms = false,
   last = 0,
   acc = 0
 
@@ -29,12 +31,33 @@ function render() {
   pose(room, p)
   return draw(p, room.n)
 }
+if (levelSelect) {
+  $('#rooms').hidden = false
+  levels.forEach(({ id, name }, i) => {
+    const button = document.createElement('button')
+    button.innerHTML = `<kbd>${i + 1}</kbd> ${id} · ${name}`
+    button.onclick = () => play(false, i + 1)
+    $('#rooms').append(button)
+  })
+}
 function menu() {
   $('main').hidden = active
-  $('header span').textContent = finished
-    ? 'Lido complete'
-    : ['Turnstiles', 'Lap Pool', 'Kiddie Fountains', 'Slide Tower'][room.n - 1]
-  $('header span:last-child').textContent = '0' + room.n + ' / 04'
+  const level = levels[room.n - 1]
+  $('header span').textContent = finished ? 'Lido complete' : level.name
+  $('header span:last-child').textContent = [room.n, levels.length]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(' / ')
+  if (levelSelect) {
+    $('#room-id').hidden = !active
+    $('#room-id').textContent = level.id
+    $('#rooms [aria-current]')?.removeAttribute('aria-current')
+    const current = $('#rooms').querySelectorAll('button')[room.n - 1]
+    current.setAttribute('aria-current', 'true')
+    if (focusRooms && !active) {
+      current.focus()
+      focusRooms = false
+    }
+  }
   $('#play').textContent = finished
     ? 'Play again'
     : started
@@ -43,10 +66,12 @@ function menu() {
         ? 'Continue'
         : 'Enter Lido'
   $('#new').hidden = !started && localStorage.getItem(saveKey) === null
-  $('#play').disabled = false
+  $('#play').disabled = loading
 }
 async function change(n) {
   loading = true
+  $('#play').disabled = true
+  $('#rooms').inert = true
   acc = 0
   room = await enter(n, deaths)
   p = player(n === 1 ? -4 : -2)
@@ -54,17 +79,19 @@ async function change(n) {
   render()
   last = performance.now()
   loading = false
+  $('#rooms').inert = false
   menu()
 }
-function play(reset) {
+function play(reset, target) {
   if (loading) return
   startAudio()
   if (reset) {
     localStorage.removeItem(saveKey)
     deaths = 0
   }
-  if (reset || finished) change(1)
-  else if (!started) resetAudio(1)
+  if (target) change(target)
+  else if (reset || finished) change(1)
+  else if (!started) resetAudio(room.n)
   finished = false
   started = true
   canvas.requestPointerLock()
@@ -84,7 +111,16 @@ window.addEventListener('blur', () => {
   if (active) document.exitPointerLock()
 })
 document.addEventListener('keydown', (e) => {
-  if (!active || loading) return
+  if (loading) return
+  if (levelSelect && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    if (active && e.code === 'KeyL') {
+      focusRooms = true
+      return document.exitPointerLock()
+    }
+    const target = roomShortcut(e.code, active, room.n)
+    if (target) return active ? change(target) : play(false, target)
+  }
+  if (!active) return
   keys.add(e.code)
   if (e.code === 'Space' && !e.repeat) p.buffer = 0.1
   if (e.code === 'Escape') document.exitPointerLock()
@@ -128,7 +164,7 @@ function frame(now) {
   sound(p, room)
 }
 
-change(1)
+change(levelSelect ? startRoom(location.search) : 1)
   .then(() => requestAnimationFrame(frame))
   .catch((err) => {
     $('#play').textContent = 'Load failed · Reload to retry'
