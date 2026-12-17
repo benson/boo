@@ -4,3 +4,4 @@ node_modules/
 dist/
 art/previews/
 __pycache__/
+art/turnstiles/build/
