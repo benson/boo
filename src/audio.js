@@ -2,7 +2,8 @@
 // played through Web Audio: HRTF panning for things in the room, a measured
 // impulse response for the hall, and separate buses so the stare system can
 // duck the world while the player's own body stays audible.
-import { bank, rooms } from './sounds.js'
+import { pumpClock } from './game.js'
+import { bank, roomSpec } from './sounds.js'
 
 const { random, min, max, hypot, sin, cos } = Math
 const pick = (list) => list[Math.floor(random() * list.length)]
@@ -19,7 +20,8 @@ const buffers = new Map(),
   irs = new Map(),
   loops = []
 let state = fresh()
-let toyClock = new WeakMap()
+let toyClock = new WeakMap(),
+  machine = new WeakMap()
 // Names to skip, for rendering stems offline (tools/audio).
 export const mute = new Set()
 const muted = (name) => mute.size && [...mute].some((m) => name.startsWith(m))
@@ -177,7 +179,7 @@ export function startAudio(context) {
 }
 
 function loadRoom(n) {
-  const spec = rooms[n]
+  const spec = roomSpec(n)
   if (!irs.has(spec.ir)) irs.set(spec.ir, fetchBuffer('ir/' + spec.ir).catch(() => null))
   return irs.get(spec.ir).then((ir) => {
     if (ir && roomN === n) verb.buffer = ir
@@ -185,11 +187,17 @@ function loadRoom(n) {
 }
 
 function startBeds(room) {
-  const spec = rooms[room.n]
+  const spec = roomSpec(room.n),
+    L = room.length
   stopLoops()
   // Air handling and the faint wash of a big wet room, everywhere at once.
   loop('tone-hall', { gain: dB(spec.tone), wet: 0 })
-  loop('hvac', { gain: dB(spec.hvac), wet: 0.05, at: [7, 6, spec.length * 0.6], ref: 8 })
+  loop('hvac', { gain: dB(spec.hvac), wet: 0.05, at: [7, 6, L * 0.6], ref: 8 })
+  // Plant machinery: tube lights overhead, water in the pipes, the pumps.
+  if (spec.buzz) for (const f of [0.2, 0.55, 0.85]) loop('buzz', { gain: dB(spec.buzz), wet: 0.15, at: [random() * 6 - 3, 2.7, L * f], ref: 1, rate: vary(0.02) })
+  if (spec.pipe) for (const f of [0.3, 0.7]) loop('pipe', { gain: dB(spec.pipe), wet: 0.3, at: [random() < 0.5 ? -5 : 6, 1.5, L * f], ref: 2 })
+  if (spec.paUnder) state.paAt = 6 + random() * 8
+  state.pumps = spec.pump ? [0.25, 0.5, 0.75].map((f) => loop('pump', { gain: dB(spec.pump), wet: 0.4, at: [0, -1, L * f], ref: 5, rate: vary(0.03) })).filter(Boolean) : []
   // Water lapping against the tiled islands, at most one emitter every few metres.
   let last = -Infinity
   for (const b of [...room.blocks].sort((a, c) => a.s - c.s)) {
@@ -207,6 +215,7 @@ export function resetAudio(n) {
   roomN = n
   state = fresh()
   toyClock = new WeakMap()
+  machine = new WeakMap()
   if (!ctx) return
   loadRoom(n)
   const now = ctx.currentTime
@@ -229,8 +238,8 @@ export function setVolume(v) {
 function surface(b) {
   if (!b) return 'tile'
   if (b.type === 'ring' || b.type === 'raft') return 'inflatable'
-  if (b.type === 'seat' || b.type === 'ladder') return 'metal'
-  return { wet: 'wet', towel: 'towel', rope: 'rope', noodle: 'foam' }[b.type] || 'tile'
+  if (['seat', 'ladder', 'pad', 'bank'].includes(b.type)) return 'metal'
+  return { wet: 'wet', towel: 'towel', rope: 'rope', noodle: 'foam', beam: 'pipe', grille: 'grate' }[b.type] || 'tile'
 }
 
 // One foot coming down, alternating left and right of the body.
@@ -243,6 +252,12 @@ function footstep(p, kind, weight = 1) {
     play(pick(bank.knock), { ...o, gain: dB(-12) * weight * vary(0.3), rate: vary(0.12) })
     play(pick(bank.steps.splash), { ...o, gain: dB(-17) * weight * vary(0.3), rate: vary(0.1) })
     if (random() < 0.3) play(pick(bank.creak), { ...o, gain: dB(-22) * vary(0.3), rate: vary(0.1) })
+    return
+  }
+  if (kind === 'pipe' || kind === 'grate') {
+    // A hollow steel pipe rings low; a grate rattles in its frame.
+    play(pick(bank.steps.metal), { ...o, gain: dB(-2) * weight * vary(0.2), rate: (kind === 'pipe' ? 0.78 : 1.1) * vary(0.05) })
+    if (kind === 'grate') play(pick(bank.clank), { ...o, gain: dB(-24) * weight * vary(0.3), rate: 1.6 * vary(0.1), filter: { type: 'highpass', freq: 900 } })
     return
   }
   const set = bank.steps[kind] || bank.steps.tile
@@ -305,7 +320,7 @@ export function sound(p, room) {
   if (!ctx || !allLoaded) return
   const now = ctx.currentTime,
     t = p.time,
-    spec = rooms[room.n]
+    spec = roomSpec(room.n)
   listener(p)
   if (state.bedsDue) {
     state.bedsDue = false
@@ -393,9 +408,12 @@ export function sound(p, room) {
     state.paAt = t + 60 + random() * 120
     const at = [random() < 0.5 ? -6 : 7.5, 4, p.s + (random() < 0.5 ? -1 : 1) * (30 + random() * 25)]
     // Mostly heard as reverb: the far speaker's direct sound barely arrives.
-    const o = { at, ref: 3, wet: 1.2 }
-    play(pick(bank.chime), { ...o, gain: dB(-26), filter: { type: 'bandpass', freq: 1000, q: 0.5 } })
-    play(pick(bank.pa), { ...o, gain: dB(-31), delay: 2.4, filter: { type: 'bandpass', freq: 650, q: 0.45 } })
+    // In the filter gallery the speaker is under the water: dull and close.
+    const sunk = spec.paUnder
+    const o = sunk ? { at: [at[0], -2.5, p.s + (at[2] - p.s) * 0.3], ref: 2, wet: 0.5 } : { at, ref: 3, wet: 1.2 }
+    const band = (f) => (sunk ? { freq: f * 0.6 } : { type: 'bandpass', freq: f, q: 0.5 })
+    play(pick(bank.chime), { ...o, gain: dB(sunk ? -14 : -26), filter: band(1000) })
+    play(pick(bank.pa), { ...o, gain: dB(sunk ? -15 : -31), delay: 2.4, filter: band(650) })
   }
 
   // Something very large, far below, moving.
@@ -419,6 +437,30 @@ export function sound(p, room) {
     const o = { at: [b.x, b.y, b.s], wet: 0.5, ref: 1.5 }
     play(pick(set), { ...o, gain: dB(-26 + 12 * rock) * vary(0.3), rate: vary(0.15) })
     if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-28 + 8 * rock) * vary(0.3), rate: vary(0.1) })
+  }
+
+  // Plant machinery reacting to the player.
+  for (const b of room.blocks) {
+    if (b.type === 'grille') {
+      // A drop grille lets go: a heavy clank, then it hits the water.
+      const was = machine.get(b) || 0
+      if (b.drop > 0 && !was) play(pick(bank.clank), { at: [b.x, b.y, b.s], gain: dB(-6), rate: vary(0.06), wet: 0.6, ref: 2 })
+      if (b.drop > 0.6 && was <= 0.6) play(pick(bank.steps.splash), { at: [b.x, 0, b.s], gain: dB(-8), rate: 0.8, wet: 0.6, ref: 2 })
+      machine.set(b, b.drop)
+    } else if (b.type === 'bank') {
+      // A locker bank tipping under your weight groans on its feet.
+      const was = machine.get(b) || 0
+      if (Math.abs(b.roll) > 0.18 && was <= 0.18) play(pick(bank.clank), { at: [b.x, b.y, b.s], gain: dB(-18), rate: 0.55 * vary(0.08), wet: 0.4, ref: 2, filter: { freq: 1500 } })
+      machine.set(b, Math.abs(b.roll))
+    }
+  }
+  if (state.pumps?.length) {
+    // The pumps slow and stall while the shape passes under the current.
+    const speed = (pumpClock(t + 0.05) - pumpClock(t)) / 0.05
+    for (const v of state.pumps) {
+      v.src.playbackRate.setTargetAtTime(0.75 + 0.25 * speed, now, 0.5)
+      v.level.gain.setTargetAtTime(dB(spec.pump) * (0.35 + 0.65 * speed), now, 0.5)
+    }
   }
 
   // The slide: water rushing in the tube, louder as you pick up speed. Once

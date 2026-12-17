@@ -173,6 +173,16 @@ save('slide', norm(seamless(norm(rush[:n], rms=-20) + 0.5 * norm(pipe[:n], rms=-
 bank('chime', [trim(filt(load('fs238428'), 'high', 200), 55, 0.5)], peak=-3)
 bank('pa', [trim(filt(load('fs159719', 12, 9), 'band', [250, 3500]), 60, 0.6), trim(filt(load('fs159719', 60, 9), 'band', [250, 3500]), 60, 0.6)], peak=-3)
 
+# Zone 2 machinery ------------------------------------------------------
+save('buzz', norm(seamless(filt(load('fs454098', 5), 'high', 80), 20, 2), rms=-22))
+# Pump hall: a pool plant room's tonal hum over a big ventilation fan.
+pump = filt(load('fs884106', 5, 34), 'high', 30)
+fan = filt(load('fs453546', 0, 30), 'high', 30)
+n = min(len(pump), len(fan))
+save('pump', norm(seamless(norm(pump[:n], rms=-20) + 0.7 * norm(fan[:n], rms=-20), n / SR - 3, 3), rms=-18))
+save('pipe', norm(seamless(filt(load('fs550919', 60, 34), 'high', 40), 30, 3), rms=-22))
+bank('clank', shots(filt(load('fs269694'), 'high', 50), 4, 1.6, gap=1.0, below=50), peak=-2)
+
 # Impulse responses -----------------------------------------------------
 # Measured early reflections (first 80 ms of a real concrete space) joined to
 # a decaying-noise tail whose reverb time per band matches a tiled hall:
@@ -210,3 +220,6 @@ def ir(name, pattern, rts, length):
 ir('hall', 'fs732457', (2.8, 2.6, 2.1, 1.5), 4.2)
 ir('hall-long', 'fs843277', (3.4, 3.2, 2.5, 1.8), 5.0)
 ir('tower', 'fs732025', (3.0, 2.8, 2.2, 1.6), 4.5)
+ir('tunnel', 'fs175363', (1.6, 1.4, 1.1, 0.8), 2.6)
+ir('lockers', 'fs732030', (1.4, 1.3, 1.1, 0.8), 2.4)
+ir('shaft', 'fs846029', (4.8, 4.4, 3.4, 2.3), 6.5)
