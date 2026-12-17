@@ -7,7 +7,6 @@ export const bank = {
     tile: n('step-tile', 6),
     wet: n('step-wet', 6),
     towel: n('step-towel', 4),
-    rope: n('step-rope', 4),
     inflatable: n('step-float', 4),
     foam: n('step-float', 4),
     metal: n('step-metal', 4),

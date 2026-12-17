@@ -19,6 +19,7 @@ const buffers = new Map(),
   irs = new Map(),
   loops = []
 let state = fresh()
+let toyClock = new WeakMap()
 // Names to skip, for rendering stems offline (tools/audio).
 export const mute = new Set()
 const muted = (name) => mute.size && [...mute].some((m) => name.startsWith(m))
@@ -28,7 +29,6 @@ function fresh() {
     dripAt: 1 + random() * 2,
     paAt: 40 + random() * 50,
     groanAt: 25 + random() * 30,
-    knockAt: 1,
     steps: 0,
     foot: 0,
     fall: 0,
@@ -206,6 +206,7 @@ function startBeds(room) {
 export function resetAudio(n) {
   roomN = n
   state = fresh()
+  toyClock = new WeakMap()
   if (!ctx) return
   loadRoom(n)
   const now = ctx.currentTime
@@ -236,13 +237,20 @@ function surface(b) {
 function footstep(p, kind, weight = 1) {
   const side = (state.foot = 1 - state.foot) ? 0.13 : -0.13
   const at = [p.x + cos(p.yaw) * side, p.y + 0.02, p.s - sin(p.yaw) * side]
-  const set = bank.steps[kind] || bank.steps.tile
   const o = { at, bus: body, ref: 1.6, wet: 0.35 }
+  if (kind === 'rope') {
+    // Lane-rope floats: a hollow plastic knock, water slapping, a cable creak.
+    play(pick(bank.knock), { ...o, gain: dB(-12) * weight * vary(0.3), rate: vary(0.12) })
+    play(pick(bank.steps.splash), { ...o, gain: dB(-17) * weight * vary(0.3), rate: vary(0.1) })
+    if (random() < 0.3) play(pick(bank.creak), { ...o, gain: dB(-22) * vary(0.3), rate: vary(0.1) })
+    return
+  }
+  const set = bank.steps[kind] || bank.steps.tile
   // Creeping (slow walk) lands softly: quieter and duller.
   const soft = weight < 0.8 ? { type: 'lowpass', freq: 1800 + 4000 * weight } : undefined
-  play(pick(set), { ...o, gain: dB(1) * weight * vary(0.18), rate: vary(0.05), filter: soft })
+  const trim = { towel: -4, inflatable: -9, foam: -9, metal: -3 }[kind] || 0
+  play(pick(set), { ...o, gain: dB(1 + trim) * weight * vary(0.18), rate: vary(0.05), filter: soft })
   if (kind === 'wet' && random() < 0.5) play(pick(bank.steps.splash), { ...o, gain: dB(-18) * weight * vary(0.3), rate: vary(0.08) })
-  if (kind === 'rope') play(pick(bank.creak), { ...o, gain: dB(-16) * vary(0.3), rate: vary(0.1) })
   if (kind === 'inflatable') play(pick(bank.squeak), { ...o, gain: dB(-16) * weight * vary(0.3), rate: vary(0.12) })
 }
 
@@ -343,7 +351,7 @@ export function sound(p, room) {
   // Jumps and landings.
   if (!ground && p.vy < 0) state.fall = max(state.fall, -p.vy)
   if (state.grounded && !ground && p.vy > 0) {
-    footstep(p, kind, 0.8)
+    footstep(p, surface(state.grounded), 0.8)
     play(pick(bank.cloth), { gain: dB(-20) * vary(0.2), rate: vary(0.06), wet: 0.05, bus: body })
     if (random() < 0.4) play(pick(bank.effort), { gain: dB(-32) * vary(0.2), wet: 0.05, bus: body })
   }
@@ -351,7 +359,10 @@ export function sound(p, room) {
     const impact = min(1, state.fall / 8)
     if (impact > 0.15) {
       const at = [p.x, p.y, p.s]
-      play(pick(bank.land[kind] || bank.land.tile), { at, gain: dB(-10) * (0.4 + 0.6 * impact), rate: vary(0.04), wet: 0.4, bus: body, ref: 1.6 })
+      if (kind === 'tile' || kind === 'wet' || kind === 'towel')
+        play(pick(bank.land.tile), { at, gain: dB(kind === 'towel' ? -16 : -10) * (0.4 + 0.6 * impact), rate: vary(0.04), wet: 0.4, bus: body, ref: 1.6, filter: kind === 'towel' ? { freq: 1200 } : undefined })
+      // Floating toys take a landing by pushing water away.
+      if (ground.floating) play(pick(bank.steps.splash), { at: [p.x, 0, p.s], gain: dB(-12) * impact, rate: vary(0.1), wet: 0.4, bus: body, ref: 1.6 })
       play(pick(bank.cloth), { gain: dB(-20) * impact, rate: vary(0.06), wet: 0.05, bus: body, delay: 0.03 })
       if (kind !== 'tile' && kind !== 'wet') footstep(p, kind, impact)
       if (kind === 'wet') play(pick(bank.steps.splash), { at, gain: dB(-14) * impact, wet: 0.4, bus: body, ref: 1.6 })
@@ -390,19 +401,20 @@ export function sound(p, room) {
     play(pick(bank.moan), { bus: below, gain: dB(spec.deep + 14), rate: 0.25 + random() * 0.08, wet: 0, filter: { freq: 220 } })
   }
 
-  // Floating toys knock and squeak as they rock.
-  if (t > state.knockAt) {
-    state.knockAt = t + 0.5 + random() * 1.5
-    const rock = (p.stare - 5.1) / 0.9
-    for (const b of room.blocks) {
-      if (!b.floating || b === ground) continue
-      const d = hypot(b.x - p.x, b.s - p.s)
-      if (d > 14 || random() > 0.25 + rock) continue
-      const set = b.type === 'rope' ? bank.creak : b.type === 'noodle' ? bank.knock : bank.squeak
-      const o = { at: [b.x, b.y, b.s], wet: 0.5, ref: 1.5 }
-      play(pick(set), { ...o, gain: dB(-22 + 10 * max(0, rock)) * vary(0.3), rate: vary(0.15) })
-      if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-26) * vary(0.3), rate: vary(0.1) })
-    }
+  // Floating toys: each on its own clock, an occasional soft bump on still
+  // water, rapid knocking once the thing below rocks the surface.
+  const rock = min(1, max(0, (p.stare - 5.1) / 0.9))
+  for (const b of room.blocks) {
+    if (!b.floating || b === ground) continue
+    const due = toyClock.get(b)
+    if (due === undefined || (rock && due - t > 1.5)) toyClock.set(b, t + (rock ? 0.3 : 3) + random() * (rock ? 1.2 : 14))
+    if (due === undefined || t < due) continue
+    toyClock.delete(b)
+    if (hypot(b.x - p.x, b.s - p.s) > 16) continue
+    const set = b.type === 'rope' ? bank.creak : b.type === 'noodle' ? bank.knock : bank.squeak
+    const o = { at: [b.x, b.y, b.s], wet: 0.5, ref: 1.5 }
+    play(pick(set), { ...o, gain: dB(-26 + 12 * rock) * vary(0.3), rate: vary(0.15) })
+    if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-28 + 8 * rock) * vary(0.3), rate: vary(0.1) })
   }
 
   // The slide at the end of the Lido.
