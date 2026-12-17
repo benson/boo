@@ -9,6 +9,9 @@ const { random, min, max, hypot, sin, cos } = Math
 const pick = (list) => list[Math.floor(random() * list.length)]
 const vary = (amount) => 1 + (random() * 2 - 1) * amount
 const dB = (v) => 10 ** (v / 20)
+// Overall level: a quiet mix with real dynamics, lifted so it plays at a
+// normal listening level; the limiter catches the loudest splashes.
+const makeup = dB(8)
 
 let ctx, out, muffle, master, verb, verbOut, under
 let world, body, below
@@ -29,6 +32,7 @@ const muted = (name) => mute.size && [...mute].some((m) => name.startsWith(m))
 function fresh() {
   return {
     dripAt: 1 + random() * 2,
+    fidgetAt: 8,
     paAt: 40 + random() * 50,
     groanAt: 25 + random() * 30,
     steps: 0,
@@ -165,7 +169,7 @@ export function startAudio(context) {
   muffle.frequency.value = 20000
   muffle.Q.value = 0.5
   muffle.connect(out)
-  master = gainNode(muffle)
+  master = gainNode(muffle, makeup)
   verb = ctx.createConvolver()
   verbOut = gainNode(master)
   verb.connect(verbOut)
@@ -221,7 +225,7 @@ export function resetAudio(n) {
   const now = ctx.currentTime
   for (const p of [muffle.frequency, master.gain, under.gain]) p.cancelScheduledValues(now)
   muffle.frequency.setValueAtTime(20000, now)
-  master.gain.setTargetAtTime(1, now, 0.4)
+  master.gain.setTargetAtTime(makeup, now, 0.4)
   under.gain.setTargetAtTime(0, now, 0.2)
   for (const b of [world, body, below]) ride(b, 1, now, 0.3)
 }
@@ -366,6 +370,13 @@ export function sound(p, room) {
     footstep(p, kind, min(1, 0.45 + speed / 5))
   }
 
+  // Standing still for a while: the small sounds of a body shifting its weight.
+  if (!ground || speed > 0.1) state.fidgetAt = t + 6 + random() * 8
+  else if (t > state.fidgetAt) {
+    state.fidgetAt = t + 5 + random() * 10
+    play(pick(bank.cloth), { gain: dB(-30) * vary(0.3), rate: 0.9 * vary(0.08), wet: 0.1, bus: body })
+  }
+
   // Jumps and landings.
   if (!ground && p.vy < 0) state.fall = max(state.fall, -p.vy)
   if (state.grounded && !ground && p.vy > 0) {
@@ -438,6 +449,15 @@ export function sound(p, room) {
     play(pick(set), { ...o, gain: dB(-26 + 12 * rock) * vary(0.3), rate: vary(0.15) })
     if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-28 + 8 * rock) * vary(0.3), rate: vary(0.1) })
   }
+
+  // A peeker at the waterline: when it slips back under, a small wet sound
+  // where it was, at the edge of hearing.
+  const peeker = room.encounters?.active || null
+  if (state.peeker && !peeker) {
+    const { x, z } = state.peeker.point
+    play(pick(bank.steps.splash), { at: [x, -0.1, -z], gain: dB(-26), rate: 0.75 * vary(0.1), wet: 0.5, ref: 1, filter: { freq: 2500 } })
+  }
+  state.peeker = peeker
 
   // Plant machinery reacting to the player.
   for (const b of room.blocks) {
