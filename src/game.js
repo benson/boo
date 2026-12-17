@@ -25,6 +25,7 @@ export function player(s = -4) {
     time: 0,
     death: 0,
     ride: 0,
+    crossing: 0,
     steps: 0,
   }
 }
@@ -37,6 +38,16 @@ export function spawn(n) {
   return p
 }
 
+// Only use solid, stationary landings for a retry. Never restore the
+// timing of a hazard, active stare, drowning or a moving platform.
+export function retryPoint(n, ground) {
+  if (!ground) return
+  if (n === 2 && ground.type === 'tile' && ground.s === 53)
+    return { s: 53, x: ground.x, y: ground.top, crossing: 25 }
+  if (n === 8 && ground.type === 'ledge' && Math.abs(ground.angle - Math.PI) < 0.01)
+    return { s: ground.s, x: ground.x, y: ground.top, yaw: 1.73 }
+}
+
 export function atExit(p, n, length) {
   if (n === 13) return p.fade >= 2
   if (n === 8) return p.s < -1 && p.grounded?.type === 'threshold' && p.y < 1
@@ -44,7 +55,7 @@ export function atExit(p, n, length) {
 }
 
 export function gazeRate(samples, watching) {
-  if (!samples[12 * 4]) return 0
+  if (samples[12 * 4] < 22) return 0
   let coverage = 0
   for (let i = 0; i < 100; i += 4) coverage += samples[i]
   return (coverage / (25 * 255)) * (watching ? 1.75 : 1)
@@ -58,9 +69,16 @@ export function stare(p, rate, dt, room = 1) {
   if (p.stare >= 6) p.death = 0.001
 }
 
-export function platform(data, x, s) {
+// The visible steel aprons and their collision share one measurement.
+// Deck extensions grow only toward the crossing. Locker caps overhang both ways.
+export function platform(data, x, s, room) {
+  const endDeck = data.type === 'tile' && ((room === 2 && s > 100) || (room === 5 && s > 37))
+  const lip = endDeck ? 0.58 : data.type === 'bank' ? 0.19 : 0
+  if (endDeck) s -= lip / 2
   return {
     ...data,
+    lip,
+    l: data.l + lip * (endDeck ? 1 : 2),
     x,
     s,
     x0: x,
@@ -159,7 +177,7 @@ export function machinery(b, p, dt) {
     b.y = b.top + 0.025 * sin(2 * a) + 0.09 * clamp((p.stare - 5.1) / 0.9, 0, 1) * sin(4 * p.time)
   } else if (b.type === 'grille') {
     if (on || b.age) b.age += dt
-    b.drop = clamp((b.age - 0.72) * 2.2, 0, 1.34)
+    b.drop = clamp((b.age - 0.88) * 2.2, 0, 1.34)
     b.y = b.top - b.drop
   } else if (b.type === 'bank') {
     b.roll += ((on ? clamp((b.x - p.x) * 0.53, -0.36, 0.36) : 0) - b.roll) * (1 - Math.exp(-5 * dt))
@@ -185,6 +203,7 @@ function balance(p, b, side, moving, slow, dt) {
 
 export function tick(p, blocks, room, length, keys, dt) {
   p.time += dt
+  if ((room === 2 || room === 6 || room === 12) && (p.crossing || p.s > 2.5)) p.crossing += dt
   const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
   const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
   const slow = keys.has('ShiftLeft') || keys.has('ShiftRight')
@@ -192,7 +211,9 @@ export function tick(p, blocks, room, length, keys, dt) {
   if (p.ride) {
     p.ride += dt
     p.x += (side * 0.78 - p.x) * dt * 6
-    p.s += dt * Math.min(19, 6 + 4 * p.ride)
+    // Water brakes at the glass sleeve before the exit sluice.
+    const brake = clamp((p.s - 33) / 12, 0, 1)
+    p.s += dt * (Math.min(19, 6 + 4 * p.ride) - 14.5 * brake * brake * (3 - 2 * brake))
     p.y = 12.5 - max(0, p.s - 20) * 0.45
     p.sway = -p.x
     return

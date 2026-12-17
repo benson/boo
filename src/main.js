@@ -1,4 +1,4 @@
-import { spawn, tick, stare, atExit } from './game.js'
+import { spawn, tick, stare, atExit, retryPoint } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter } from './rooms.js'
 import { levelSelect, levels, menuKeys, roomShortcut, startRoom } from './levels.js'
@@ -9,13 +9,10 @@ const canvas = renderer.domElement,
   keys = new Set()
 const saves = ['boo.lido', 'boo.plant', 'boo.deep']
 const zone = (n) => Math.min(2, Math.floor((n - 1) / 4))
-const checkpoint = (n) => 1 + 4 * zone(n)
 const tallyKey = (n) => saves[zone(n)]
 const lastSave = () => saves.findLastIndex((k) => localStorage.getItem(k) !== null)
 const resume = () => 1 + 4 * Math.max(0, lastSave())
 const saved = () => lastSave() >= 0
-// Reuse the existing four recorded spaces for both reset and playback.
-const acoustics = (n) => [0, 1, 2, 3, 4, 1, 2, 3, 4, 2, 3, 2, 4, 1][n]
 let p,
   room,
   loading = false,
@@ -76,15 +73,17 @@ function menu() {
   $('#new').hidden = !started && !saved()
   $('#play').disabled = loading
 }
-async function change(n) {
+let retry
+async function change(n, restart = false) {
+  if (!restart) retry = undefined
   loading = true
   $('#play').disabled = true
   $('#rooms').inert = true
   acc = 0
   room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
-  p = spawn(n)
-  room.audio = { n: acoustics(n), blocks: n === 13 ? [] : room.blocks }
-  resetAudio(room.audio.n)
+  p = Object.assign(spawn(n), retry)
+  if (n === 13) room.audio = { ...room, blocks: [] }
+  resetAudio(n)
   render()
   last = performance.now()
   loading = false
@@ -99,7 +98,7 @@ function play(reset, target) {
   }
   if (target) change(target)
   else if (reset || finished) change(1)
-  else if (!started) resetAudio(acoustics(room.n))
+  else if (!started) resetAudio(room.n)
   finished = false
   started = true
   canvas.requestPointerLock()
@@ -148,15 +147,17 @@ function frame(now) {
   last = now
   if (p.death) {
     p.death += dt
-    if (p.death >= 2.55) {
+    if (p.death >= 1.9) {
       const key = tallyKey(room.n)
       localStorage.setItem(key, String(Number(localStorage.getItem(key)) + 1))
-      return change(checkpoint(room.n))
+      // Towels are persistent saves. A fall retries this room in the same session.
+      return change(room.n, true)
     }
   } else {
     acc += dt
     while (acc >= step && !p.death) {
       tick(p, room.blocks, room.n, room.length, keys, step)
+      retry ??= retryPoint(room.n, p.grounded)
       acc -= step
     }
     const key = tallyKey(room.n)
@@ -172,7 +173,7 @@ function frame(now) {
   }
   const rate = render()
   if (!p.ride && !p.death) stare(p, rate, dt, room.n)
-  sound(p, room.audio)
+  sound(p, room.audio ?? room)
 }
 
 change(
