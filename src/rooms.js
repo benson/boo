@@ -1,10 +1,12 @@
 ﻿import * as T from 'three'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { prepareBath } from './turnstiles.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { camera, scene, tile } from './view.js'
 import { platform, clamp } from './game.js'
 
 const cache = new Map(),
-  loader = new GLTFLoader()
+  loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 function load(name) {
   if (!cache.has(name))
     cache.set(
@@ -17,7 +19,7 @@ function load(name) {
             '.glb?v=' +
             __ASSET_VERSIONS__[name + '.glb'],
         )
-        .then((g) => g.scene),
+        .then((g) => (name === 'room1' ? prepareBath(g) : g.scene)),
     )
   return cache.get(name)
 }
@@ -98,6 +100,16 @@ export async function enter(n, deaths) {
       }
       if (['Tile', 'Wet'].includes(o.material?.name)) tile(o.material)
     })
+    if (n === 1) {
+      const box = new T.BoxGeometry()
+      const hidden = new T.MeshBasicMaterial({ visible: false })
+      for (const b of blocks) {
+        const proxy = new T.Mesh(box, hidden)
+        proxy.position.set(b.x, b.top - 0.3, -b.s)
+        proxy.scale.set(b.w, 0.6, b.l)
+        hall.add(proxy)
+      }
+    }
     hall.userData.blocks = blocks
     hall.userData.ropes = makeRopes(
       props.getObjectByName('Rope'),
@@ -177,6 +189,7 @@ export function pose(room, p) {
     const shader = o.material?.userData.shader
     if (shader) shader.uniforms.drift.value = t
   })
+  long.visible = n !== 1 || !!p.death
   long.position.set(8 * Math.sin(t * 0.26), -10, 177 - t * 16)
   long.rotation.y = 0.05 * Math.sin(t * 0.3)
   if (n === 4 && p.ride) long.position.set(16, -14, -38)

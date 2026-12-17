@@ -1,4 +1,5 @@
 ﻿import * as T from 'three'
+import { passage, poolMaterial } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { clamp } from './game.js'
 
@@ -10,7 +11,8 @@ scene.background = new T.Color(0x092839)
 scene.fog = new T.FogExp2(0xf4ebd0, 0.027)
 const sun = new T.DirectionalLight(0xfff1d1, 1.7)
 sun.position.set(4, 9, -3)
-scene.add(sun, new T.HemisphereLight(0xfff9ec, 0x8adad6, 1.85))
+const sky = new T.HemisphereLight(0xfff9ec, 0x8adad6, 1.85)
+scene.add(sun, sky)
 const time = { value: 0 },
   darkness = { value: 0 },
   attack = { value: 0 }
@@ -46,6 +48,8 @@ export function tile(material) {
 }
 
 const target = new T.WebGLRenderTarget(1, 1)
+const hdr = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 })
+let environment
 const refract = new T.WebGLRenderTarget(1, 1)
 refract.depthTexture = new T.DepthTexture(1, 1)
 const size = { value: new T.Vector2() }
@@ -111,6 +115,7 @@ void main(){
   pool*=mix(.44,1.,smoothstep(.0,.16,bed.g));
   gl_FragColor=vec4(mix(pool,vec3(.91,.85,.65),smoothstep(16.,75.,distance(cameraPosition,wp))*.75),1.);
 }`
+const pool = poolMaterial(mat)
 scene.add(water)
 const quad = new T.Mesh(
   new T.PlaneGeometry(2, 2),
@@ -119,12 +124,16 @@ const quad = new T.Mesh(
       time,
       darkness,
       frame: { value: target.texture },
+      film: { value: false },
+      toneMappingExposure: { value: 0.9 },
       size,
       fade: { value: 0 },
       sub: { value: 0 },
     },
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
+    #include <tonemapping_pars_fragment>
+    uniform bool film;
     uniform sampler2D frame;
     uniform float time,darkness,fade,sub;
     uniform vec2 size;
@@ -138,11 +147,12 @@ const quad = new T.Mesh(
       for(int i=0;i<8;i++){
         float a=float(i)*2.4;
         vec3 halo=texture2D(frame,uv+vec2(cos(a),sin(a))*(2.+float(i)*1.8)/size).rgb;
-        col+=max(halo-.68,0.)*.058;
+        col+=film ? clamp(halo-1.05,0.,4.)*.024 : max(halo-.68,0.)*.058;
       }
+      if(film)col=ACESFilmicToneMapping(col);
       col*=1.-d*(.52+darkness*1.45);
       col=mix(col,col*vec3(.04,.33,.4),sub);
-      col+=.016*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
+      col+=(film?.006:.016)*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(col*(1.-fade),1.);
       #include <colorspace_fragment>
     }`,
@@ -156,7 +166,7 @@ export function resize(half, reflections) {
   camera.updateProjectionMatrix()
   renderer.setSize(w, h, false)
   size.value.set(w, h)
-  for (const rt of [target, refract]) rt.setSize(w, h)
+  for (const rt of [target, refract, hdr]) rt.setSize(w, h)
   water.getRenderTarget().setSize(Math.ceil(w / 2), Math.ceil(h / 2))
   reflect.value = reflections
 }
@@ -173,12 +183,35 @@ export function draw(p, room) {
   scene.fog.color.setHex(deep ? 0x082338 : 0xf4ebd0)
   scene.fog.density = deep ? 0.069 : 0.027
   water.visible = false
+  const bath = room === 1
+  water.material = bath ? pool : mat
+  water.position.z = bath ? -16 : -55
+  water.scale.set(bath ? 22 / 18 : 1, bath ? 32 / 110 : 1, 1)
+  sky.intensity = bath ? 0.064 : 1.85
+  sun.intensity = bath ? 0.035 : 1.7
+  if (bath) {
+    scene.fog.color.setHex(0x24505b)
+    scene.fog.density = 0.024
+    passage(renderer, time.value, darkness.value)
+    if (!environment) {
+      const rt = new T.WebGLCubeRenderTarget(512, { type: T.HalfFloatType })
+      const probe = new T.CubeCamera(0.1, 55, rt)
+      probe.position.set(0, 1.6, -14)
+      probe.update(renderer, scene)
+      environment = rt.texture
+    }
+  }
+  scene.environment = bath ? environment : null
+  scene.environmentIntensity = 1.12
+  const output = bath ? hdr : target
+  quad.material.uniforms.film.value = bath
+  quad.material.uniforms.frame.value = output.texture
   if (!deep && sub < 0.6) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = true
   }
-  renderer.setRenderTarget(target)
+  renderer.setRenderTarget(output)
   renderer.render(scene, camera)
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
