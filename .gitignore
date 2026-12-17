@@ -1,1 +1,6 @@
 codex-run.log
+
+node_modules/
+dist/
+art/previews/
+__pycache__/
