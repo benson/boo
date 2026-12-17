@@ -12,6 +12,11 @@ const origins = [
   [12, -15],
   [55, -18],
   [79, -45],
+  [-31, -82],
+  [-9, -82],
+  [9, -82],
+  [27, -82],
+  [0, 0],
 ]
 const ocean = new T.Scene()
 const clear = new T.Color()
@@ -52,12 +57,46 @@ const side = new T.WebGLRenderTarget(768, 432, {
 })
 export const aperture = { value: side.texture }
 const rakingLight = { value: false }
+// In the last doorway the very same ocean is seen from above, in daylight.
+const daylight = { value: false }
+const overcast = new T.Color(1.48, 1.58, 1.5)
+const horizon = new T.Mesh(
+  new T.PlaneGeometry(3200, 3200),
+  new T.ShaderMaterial({
+    uniforms: { clock: { value: 0 } },
+    vertexShader: `
+ varying vec3 world;
+ void main(){
+   world=(modelMatrix*vec4(position,1.)).xyz;
+   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+ }`,
+    fragmentShader: `
+ varying vec3 world;
+ uniform float clock;
+ uniform sampler2D swell;
+ void main(){
+   float d=length(cameraPosition-world);
+   vec2 p=world.xz;
+   float t=clock*.32;
+   vec2 uv=p*vec2(.12,.58);
+   float a=texture2D(swell,uv*.47+vec2(.03,-.04)*t).r;
+   float b=texture2D(swell,uv.yx*.96+vec2(.05,.02)*t).r;
+   float ripple=(a-b)*.41+sin(1.4*p.y+3.*a+t)*.034;
+   vec3 sea=mix(vec3(.11,.29,.32),vec3(.53,.82,.85),smoothstep(.0,18.,d+ripple*8.));
+   float glint=pow(max(0.,ripple),2.)*(1.-smoothstep(4.,100.,d));
+   gl_FragColor=vec4(mix(sea+glint+vec3(.14,.18,.16)*ripple,vec3(1.48,1.58,1.5),smoothstep(24.,620.,d)),1.);
+ }`,
+  }),
+)
+horizon.rotation.x = -Math.PI / 2
+horizon.position.y = 0.5
+ocean.add(horizon)
 const sideEye = new T.PerspectiveCamera(58, 16 / 9, 0.25, 2000)
 let body,
   elapsed = 0,
   previous = 0
 
-export async function loadCreature(loader, focus, clock) {
+export async function loadCreature(loader, focus, clock, swell) {
   const asset = (name) =>
     import.meta.env.BASE_URL + 'assets/' + name + '?v=' + __ASSET_VERSIONS__[name]
   const [g, skin] = await Promise.all([
@@ -76,6 +115,7 @@ export async function loadCreature(loader, focus, clock) {
         clock,
         bend,
         rakingLight,
+        daylight,
         pupil: { value: pupil },
         socket: { value: socket },
         ocular: { value: name === 'Eye' || name === 'Iris' },
@@ -122,7 +162,7 @@ export async function loadCreature(loader, focus, clock) {
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
       fragmentShader: `
-      uniform bool rakingLight;
+      uniform bool rakingLight, daylight;
       uniform vec3 albedo;
       uniform float clock,wet;
       uniform sampler2D dermis,focus;
@@ -146,6 +186,11 @@ export async function loadCreature(loader, focus, clock) {
         float mottling=.8+.24*sin(p.z*7.+p.x*5.+4.*relief.x);
         vec3 film=albedo*(.23+1.08*lens)*diffuse*mottling+wet*.13*gloss;
         vec3 dusk=vec3(.002,.023,.047);
+        if(daylight){
+          vec3 skin=albedo*(.35+diffuse*mottling)+vec3(.13,.21,.24)*diffuse+.14*gloss;
+          gl_FragColor=vec4(mix(skin,vec3(1.48,1.58,1.5),smoothstep(90.,1100.,d)),1.);
+          return;
+        }
         if(rakingLight){
           float rim=pow(1.-max(0.,dot(n,v)),2.);
           film+=vec3(.055,.28,.27)*(.24+1.8*lens)*(rim+.76*max(0.,dot(n,normalize(vec3(.48,1.,-.2)))));
@@ -154,6 +199,7 @@ export async function loadCreature(loader, focus, clock) {
       }`,
     })
   })
+  horizon.material.uniforms.swell = swell
   ocean.add(body)
 }
 
@@ -208,29 +254,53 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
         ? Math.max(0, 1 - Math.abs(time - 9) / 4)
         : 0
   body.position.y += surge * (room === 8 ? 92 : 42) * (1 - T.MathUtils.smoothstep(p.stare, 2.4, 6))
+  if (room >= 9 && room <= 12) {
+    const free = 1 - T.MathUtils.smoothstep(p.stare, 2.4, 6)
+    const cycle = (time * 2 * Math.PI) / (room === 10 ? 8 : room === 12 ? 6 : 18)
+    // A tighter pass under these parallel lanes keeps the head in reach
+    // of the light banks even when the earlier zones took several minutes.
+    body.position.x *= 1 - 0.7 * free
+    body.position.z -= 60 * free
+    body.rotation.z += free * (room === 10 ? 0.22 : 0.06) * Math.sin(cycle)
+    body.position.y += free * ((room === 12 ? 50 : 26) + 6 * Math.cos(cycle))
+  }
+  daylight.value = horizon.visible = room === 13
+  if (daylight.value) {
+    horizon.material.uniforms.clock.value = time
+    body.rotation.set(0, 1.06 * (1 - T.MathUtils.smoothstep(p.door, 9, 22)), 0, 'YXZ')
+    body.position.set(0, -190 + 115 * T.MathUtils.smoothstep(p.door, 2, 10), -520)
+  }
   body.updateMatrixWorld()
   const watching = follow(body, eye.position)
   // The water shader uses the local hall coordinate system.
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)
-  renderer.setClearColor(sea, 1)
+  renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * 0.75), Math.ceil(size.y * 0.75))
   renderer.setRenderTarget(hit)
   renderer.render(ocean, eye)
-  if (room === 8) {
-    // Refraction through the flooded side of the shaft looks across the
-    // rising head. Render the same live mesh without changing the gaze pass.
-    sideEye.position
-      .set(7.8, 1.9, 3.7 + 1.65 * Math.sin(p.time * 0.17))
-      .applyMatrix4(body.matrixWorld)
-    sideEye.position.y += 105 * (1 - surge)
-    sideEye.lookAt(
-      target
-        .set(4.2, 1.4, 1.8)
+  if (room === 8 || room === 9) {
+    if (room === 9) {
+      // Only the reflected water sees the crown of the head this close.
+      sideEye.up.set(-1, 0, 0).applyQuaternion(body.quaternion)
+      sideEye.position.set(7.3, 7, 5.2 + Math.sin(elapsed * 0.13)).applyMatrix4(body.matrixWorld)
+      sideEye.lookAt(target.set(2.8, 1.4, 0).applyMatrix4(body.matrixWorld))
+    } else {
+      sideEye.up.copy(T.Object3D.DEFAULT_UP)
+      // Refraction through the flooded side of the shaft looks across the
+      // rising head. Render the same live mesh without changing the gaze pass.
+      sideEye.position
+        .set(7.8, 1.9, 3.7 + 1.65 * Math.sin(p.time * 0.17))
         .applyMatrix4(body.matrixWorld)
-        .addScaledVector(T.Object3D.DEFAULT_UP, 58 * (1 - surge)),
-    )
+      sideEye.position.y += 105 * (1 - surge)
+      sideEye.lookAt(
+        target
+          .set(4.2, 1.4, 1.8)
+          .applyMatrix4(body.matrixWorld)
+          .addScaledVector(T.Object3D.DEFAULT_UP, 58 * (1 - surge)),
+      )
+    }
     renderer.setRenderTarget(side)
     rakingLight.value = true
     renderer.render(ocean, sideEye)

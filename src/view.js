@@ -44,12 +44,19 @@ Object.assign(mat.uniforms, {
 })
 mat.vertexShader = `
 uniform mat4 textureMatrix;
-uniform float attack;
+uniform float attack,roomTime;
+uniform int hallId;
 varying vec4 proj;
 varying vec3 wp;
 void main(){
   proj=textureMatrix*vec4(position,1.);
   wp=(modelMatrix*vec4(position,1.)).xyz;
+  if(hallId==10){
+    float s=-wp.z;
+    float amp=.5+.28*clamp((s-33.)/5.,0.,1.);
+    float envelope=clamp((s-3.)/3.,0.,1.)*clamp((43.-s)/3.,0.,1.);
+    wp.y+=amp*envelope*pow(max(0.,cos((roomTime+s/8.)*.78539816)),4.);
+  }
   wp.y+=attack*exp(-.06*dot(wp.xz-cameraPosition.xz,wp.xz-cameraPosition.xz));
   gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
 }`
@@ -63,6 +70,7 @@ const quad = new T.Mesh(
       frame: { value: hdr.texture },
       toneMappingExposure: { value: 0.9 },
       size,
+      white: { value: 0 },
       fade: { value: 0 },
       sub: { value: 0 },
     },
@@ -70,7 +78,7 @@ const quad = new T.Mesh(
     fragmentShader: `
     #include <tonemapping_pars_fragment>
     uniform sampler2D frame;
-    uniform float time,fade,sub;
+    uniform float time,fade,sub,white;
     uniform vec2 size;
     void main(){
       vec2 p=gl_FragCoord.xy/size-.5;
@@ -88,7 +96,7 @@ const quad = new T.Mesh(
       col*=1.-d*.52;
       col=mix(col,col*vec3(.04,.33,.4),sub);
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
-      gl_FragColor=vec4(col*(1.-fade),1.);
+      gl_FragColor=vec4(mix(col*(1.-fade),vec3(1.),white),1.);
       #include <colorspace_fragment>
     }`,
   }),
@@ -139,11 +147,19 @@ export function draw(p, room) {
   quad.material.uniforms.fade.value = clamp((p.death - 0.55) / 2, 0, 1)
   const deep = room === 4 && p.s > 41
   const descent = room === 4 ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
-  const plant = room >= 5
-  sky.intensity = plant ? 0.31 : 0.48
-  sun.intensity = plant ? 0.14 : 0.29
+  uniforms.roomTime.value = p.time
+  quad.material.uniforms.white.value = T.MathUtils.smoothstep(p.fade || 0, 0, 2)
+  const dry = room === 13,
+    deepEnd = room >= 9 && !dry
+  const plant = room >= 5 && room <= 8
+  sky.intensity = deepEnd ? 0.265 : plant ? 0.31 : 0.48
+  sun.intensity = deepEnd ? 0.055 : plant ? 0.14 : 0.29
   scene.fog.color.copy(plant ? plantAir : air).lerp(scene.background, descent)
   scene.fog.density = room === 2 ? 0.017 : 0.023 + 0.042 * descent
+  if (deepEnd) {
+    scene.fog.color.setHex(0x567982)
+    scene.fog.density = room === 12 ? 0.027 : 0.022
+  }
   water.visible = false
   const length = uniforms.poolLength.value
   water.position.z = -length / 2
@@ -160,22 +176,23 @@ export function draw(p, room) {
     scene.environment = rt.texture
   }
   const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
-  puddles(renderer, scene, camera, size.value, reflect.value && !deep && p.y < 3.5)
+  puddles(renderer, scene, camera, size.value, !dry && reflect.value && !deep && p.y < 3.5)
   if (room >= 7) reflectPanel(renderer, scene, camera, reflect.value)
-  if (!deep && sub < 0.6) {
+  if (!dry && !deep && sub < 0.6) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = true
   }
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
-  if (sub >= 0.6) scene.background = submerged.value
+  if (dry || sub >= 0.6) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
   camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
   camera.layers.disable(1)
   scene.background = skyColor
-  const rate = !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18 ? exposure(watching) : 0
+  const rate =
+    !dry && !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18 ? exposure(watching) : 0
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
   return rate

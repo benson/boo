@@ -26,6 +26,6 @@ test('brackets step through rooms and wrap only during play', () => {
 test('number keys select a listed room only in the menu', () => {
   assert.equal(roomShortcut('Digit3', false, 1), 3)
   assert.equal(roomShortcut('Numpad2', false, 1), 2)
-  assert.equal(roomShortcut('Digit0', false, 1), undefined)
+  assert.equal(roomShortcut('Digit0', false, 1), 10)
   assert.equal(roomShortcut('Digit2', true, 1), undefined)
 })

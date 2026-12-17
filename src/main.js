@@ -1,20 +1,21 @@
 import { spawn, tick, stare, atExit } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter } from './rooms.js'
-import { levelSelect, levels, roomShortcut, startRoom } from './levels.js'
+import { levelSelect, levels, menuKeys, roomShortcut, startRoom } from './levels.js'
 import { startAudio, pauseAudio, resetAudio, setVolume, sound } from './audio.js'
 
 const $ = (s) => document.querySelector(s)
 const canvas = renderer.domElement,
   keys = new Set()
-const saveKey = 'boo.lido'
-const plantKey = 'boo.plant'
-const checkpoint = (n) => (n >= 5 ? 5 : 1)
-const tallyKey = (n) => (n >= 5 ? plantKey : saveKey)
-const resume = () => (localStorage.getItem(plantKey) !== null ? 5 : 1)
-const saved = () => resume() === 5 || localStorage.getItem(saveKey) !== null
-// Match Plant volumes to the existing four impulse lengths.
-const acoustics = (n) => [0, 1, 2, 3, 4, 1, 2, 3, 4][n]
+const saves = ['boo.lido', 'boo.plant', 'boo.deep']
+const zone = (n) => Math.min(2, Math.floor((n - 1) / 4))
+const checkpoint = (n) => 1 + 4 * zone(n)
+const tallyKey = (n) => saves[zone(n)]
+const lastSave = () => saves.findLastIndex((k) => localStorage.getItem(k) !== null)
+const resume = () => 1 + 4 * Math.max(0, lastSave())
+const saved = () => lastSave() >= 0
+// Reuse the existing four recorded spaces for both reset and playback.
+const acoustics = (n) => [0, 1, 2, 3, 4, 1, 2, 3, 4, 2, 3, 2, 4, 1][n]
 let p,
   room,
   loading = false,
@@ -41,7 +42,7 @@ if (levelSelect) {
   $('#rooms').hidden = false
   levels.forEach(({ id, name }, i) => {
     const button = document.createElement('button')
-    button.innerHTML = `<kbd>${i + 1}</kbd> ${id} · ${name}`
+    button.innerHTML = `<kbd>${menuKeys[i]}</kbd> ${id} · ${name}`
     button.onclick = () => play(false, i + 1)
     $('#rooms').append(button)
   })
@@ -49,7 +50,8 @@ if (levelSelect) {
 function menu() {
   $('main').hidden = active
   const level = levels[room.n - 1]
-  $('header span').textContent = finished ? 'Deep End entrance' : level.name
+  $('#credits').hidden = !finished
+  $('header span').textContent = finished ? 'The End' : level.name
   $('header span:last-child').textContent = [room.n, levels.length]
     .map((n) => String(n).padStart(2, '0'))
     .join(' / ')
@@ -81,7 +83,8 @@ async function change(n) {
   acc = 0
   room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
   p = spawn(n)
-  resetAudio(acoustics(n))
+  room.audio = { n: acoustics(n), blocks: n === 13 ? [] : room.blocks }
+  resetAudio(room.audio.n)
   render()
   last = performance.now()
   loading = false
@@ -92,8 +95,7 @@ function play(reset, target) {
   if (loading) return
   startAudio()
   if (reset) {
-    localStorage.removeItem(saveKey)
-    localStorage.removeItem(plantKey)
+    for (const key of saves) localStorage.removeItem(key)
   }
   if (target) change(target)
   else if (reset || finished) change(1)
@@ -162,6 +164,7 @@ function frame(now) {
       localStorage.setItem(key, '0')
     if (atExit(p, room.n, room.length)) {
       if (room.n < levels.length) return change(room.n + 1)
+      render()
       finished = true
       document.exitPointerLock()
       return
@@ -169,7 +172,7 @@ function frame(now) {
   }
   const rate = render()
   if (!p.ride && !p.death) stare(p, rate, dt, room.n)
-  sound(p, room)
+  sound(p, room.audio)
 }
 
 change(

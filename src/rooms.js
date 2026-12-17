@@ -11,7 +11,7 @@ import { levels } from './levels.js'
 
 const cache = new Map(),
   loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-const animal = loadCreature(loader, uniforms.focus, uniforms.clock)
+const animal = loadCreature(loader, uniforms.focus, uniforms.clock, uniforms.waveA)
 const swimmer = loader
   .loadAsync(import.meta.env.BASE_URL + 'kit/55-late-swimmer.glb')
   .then(({ scene: head }) => {
@@ -122,12 +122,18 @@ export async function enter(n, deaths) {
   }
   head.visible = false
   hall.add(head)
-  if (n === 1 || n === 5) {
+  if (n === 1 || n === 5 || n === 9) {
     tally.position.copy(hall.getObjectByName('chalk').position)
     hall.add(tally)
     marks(deaths)
   }
-  mountPanels(hall)
+  if (n === 13 && !hall.userData.leaf) {
+    const leaf = templates.leaf.clone()
+    leaf.position.copy(hall.getObjectByName('hinge').position)
+    hall.add(leaf)
+    hall.userData.leaf = leaf
+  }
+  mountPanels(hall, n)
   scene.add(hall)
   current = {
     n,
@@ -145,6 +151,7 @@ export async function enter(n, deaths) {
 const transform = new T.Object3D()
 export function pose(room, p) {
   const { hall } = room
+  if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
   let index = 0
   uniforms.toyCount.value = 0
   for (const b of room.blocks) {
@@ -160,7 +167,7 @@ export function pose(room, p) {
       }
     } else if (b.model && !b.floating) {
       b.model.position.set(b.x, b.y, -b.s)
-      b.model.rotation.z = b.roll
+      b.model.rotation.set(-b.tilt, 0, b.roll)
     } else if (b.model) {
       uniforms.toys.value[uniforms.toyCount.value++].set(
         b.x,
@@ -171,7 +178,7 @@ export function pose(room, p) {
       const h = { ring: 0.62, raft: 0.36, noodle: 0.12 }[b.type]
       b.model.scale.y = 1 - b.drop * 0.65
       b.model.position.set(b.x, b.y - h * b.model.scale.y, -b.s)
-      b.model.rotation.set(b.tilt, 0, b.roll)
+      b.model.rotation.set(-b.tilt, 0, b.roll)
     }
   }
   for (const m of hall.userData.ropes) {

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { aperture } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
 // Keep a single live planar view. More distant mirrors use the room probe.
@@ -11,7 +12,7 @@ const live = new Reflector(pane, {
   multisample: 0,
   color: 0xb9c8c7,
 })
-const pool = new T.Mesh(new T.PlaneGeometry(34, 44), new T.MeshBasicMaterial())
+const pool = new T.Mesh(new T.PlaneGeometry(34, 56), new T.MeshBasicMaterial())
 pool.rotation.x = -Math.PI / 2
 pool.position.set(0, 0, -19)
 const silver = new T.MeshStandardMaterial({ color: 0xb9cece, metalness: 0.93, roughness: 0.13 })
@@ -20,7 +21,63 @@ const forward = new T.Vector3(),
   delta = new T.Vector3()
 let panels = []
 
-export function mountPanels(hall) {
+// Reflect the room once, before the water pass. Only the image in the
+// ceiling uses the second, much closer view of the animal, never the gaze probe.
+const ceiling = new Reflector(new T.PlaneGeometry(), {
+  textureWidth: 960,
+  textureHeight: 540,
+  multisample: 0,
+  color: 0x9ca9af,
+})
+ceiling.rotation.x = Math.PI / 2
+const mirrorPool = new T.Mesh(
+  new T.PlaneGeometry(22, 56),
+  new T.ShaderMaterial({
+    uniforms: { aperture },
+    vertexShader: `
+ varying vec2 st;
+ void main(){
+   st=uv;
+   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+ }`,
+    fragmentShader: `
+ uniform sampler2D aperture;
+ varying vec2 st;
+ void main(){
+   vec4 film=texture2D(aperture,vec2(st.y,1.-st.x),1.);
+   vec3 surface=vec3(.07,.28,.34);
+   gl_FragColor=vec4(mix(surface,film.rgb*2.9+vec3(.01,.045,.068),smoothstep(1.,80.,film.a)),1.);
+ }`,
+  }),
+)
+mirrorPool.rotation.x = -Math.PI / 2
+mirrorPool.position.z = -22
+let roof
+export function mountPanels(hall, n) {
+  roof = null
+  if (n >= 9 && n <= 12) {
+    const [width, height] = [
+      [18, 6.41],
+      [20, 8.16],
+      [8.5, 4.81],
+      [20, 17.56],
+    ][n - 9]
+    const length = hall.getObjectByName('room').userData.length
+    if (!hall.userData.roof) {
+      const glass = new T.Mesh(ceiling.geometry, silver)
+      glass.userData.crown = n === 9
+      glass.rotation.copy(ceiling.rotation)
+      glass.position.set(0, height, -length / 2)
+      glass.scale.set(width, length, 1)
+      hall.add(glass)
+      hall.userData.roof = glass
+    }
+    roof = hall.userData.roof
+    roof.material = silver
+    ceiling.position.copy(roof.position)
+    ceiling.scale.copy(roof.scale)
+    ceiling.updateMatrixWorld()
+  }
   if (!hall.userData.panels) {
     const points = hall.children.filter((o) => o.name.startsWith('mirror'))
     hall.userData.panels = points.map((point) => {
@@ -39,6 +96,21 @@ export function mountPanels(hall) {
 }
 
 export function reflectPanel(renderer, scene, camera, enabled) {
+  if (roof) {
+    roof.material = silver
+    if (!enabled) return
+    const water = roof.userData.crown ? mirrorPool : pool
+    water.position.z = roof.position.z
+    pool.material.color.setHex(0x367786)
+    roof.visible = false
+    scene.add(water)
+    ceiling.onBeforeRender(renderer, scene, camera)
+    scene.remove(water)
+    roof.visible = true
+    roof.material = ceiling.material
+    return
+  }
+  pool.position.z = -19
   camera.getWorldDirection(forward)
   let best,
     score = 0
