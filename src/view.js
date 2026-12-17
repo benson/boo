@@ -171,7 +171,9 @@ export function draw(p, room) {
   const skyColor = scene.background
   if (sub >= 0.6) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
+  camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
+  camera.layers.disable(1)
   scene.background = skyColor
   const rate = !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18 ? exposure(watching) : 0
   renderer.setRenderTarget(null)

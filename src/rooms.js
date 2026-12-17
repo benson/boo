@@ -15,22 +15,21 @@ const animal = loadCreature(loader, uniforms.focus, uniforms.clock)
 const swimmer = loader
   .loadAsync(import.meta.env.BASE_URL + 'kit/55-late-swimmer.glb')
   .then(({ scene: head }) => {
+    // Only the top of the cap breaks the water. Blend it with the actual
+    // water behind it and keep it out of the reflection and refraction passes.
+    let crown
     head.traverse((o) => {
-      if (!o.isMesh) return
-      o.material.emissive.copy(o.material.color).multiplyScalar(0.43)
-      o.material.onBeforeCompile = (shader) => {
-        shader.vertexShader =
-          'varying float height;\n' +
-          shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            '#include <begin_vertex>\nheight=(modelMatrix*vec4(position,1.)).y;',
-          )
-        shader.fragmentShader =
-          'varying float height;\n' +
-          shader.fragmentShader.replace('void main() {', 'void main() { if(height<0.) discard;')
-      }
+      if (o.material?.name === 'snow') crown = o
     })
-    return head
+    crown.removeFromParent()
+    crown.material = new T.MeshLambertMaterial({
+      color: 0x719490,
+      transparent: true,
+      depthWrite: false,
+    })
+    crown.scale.setScalar(0.8)
+    crown.layers.set(1)
+    return crown
   })
 function load(name) {
   if (!cache.has(name))
@@ -133,11 +132,12 @@ export async function enter(n, deaths) {
   current = {
     n,
     head,
-    encounters: encounters(n),
+    encounters: encounters(n, Math.random, hall.userData.peekHistory),
     hall,
     length: hall.getObjectByName('room').userData.length,
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
+  hall.userData.peekHistory = current.encounters.history
   for (const b of current.blocks) if (b.type === 'pad') machinery(b, { time: 0, stare: 0 }, 0)
   return current
 }

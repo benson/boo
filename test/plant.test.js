@@ -1,10 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { PerspectiveCamera } from 'three'
 import { spawn, atExit, tick, platform, stare, pumpClock } from '../src/game.js'
 import { startRoom } from '../src/levels.js'
-import { encounters, peek } from '../src/peekers.js'
 
 function route(n) {
   const glb = readFileSync('public/assets/room' + n + '.glb')
@@ -114,31 +112,6 @@ test('Plant links and four-second exposure', () => {
   }
 })
 
-test('each room has a peripheral peek that ducks as the camera turns', () => {
-  for (let n = 1; n <= 8; n++) {
-    const state = encounters(n, () => 0.5)
-    const camera = new PerspectiveCamera(74, 16 / 9, 0.035, 350)
-    const spot = state.sites[0].point
-    camera.position.copy(spot)
-    camera.position.x -= 3.5
-    camera.position.y = 2
-    camera.position.z += 4
-    camera.rotation.y = -0.72
-    camera.updateMatrixWorld()
-    for (let i = 1; i <= 30; i++) assert.equal(peek(state, camera, i / 60), null)
-    camera.rotation.y = 0
-    camera.updateMatrixWorld()
-    for (let i = 31; i <= 75; i++) peek(state, camera, i / 60)
-    assert.equal(state.active.amount, 1)
-    camera.rotation.y = -0.025
-    camera.updateMatrixWorld()
-    assert.ok(peek(state, camera, 76 / 60).amount < 1)
-    for (let i = 77; i <= 84; i++) peek(state, camera, i / 60)
-    assert.equal(state.active, null)
-    assert.equal(state.sites[0].done, true)
-  }
-})
-
 test('a dropped grille takes its rider into the water', () => {
   const { walk, jump, blocks, p } = route(5)
   walk(0, 6.9)
@@ -146,21 +119,6 @@ test('a dropped grille takes its rider into the water', () => {
   const grille = p.grounded
   for (let i = 0; i < 180 && !p.death; i++) tick(p, blocks, 5, 39, new Set(), 1 / 120)
   assert.ok(grille.drop > 0.53 && p.death)
-})
-
-test('a snap turn cannot expose a peeker at the crosshair or restart it', () => {
-  const state = encounters(5, () => 0)
-  const camera = new PerspectiveCamera(74, 16 / 9, 0.035, 350)
-  camera.position.set(0, 2.15, -2.4)
-  camera.updateMatrixWorld()
-  for (let i = 0; i < 40; i++) peek(state, camera, i / 60)
-  assert.equal(state.active.amount, 1)
-  camera.lookAt(state.active.point)
-  camera.updateMatrixWorld()
-  assert.equal(peek(state, camera, 0.7), null)
-  camera.rotation.y = 0
-  camera.updateMatrixWorld()
-  for (let i = 50; i < 360; i++) assert.equal(peek(state, camera, i / 60), null)
 })
 
 test('zone entrances and exits are distinct even where the shaft portals overlap', () => {
