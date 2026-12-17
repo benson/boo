@@ -1,32 +1,33 @@
-﻿"""Lido / Turnstiles. X across, Y along the route, Z up, in metres."""
-from collections import defaultdict
-from math import pi, sin, cos, radians
-from pathlib import Path
-import sys
+"""Lido / Turnstiles. X across, Y along the route, Z up, in metres."""
 
-import bpy
+import sys
+from collections import defaultdict
+from math import cos, pi, radians, sin
+from pathlib import Path
+
 import bmesh
+import bpy
 from mathutils import Vector
 
 here = Path(__file__).resolve().parent
-cache = here/'build'
-previews = here.parent/'previews/room1-hifi'
+cache = here / "build"
+previews = here.parent / "previews/room1-hifi"
 previews.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
-scene.render.engine = 'CYCLES'
-prefs = bpy.context.preferences.addons['cycles'].preferences
-prefs.compute_device_type = 'OPTIX'
+scene.render.engine = "CYCLES"
+prefs = bpy.context.preferences.addons["cycles"].preferences
+prefs.compute_device_type = "OPTIX"
 prefs.get_devices()
 for device in prefs.devices:
-    device.use = device.type == 'OPTIX'
+    device.use = device.type == "OPTIX"
     if device.use:
-        print('Cycles device', device.name, flush=True)
-scene.cycles.device = 'GPU'
+        print("Cycles device", device.name, flush=True)
+scene.cycles.device = "GPU"
 scene.cycles.max_bounces = 5
 scene.cycles.sample_clamp_indirect = 3
-scene.world = bpy.data.worlds.new('Day')
-scene.world.color = (.42,.57,.68)
+scene.world = bpy.data.worlds.new("Day")
+scene.world.color = (0.004, 0.008, 0.012)
 
 materials = {}
 images = {}
@@ -34,65 +35,65 @@ images = {}
 
 def texture(nodes, name, linear=False):
     if name not in images:
-        images[name] = bpy.data.images.load(str(cache/(name+'.webp')))
+        images[name] = bpy.data.images.load(str(cache / (name + ".webp")))
         if linear:
-            images[name].colorspace_settings.name = 'Non-Color'
-    tex = nodes.new('ShaderNodeTexImage')
+            images[name].colorspace_settings.name = "Non-Color"
+    tex = nodes.new("ShaderNodeTexImage")
     tex.image = images[name]
     return tex
 
 
-def material(name, color='ffffff', rough=.4, metal=0, emit=0, maps=None):
+def material(name, color="ffffff", rough=0.4, metal=0, emit=0, maps=None):
     m = materials[name] = bpy.data.materials.new(name)
     m.use_nodes = True
-    m.diffuse_color = [pow(int(color[i:i+2],16)/255,2.2) for i in (0,2,4)] + [1]
+    m.diffuse_color = [pow(int(color[i : i + 2], 16) / 255, 2.2) for i in (0, 2, 4)] + [1]
     m.roughness, m.metallic = rough, metal
     nodes, link = m.node_tree.nodes, m.node_tree.links.new
-    bs = nodes.get('Principled BSDF')
-    bs.inputs['Base Color'].default_value = m.diffuse_color
-    bs.inputs['Metallic'].default_value = metal
-    bs.inputs['Roughness'].default_value = rough
+    bs = nodes.get("Principled BSDF")
+    bs.inputs["Base Color"].default_value = m.diffuse_color
+    bs.inputs["Metallic"].default_value = metal
+    bs.inputs["Roughness"].default_value = rough
     if emit:
-        bs.inputs['Emission Color'].default_value = m.diffuse_color
-        bs.inputs['Emission Strength'].default_value = emit
+        bs.inputs["Emission Color"].default_value = m.diffuse_color
+        bs.inputs["Emission Strength"].default_value = emit
     if maps:
-        m['finish'] = maps
+        m["finish"] = maps
         color_tex = texture(nodes, maps)
-        tint = nodes.new('ShaderNodeMixRGB')
-        tint.blend_type = 'MULTIPLY'
+        tint = nodes.new("ShaderNodeMixRGB")
+        tint.blend_type = "MULTIPLY"
         tint.inputs[0].default_value = 1
         tint.inputs[2].default_value = m.diffuse_color
         link(color_tex.outputs[0], tint.inputs[1])
-        link(tint.outputs[0], bs.inputs['Base Color'])
-        normal = nodes.new('ShaderNodeNormalMap')
-        normal.uv_map = 'Surface'
-        link(texture(nodes, maps+'-n', True).outputs[0], normal.inputs['Color'])
-        link(normal.outputs[0], bs.inputs['Normal'])
-        rgb = nodes.new('ShaderNodeSeparateColor')
-        link(texture(nodes, maps+'-orm', True).outputs[0], rgb.inputs[0])
-        link(rgb.outputs[1], bs.inputs['Roughness'])
+        link(tint.outputs[0], bs.inputs["Base Color"])
+        normal = nodes.new("ShaderNodeNormalMap")
+        normal.uv_map = "Surface"
+        link(texture(nodes, maps + "-n", True).outputs[0], normal.inputs["Color"])
+        link(normal.outputs[0], bs.inputs["Normal"])
+        rgb = nodes.new("ShaderNodeSeparateColor")
+        link(texture(nodes, maps + "-orm", True).outputs[0], rgb.inputs[0])
+        link(rgb.outputs[1], bs.inputs["Roughness"])
     return m
 
 
-material('Porcelain', maps='ivory')
-material('Glaze', maps='wet')
-material('Mortar', maps='grout')
-material('Terrazzo', maps='cast')
-material('Milk', maps='enamel')
-material('Pink','ff94ad', maps='enamel')
-material('Iris','ac9ccc', maps='enamel')
-material('Petrol','106370', maps='enamel')
-material('Lane','144757', maps='ivory')
-material('Coal','102e39')
-material('Rubber','101c23',.8)
-material('Chrome','c6dae0',.18,.88)
-material('Steel','8ba6ac',.34,.6)
-material('Ring','fa593d',.26)
-material('Sky','ffefd5',emit=2.4)
-material('Tube','fff4db',emit=6)
-material('Go','52ffbf',emit=3)
-material('Exit','ffefdc',emit=2)
-material('Bone','c2ceba',.78)
+material("Porcelain", maps="ivory")
+material("Glaze", maps="wet")
+material("Mortar", maps="grout")
+material("Terrazzo", maps="cast")
+material("Milk", maps="enamel")
+material("Pink", "ff94ad", maps="enamel")
+material("Iris", "ac9ccc", maps="enamel")
+material("Petrol", "106370", maps="enamel")
+material("Lane", "144757", maps="ivory")
+material("Coal", "102e39")
+material("Rubber", "101c23", 0.8)
+material("Chrome", "c6dae0", 0.18, 0.88)
+material("Steel", "8ba6ac", 0.34, 0.6)
+material("Ring", "fa593d", 0.26)
+material("Blue", "a8f6ff", emit=4)
+material("Tube", "ebfffe", emit=9)
+material("Go", "52ffbf", emit=3)
+material("Exit", "ffe5c6", emit=1.65)
+material("Bone", "c2ceba", 0.78)
 
 # Gather disconnected solids by bevel width, then join by lighting treatment.
 batches = defaultdict(lambda: ([], [], []))
@@ -100,391 +101,474 @@ letters = []
 names = list(materials)
 
 
-def solid(points, faces, mat, bevel, batch='Detail', segments=1):
-    verts, polys, indices = batches[batch,bevel,segments]
+def solid(points, faces, mat, bevel, batch="Detail", segments=1):
+    verts, polys, indices = batches[batch, bevel, segments]
     offset = len(verts)
     verts.extend(points)
-    polys.extend(tuple(offset+i for i in f) for f in faces)
-    indices.extend([names.index(mat)]*len(faces))
+    polys.extend(tuple(offset + i for i in f) for f in faces)
+    indices.extend([names.index(mat)] * len(faces))
 
 
-def strip(rings, mat, bevel=0, batch='Detail', segments=1, closed=False):
+def strip(rings, mat, bevel=0, batch="Detail", segments=1, closed=False):
     n = len(rings[0])
-    faces = [] if closed else [list(reversed(range(n))), list(range(len(rings[0:-1])*n,len(rings)*n))]
-    for i in range(len(rings) if closed else len(rings)-1):
+    faces = [] if closed else [list(reversed(range(n))), list(range(len(rings[0:-1]) * n, len(rings) * n))]
+    for i in range(len(rings) if closed else len(rings) - 1):
         for j in range(n):
-            a,b = i*n,(i+1)%len(rings)*n
-            k = (j+1)%n
-            faces.append((a+j,a+k,b+k,b+j))
+            a, b = i * n, (i + 1) % len(rings) * n
+            k = (j + 1) % n
+            faces.append((a + j, a + k, b + k, b + j))
     solid([p for ring in rings for p in ring], faces, mat, bevel, batch, segments)
 
 
-def box(x,y,z,w,l,h,mat='Porcelain',r=.012,batch='Detail',seg=1):
-    strip([[(x+u*w/2,y+v*l/2,z+t*h/2) for u,v in [(-1,-1),(1,-1),(1,1),(-1,1)]]
-           for t in [-1,1]], mat, min(r,min(w,l,h)*.42),batch,seg)
+def box(x, y, z, w, l, h, mat="Porcelain", r=0.012, batch="Detail", seg=1):
+    strip(
+        [
+            [(x + u * w / 2, y + v * l / 2, z + t * h / 2) for u, v in [(-1, -1), (1, -1), (1, 1), (-1, 1)]]
+            for t in [-1, 1]
+        ],
+        mat,
+        min(r, min(w, l, h) * 0.42),
+        batch,
+        seg,
+    )
 
 
-def wall(x,y,z,w,l,h,mat='Porcelain',r=.014):
-    box(x,y,z,w,l,h,mat,r,'Bath')
+def wall(x, y, z, w, l, h, mat="Porcelain", r=0.014):
+    box(x, y, z, w, l, h, mat, r, "Bath")
 
 
-def pipe(path, radius, mat='Chrome', n=12, axis=(1,0,0), closed=False):
-    points = list(map(Vector,path))
+def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False):
+    points = list(map(Vector, path))
     rings = []
-    for i,p in enumerate(points):
-        a = points[i-1] if i or closed else p
-        b = points[(i+1)%len(points)] if i+1<len(points) or closed else p
-        tangent = (b-a).normalized()
+    for i, p in enumerate(points):
+        a = points[i - 1] if i or closed else p
+        b = points[(i + 1) % len(points)] if i + 1 < len(points) or closed else p
+        tangent = (b - a).normalized()
         v = tangent.cross(Vector(axis)).normalized()
         u = v.cross(tangent)
-        rings.append([p+radius*(cos(j*2*pi/n)*u+sin(j*2*pi/n)*v) for j in range(n)])
-    strip(rings,mat,0 if closed else min(.003,radius*.16),closed=closed)
+        rings.append([p + radius * (cos(j * 2 * pi / n) * u + sin(j * 2 * pi / n) * v) for j in range(n)])
+    strip(rings, mat, 0 if closed else min(0.003, radius * 0.16), closed=closed)
 
 
-def rod(a,b,r,mat='Chrome',n=12):
-    pipe([a,b],r,mat,n,(0,1,0) if abs((Vector(b)-Vector(a)).normalized().x)>.9 else (1,0,0))
+def rod(a, b, r, mat="Chrome", n=12):
+    pipe([a, b], r, mat, n, (0, 1, 0) if abs((Vector(b) - Vector(a)).normalized().x) > 0.9 else (1, 0, 0))
 
 
-def label(x,y,z,text,size,mat='Coal',angle=0):
-    curve = bpy.data.curves.new('Type','FONT')
-    curve.body, curve.size, curve.resolution_u = text,size,4
-    curve.align_x = curve.align_y = 'CENTER'
+def label(x, y, z, text, size, mat="Coal", angle=0):
+    curve = bpy.data.curves.new("Type", "FONT")
+    curve.body, curve.size, curve.resolution_u = text, size, 4
+    curve.align_x = curve.align_y = "CENTER"
     curve.materials.append(materials[mat])
-    obj = bpy.data.objects.new(text,curve)
+    obj = bpy.data.objects.new(text, curve)
     scene.collection.objects.link(obj)
-    obj.location, obj.rotation_euler = (x,y,z),(pi/2,0,angle)
+    obj.location, obj.rotation_euler = (x, y, z), (pi / 2, 0, angle)
     letters.append(obj)
 
 
-def marker(name,x,y,z,**data):
-    obj = bpy.data.objects.new(name,None)
+def marker(name, x, y, z, **data):
+    obj = bpy.data.objects.new(name, None)
     scene.collection.objects.link(obj)
-    obj.location = (x,y,z)
-    for k,v in data.items():
+    obj.location = (x, y, z)
+    for k, v in data.items():
         obj[k] = v
     return obj
 
 
-def collider(x,y,z,w,l,kind='tile'):
-    obj = marker(kind+'_col',x,y,z-.05,w=w,l=l,top=z,type=kind)
-    obj.empty_display_type = 'CUBE'
-    obj.scale = (w/2,l/2,.05)
+def collider(x, y, z, w, l, kind="tile"):
+    obj = marker(kind + "_col", x, y, z - 0.05, w=w, l=l, top=z, type=kind)
+    obj.empty_display_type = "CUBE"
+    obj.scale = (w / 2, l / 2, 0.05)
 
 
-def area(pos, watts, w,l, color=(1,.89,.72),direction=(0,0,-1)):
-    light = bpy.data.lights.new('Fill','AREA')
-    light.shape,light.size,light.size_y = 'RECTANGLE', w,l
-    light.energy,light.color = watts,color
-    obj = bpy.data.objects.new('Fill',light)
+def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1)):
+    light = bpy.data.lights.new("Fill", "AREA")
+    light.shape, light.size, light.size_y = "RECTANGLE", w, l
+    light.energy, light.color = watts, color
+    obj = bpy.data.objects.new("Fill", light)
+    obj.visible_transmission = False
     obj.location = pos
-    obj.rotation_euler = Vector(direction).to_track_quat('-Z','Y').to_euler()
+    obj.rotation_euler = Vector(direction).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(obj)
 
 
 def arcade(y):
     # Continuous spandrel with a radiused reveal and individual ceramic voussoirs.
-    for sign in [-1,1]:
-        outline = [(0,7.4),(2,7.4),(2,3.1)]
-        outline += [(1.94*cos(i*pi/32),3.1+1.94*sin(i*pi/32)) for i in range(17)]
-        strip([[(x,y+sign*d,z) for d,z in outline] for x in [-7.5,-6.7]],
-              'Porcelain',.009,'Bath')
+    for sign in [-1, 1]:
+        outline = [(0, 3.88), (2, 3.88), (2, 1.48)]
+        outline += [(1.94 * cos(i * pi / 32), 1.48 + 1.94 * sin(i * pi / 32)) for i in range(17)]
+        strip([[(x, y + sign * d, z) for d, z in outline] for x in [-7.5, -6.7]], "Porcelain", 0.009, "Bath")
     for i in range(30):
-        a,b = i*pi/30+.001,(i+1)*pi/30-.001
-        strip([[(x,y+r*cos(t),3.1+r*sin(t)) for r,t in
-                [(1.87,a),(2.06,a),(2.06,b),(1.87,b)]] for x in [-7.52,-6.66]],
-              'Milk',.008)
-    for s in [y-2.16,y+2.16]:
-        wall(-7.1,s,5.24,.8,.34,4.32)
-    wall(-7.1,y-2.66,.18,.82,1.5,5.85)
-    for z,h,mat in [(.19,.16,'Petrol'),(.34,.1,'Pink'),(3,.18,'Milk'),(2.85,.09,'Iris')]:
-        box(-7.1,y-2.66,z,.9,1.55,h,mat)
-    wall(-7.04,y,6.55,1,5.34,.28,'Terrazzo')
-    wall(-11,y,2,.4,5.34,10)
-    if y<4 or 15<y<23:
-        wall(-10.76,y,1.95,.06,2.7,4.5,'Exit')
-        area((-10,y,2.2),150,2,4,(.66,1,.96),(1,0,0))
+        a, b = i * pi / 30 + 0.001, (i + 1) * pi / 30 - 0.001
+        strip(
+            [
+                [
+                    (x, y + r * cos(t), 1.48 + r * sin(t))
+                    for r, t in [(1.87, a), (2.06, a), (2.06, b), (1.87, b)]
+                ]
+                for x in [-7.52, -6.66]
+            ],
+            "Milk",
+            0.008,
+        )
+    for s in [y - 2.16, y + 2.16]:
+        wall(-7.1, s, 2.67, 0.8, 0.34, 2.4)
+    wall(-7.1, y - 2.66, -0.77, 0.82, 1.5, 4.52)
+    for z, h, mat in [
+        (0.19, 0.16, "Petrol"),
+        (0.34, 0.1, "Pink"),
+        (1.46, 0.18, "Milk"),
+        (1.33, 0.09, "Iris"),
+    ]:
+        box(-7.1, y - 2.66, z, 0.9, 1.55, h, mat)
+    wall(-7.04, y, 3.78, 1, 5.34, 0.18, "Terrazzo")
+    wall(-11, y, 2, 0.4, 5.34, 10, "Lane")
+    if 15 < y < 23:
+        wall(-10.76, y, 1.3, 0.06, 1.6, 2.8, "Exit")
+        area((-10, y, 2.2), 54, 1.6, 2.8, (1, 0.45, 0.36), (1, 0, 0))
 
 
 def hall():
-    marker('room',0,0,0,length=32)
-    marker('wake_path_01',0,16,-7)
-    marker('sfx_drip_03',5,6,3)
-    for sign in [-1,1]:
-        wall(sign*5.6,16,-3.18,11.2,32,.36)
-        for x in [2.8,5.6]:
-            box(sign*x,16,-2.99,.2,30,.028,'Lane')
-            for y in [1.5,30.5]:
-                box(sign*x,y,-2.975,1.3,.2,.024,'Lane')
-        for y in [0,32]:
-            wall(sign*6.6,y,2.1,9.2,.36,10.6)
-            wall(sign*2.13,y+(-3 if not y else 3),2.12,.26,6,3.5)
-            for z,h,mat in [(.67,.3,'Petrol'),(2.99,.18,'Pink'),(3.16,.08,'Iris')]:
-                box(sign*1.99,y+(-3 if not y else 3),z,.046,6,h,mat)
-    for y in [0,32]:
-        wall(0,y,5.54,4.1,.36,3.72)
-        wall(0,y,-1.45,4,.36,3.5)
-        s = y+(-3 if not y else 3)
-        wall(0,s,3.82,4,6,.25,'Terrazzo')
-        wall(0,s*2-y,2.1,4,.22,3.5,'Exit' if y else 'Porcelain')
-        for k in [-1.9,0,1.9]:
-            box(0,s+k,3.62,2.12,.32,.13,'Steel')
-            for d in [-.08,.08]:
-                rod((-.97,s+k+d,3.54),(.97,s+k+d,3.54),.034,'Tube')
-            area((0,s+k,3.45),42,2,.3)
-    wall(0,31.72,4.38,4.25,.23,1.02,'Petrol')
-    label(0,31.59,4.36,'02    LAP POOL',.54,'Milk')
-    wall(-8.96,16,7.48,4.2,32,.25,'Terrazzo')
-    wall(8.96,16,2.2,.36,32,10.4)
-    wall(7.15,16,7.48,4.5,32,.25,'Terrazzo')
-    wall(-1.2,16,7.48,5.5,32,.25,'Terrazzo')
-    for y in [i*16/3 for i in range(7)]:
-        wall(.9,y,7.05,16.4,.32,.68,'Terrazzo')
-        wall(8.45,y,2.2,.84,.88,10.35)
-        box(8.41,y,1.04,.96,.94,.2,'Pink')
-        if y>31:
+    marker("room", 0, 0, 0, length=32)
+    marker("wake_path_01", 0, 16, -7)
+    marker("sfx_drip_03", 5, 6, 3)
+    for sign in [-1, 1]:
+        wall(sign * 5.6, 16, -3.18, 11.2, 32, 0.36)
+        for x in [2.8, 5.6]:
+            box(sign * x, 16, -2.99, 0.2, 30, 0.028, "Lane")
+            for y in [1.5, 30.5]:
+                box(sign * x, y, -2.975, 1.3, 0.2, 0.024, "Lane")
+        for y in [0, 32]:
+            wall(sign * 6.6, y, 0.36, 9.2, 0.36, 7.3)
+            wall(sign * 2.13, y + (-3 if not y else 3), 2.12, 0.26, 6, 3.5)
+            for z, h, mat in [(0.67, 0.3, "Petrol"), (2.99, 0.18, "Pink"), (3.16, 0.08, "Iris")]:
+                box(sign * 1.99, y + (-3 if not y else 3), z, 0.046, 6, h, mat)
+    for y in [0, 32]:
+        wall(0, y, 3.81, 4.1, 0.36, 0.3)
+        wall(0, y, -1.45, 4, 0.36, 3.5)
+        s = y + (-3 if not y else 3)
+        wall(0, s, 3.82, 4, 6, 0.25, "Terrazzo")
+        wall(0, s * 2 - y, 2.1, 4, 0.22, 3.5, "Exit" if y else "Porcelain")
+        for k in [-1.9, 0, 1.9]:
+            box(0, s + k, 3.62, 2.12, 0.32, 0.13, "Steel")
+            for d in [-0.08, 0.08]:
+                rod((-0.97, s + k + d, 3.54), (0.97, s + k + d, 3.54), 0.034, "Tube" if k == 0 else "Steel")
+            if k == 0:
+                area((0, s, 3.45), 32, 2, 0.3)
+    wall(0, 31.72, 3.37, 4.25, 0.23, 0.64, "Petrol")
+    label(0, 31.59, 3.36, "02    LAP POOL", 0.39, "Exit")
+    wall(8.96, 16, 0.36, 0.36, 32, 7.3)
+    wall(-1, 16, 3.99, 20, 32, 0.24, "Terrazzo")
+    for i in range(7):
+        y = i * 16 / 3
+        wall(0.9, y, 3.71, 16.4, 0.32, 0.34, "Terrazzo")
+        wall(8.45, y, 0.36, 0.84, 0.88, 7.2)
+        box(8.41, y, 1.04, 0.96, 0.94, 0.2, "Pink")
+        if i == 6:
             break
-        s = y+8/3
+        s = y + 8 / 3
         arcade(s)
-        for x,w in [(-5.42,2.95),(3.22,3.38)]:
-            box(x,s,8.65,w+.07,5.48,.15,'Sky',.012,'Roof')
-            for edge in [-1,1]:
-                wall(x+edge*w/2,s,7.93,.18,5.34,1.5,'Terrazzo')
-            for j in range(4):
-                box(x,y+j*4/3,7.45,w,.09,.18,'Milk')
-            box(x,s,7.54,.09,5.34,.18,'Milk')
-            area((x,s,7.96),236,w,4.9)
-        for x in [-2.62,.2]:
-            box(x,s,7.25,.18,4.24,.16,'Steel')
-            box(x,s,7.14,.12,4.12,.08,'Tube')
-        wall(8.69,s,4.9,.23,4.5,.22,'Milk')
-        wall(8.69,s,1.05,.23,4.5,.21,'Pink')
-        wall(8.69,s,.25,.23,4.5,.16,'Petrol')
-        wall(8.73,s,5.98,.17,4.4,1.85,'Exit')
-        for k in range(-3,4):
-            box(8.59,s+k*.56,6,.18,.056,1.94,'Milk')
-        depth = ['1.2 m','2 m','40 m','400 m','4,000 m','4,000 m'][round(y*3/16)]
-        label(8.73,s,2.38,depth,.76,'Petrol',-pi/2)
-        label(8.732,s,1.75,'D E P T H',.23,'Coal',-pi/2)
-        if y<12 or y>25:
-            label(-6.67,y+5.33,1.95,'NO RUNNING',.19,'Ring',pi/2)
-    wall(-7.1,31.6,.18,.82,.85,5.85)
-    # The light panels are visible through the roof but let the sun through.
-    sun = bpy.data.lights.new('Sun','SUN')
-    sun.energy, sun.angle, sun.color = 10,.051,(1,.87,.66)
-    obj = bpy.data.objects.new('Sun',sun)
-    obj.rotation_euler = Vector((-.53,.26,-1)).to_track_quat('-Z','Y').to_euler()
-    scene.collection.objects.link(obj)
+        # Twin fluorescent battens. Some of the ballasts have failed.
+        for side in [-1, 1]:
+            x = side * 2.48
+            lit = (side, i) in [(-1, 1), (1, 3), (-1, 5)]
+            box(x, s, 3.8, 0.38, 3.5, 0.14, "Steel")
+            box(x, s, 3.72, 0.33, 3.4, 0.04, "Coal")
+            for d in [-0.088, 0.088]:
+                rod((x + d, s - 1.6, 3.66), (x + d, s + 1.6, 3.66), 0.035, "Tube" if lit else "Steel")
+            for d in [-1.64, 1.64]:
+                box(x, s + d, 3.67, 0.35, 0.11, 0.16, "Milk")
+            if lit:
+                area((x, s, 3.59), 74, 0.26, 3.2, (0.64, 0.94, 1))
+        # A pipe chase hugging the low ceiling and long narrow return vents.
+        for x in [5.26, 5.52, -5.5]:
+            rod((x, y, 3.52), (x, y + 5.34, 3.52), 0.084, "Steel")
+            for d in [-1.78, 1.78]:
+                rod((x, s + d, 3.52), (x, s + d + 0.1, 3.52), 0.107, "Chrome")
+                box(x, s + d, 3.73, 0.052, 0.06, 0.31, "Steel")
+        wall(8.69, s, 3.32, 0.23, 4.25, 0.45, "Coal")
+        for k in range(5):
+            box(8.56, s, 3.15 + 0.08 * k, 0.11, 4.15, 0.029, "Steel")
+        wall(8.69, s, 1.05, 0.23, 4.5, 0.21, "Pink")
+        wall(8.69, s, 0.25, 0.23, 4.5, 0.16, "Petrol")
+        depth = ["1.2 m", "2 m", "40 m", "400 m", "4,000 m", "4,000 m"][round(y * 3 / 16)]
+        label(8.73, s, 2.38, depth, 0.76, "Petrol", -pi / 2)
+        label(8.732, s, 1.75, "D E P T H", 0.23, "Coal", -pi / 2)
+        if y < 12 or y > 25:
+            label(-6.67, y + 5.33, 1.95, "NO RUNNING", 0.19, "Ring", pi / 2)
+    wall(-7.1, 31.6, -0.77, 0.82, 0.85, 4.52)
+
+    for x, s in [(4, 4), (-4.5, 15), (2, 26)]:
+        area((x, s, -2.84), 66, 2, 2, (0.16, 0.85, 1), (0, 0, 1))
 
 
-def deck(x,y,w,l,wet=False,island=False):
-    collider(x,y,.5,w,l,'wet' if wet else 'tile')
-    wall(x,y,.085,w-.06,l-.06,.61)
-    wall(x,y,.405,w-.035,l-.035,.154,'Mortar' if island else 'Porcelain')
-    box(x,y,.265,w-.036,l-.036,.095,'Petrol' if wet else 'Pink')
+def deck(x, y, w, l, wet=False, island=False):
+    collider(x, y, 0.5, w, l, "wet" if wet else "tile")
+    wall(x, y, 0.085, w - 0.06, l - 0.06, 0.61)
+    wall(x, y, 0.405, w - 0.035, l - 0.035, 0.154, "Mortar" if island else "Porcelain")
+    box(x, y, 0.265, w - 0.036, l - 0.036, 0.095, "Petrol" if wet else "Pink")
     # Individually fired tiles on the six landings, recessed into a grout bed.
     if island:
         for i in range(16):
             for j in range(18):
-                box(x+(i-7.5)*.1,y+(j-8.5)*.1,.49,.097,.097,.02,
-                    'Glaze' if wet else 'Porcelain',.002,'Caps')
+                box(
+                    x + (i - 7.5) * 0.1,
+                    y + (j - 8.5) * 0.1,
+                    0.49,
+                    0.097,
+                    0.097,
+                    0.02,
+                    "Glaze" if wet else "Porcelain",
+                    0.002,
+                    "Caps",
+                )
     else:
-        wall(x,y,.486,w-.24,l-.2,.028)
-    for side in [-1,1]:
-        for i in range(round(w/.2)):
-            pitch = w/round(w/.2)
-            box(x-w/2+pitch*(i+.5),y+side*(l/2-.05),.443,pitch-.003,.1,.114,
-                'Petrol' if wet else 'Milk',.022,'Detail',3)
-        for i in range(round((l-.2)/.2)):
-            box(x+side*(w/2-.061),y-l/2+.2+i*.2,.443,.122,.197,.114,
-                'Petrol' if wet else 'Milk',.022,'Detail',3)
+        wall(x, y, 0.486, w - 0.24, l - 0.2, 0.028)
+    for side in [-1, 1]:
+        for i in range(round(w / 0.2)):
+            pitch = w / round(w / 0.2)
+            box(
+                x - w / 2 + pitch * (i + 0.5),
+                y + side * (l / 2 - 0.05),
+                0.443,
+                pitch - 0.003,
+                0.1,
+                0.114,
+                "Petrol" if wet else "Milk",
+                0.022,
+                "Detail",
+                3,
+            )
+        for i in range(round((l - 0.2) / 0.2)):
+            box(
+                x + side * (w / 2 - 0.061),
+                y - l / 2 + 0.2 + i * 0.2,
+                0.443,
+                0.122,
+                0.197,
+                0.114,
+                "Petrol" if wet else "Milk",
+                0.022,
+                "Detail",
+                3,
+            )
     if island:
-        wall(x,y,-1.55,.84,1,2.92)
-        box(x,y,-.33,1.13,1.28,.28,'Milk',.045)
-        for t in [-1,1]:
-            box(x+t*.69,y-.987,.12,.21,.035,.046,'Tube')
+        wall(x, y, -1.55, 0.84, 1, 2.92)
+        box(x, y, -0.33, 1.13, 1.28, 0.28, "Milk", 0.045)
+        for t in [-1, 1]:
+            box(x + t * 0.69, y - 0.987, 0.12, 0.21, 0.035, 0.046, "Blue")
     else:
-        s = y+(l/2-.35)*(1 if y<0 else -1)
-        box(x,s,.501,3.72,.22,.008,'Rubber')
+        s = y + (l / 2 - 0.35) * (1 if y < 0 else -1)
+        box(x, s, 0.501, 3.72, 0.22, 0.008, "Rubber")
         for j in range(106):
-            box(x+(j-52.5)*.035,s,.505,.024,.216,.012,'Steel',.003)
+            box(x + (j - 52.5) * 0.035, s, 0.505, 0.024, 0.216, 0.012, "Steel", 0.003)
 
 
 def fittings():
-    for s in [3.1,14.2,26]:
-        for y in (s-.32,s+.32):
-            path = [(7.2,y,-2),(7.2,y,.9)]
-            path += [(7.59-.39*cos(i*pi/16),y,.9+.39*sin(i*pi/16)) for i in range(1,17)]
-            pipe(path+[(7.98,y,.35)],.044,axis=(0,1,0))
-            rod((7.98,y,.34),(7.98,y,.41),.098,'Steel')
+    for s in [3.1, 14.2, 26]:
+        for y in (s - 0.32, s + 0.32):
+            path = [(7.2, y, -2), (7.2, y, 0.9)]
+            path += [(7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)]
+            pipe(path + [(7.98, y, 0.35)], 0.044, axis=(0, 1, 0))
+            rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
         for i in range(7):
-            box(7.2,s,.34-i*.32,.135,.64,.048,'Steel')
-        wall(8.35,s,.003,1.24,2.12,.72)
-        for d in [-1,1]:
-            rod((8.77,s+1.6*d,-.76),(8.66,s+1.6*d,-.76),.24,'Steel',24)
-            rod((8.67,s+1.6*d,-.76),(8.63,s+1.6*d,-.76),.18,'Tube',24)
-    for y in [5.34,21.33]:
-        box(7.95,y,1.91,.15,.1,.32,'Steel')
+            box(7.2, s, 0.34 - i * 0.32, 0.135, 0.64, 0.048, "Steel")
+        wall(8.35, s, 0.003, 1.24, 2.12, 0.72)
+        for d in [-1, 1]:
+            rod((8.77, s + 1.6 * d, -0.76), (8.66, s + 1.6 * d, -0.76), 0.24, "Steel", 24)
+            rod((8.67, s + 1.6 * d, -0.76), (8.63, s + 1.6 * d, -0.76), 0.18, "Blue", 24)
+            area((8.55, s + 1.6 * d, -0.76), 36, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
+    # School pool pace clock, two hands and raised minute marks.
+    for r, y, mat in [(0.98, 31.77, "Petrol"), (0.91, 31.68, "Chrome"), (0.88, 31.61, "Milk")]:
+        rod((4.96, y, 2.22), (4.96, y - 0.12, 2.22), r, mat, 64)
+
+    def hand(a, t, d=0):
+        return (4.96 + t * sin(a), 31.48 - d, 2.22 + t * cos(a))
+
+    for i in range(60):
+        a = i * pi / 30
+        major = i % 5 == 0
+        rod(hand(a, 0.66 if major else 0.77), hand(a, 0.82), 0.022 if major else 0.01, "Coal", 8)
+    for a, l, d, mat in [(0.97, 0.76, 0.04, "Ring"), (-1.3, 0.59, 0.02, "Petrol")]:
+        rod(hand(a, -0.12, d), hand(a, l, d), 0.027, mat)
+    rod((4.96, 31.48, 2.22), (4.96, 31.37, 2.22), 0.069, "Chrome")
+    for y in [5.34, 21.33]:
+        box(7.95, y, 1.91, 0.15, 0.1, 0.32, "Steel")
         for i in range(4):
-            for a,b,mat in [(0,1.21,'Ring'),(1.21,pi/2,'Milk')]:
-                angles = [i*pi/2+a+(b-a)*k/9 for k in range(10)]
-                pipe([(7.86,y+.37*cos(t),1.82+.37*sin(t)) for t in angles],.095,mat)
-    for x in [-4.6,4.6]:
-        for y in [5,16,27]:
-            box(x,y,-2.99,.88,2.7,.05,'Rubber')
+            for a, b, mat in [(0, 1.21, "Ring"), (1.21, pi / 2, "Milk")]:
+                angles = [i * pi / 2 + a + (b - a) * k / 9 for k in range(10)]
+                pipe([(7.86, y + 0.37 * cos(t), 1.82 + 0.37 * sin(t)) for t in angles], 0.095, mat)
+    for x in [-4.6, 4.6]:
+        for y in [5, 16, 27]:
+            box(x, y, -2.99, 0.88, 2.7, 0.05, "Rubber")
             for k in range(19):
-                box(x+(k-9)*.046,y,-2.95,.026,2.68,.046,'Steel')
-    for i,x in enumerate([.3,1.4,.4,-.9,-1.5,-.2]):
-        deck(x,6.7+3.65*i,1.85,2,i in (1,4),True)
-    deck(0,-1,4,10)
-    deck(0,33,4,10)
+                box(x + (k - 9) * 0.046, y, -2.95, 0.026, 2.68, 0.046, "Steel")
+    for i, x in enumerate([0.3, 1.4, 0.4, -0.9, -1.5, -0.2]):
+        deck(x, 6.7 + 3.65 * i, 1.85, 2, i in (1, 4), True)
+    deck(0, -1, 4, 10)
+    deck(0, 33, 4, 10)
 
 
 def entrance():
-    marker('spawn_cp1',0,-4,.5)
-    collider(-1.22,-2,1,1.18,.96,'towel')
-    for y in [-2.36,-1.64]:
-        box(-1.22,y,.69,1,.086,.38,'Steel')
+    marker("spawn_cp1", 0, -4, 0.5)
+    collider(-1.22, -2, 1, 1.18, 0.96, "towel")
+    for y in [-2.36, -1.64]:
+        box(-1.22, y, 0.69, 1, 0.086, 0.38, "Steel")
     for i in range(8):
-        box(-1.22,-2+(i-3.5)*.133,.889,1.22,.125,.072,'Milk')
-    for z in [.945,.98]:
-        box(-1.22,-2,z,1.18,.96,.04,'Pink',.017,'Detail',3)
-    for y in [-2.38,-2.31,-1.66]:
-        box(-1.22,y,1,.156*7,.034,.006,'Milk')
-    wall(-1.91,-2,1.76,.13,2.09,1.37,'Milk')
-    box(-1.83,-2,1.76,.037,1.96,1.23,'Coal')
-    marker('chalk',-1.805,-2,1.76)
-    box(-1.9,-2,2.71,.18,2.75,.46,'Petrol')
-    box(-1.8,-2,2.71,.04,2.66,.39,'Exit')
-    label(-1.772,-2,2.71,'LIFEGUARD ON DUTY',.223,'Coal',pi/2)
-    box(1.94,-1.7,2.06,.085,2.18,.52,'Milk')
-    label(1.89,-1.7,2.06,'NO RUNNING',.29,'Ring',-pi/2)
-    box(0,-.44,3.19,3.94,.18,.68,'Petrol',.04)
-    label(0,-.54,3.18,'01      L I D O',.48,'Milk')
-    for d in [-1,1]:
-        x = d*1.35
-        collider(x,.4,1.6,1,1.4,'barrier')
-        box(x,.4,.535,1,1.4,.07,'Steel')
-        wall(x,.4,1.02,.9,1.31,.9,'Milk',.065)
-        box(x,.4,.63,.94,1.35,.115,'Petrol')
-        box(x,.4,1.43,.98,1.4,.22,'Chrome',.07,'Detail',4)
-        box(x,.4,1.55,.996,1.4,.1,'Pink',.046,'Detail',4)
-        for t in [-1,1]:
-            for k in [-1,1]:
-                rod((x+t*.443,.4+k*.64,.55),(x+t*.443,.4+k*.64,.583),.028,'Chrome',6)
-        box(x,-.266,1.09,.63,.028,.38,'Steel')
-        box(x,-.29,1.09,.59,.028,.34,'Coal')
-        for k in [-1,1]:
-            rod((x,-.318,1.19),(x+k*.112,-.318,1.075),.024,'Go')
-        rod((x,-.318,1.19),(x,-.318,.98),.024,'Go')
+        box(-1.22, -2 + (i - 3.5) * 0.133, 0.889, 1.22, 0.125, 0.072, "Milk")
+    for z in [0.945, 0.98]:
+        box(-1.22, -2, z, 1.18, 0.96, 0.04, "Pink", 0.017, "Detail", 3)
+    for y in [-2.38, -2.31, -1.66]:
+        box(-1.22, y, 1, 0.156 * 7, 0.034, 0.006, "Milk")
+    wall(-1.91, -2, 1.76, 0.13, 2.09, 1.37, "Milk")
+    box(-1.83, -2, 1.76, 0.037, 1.96, 1.23, "Coal")
+    marker("chalk", -1.805, -2, 1.76)
+    box(-1.9, -2, 2.71, 0.18, 2.75, 0.46, "Petrol")
+    box(-1.8, -2, 2.71, 0.04, 2.66, 0.39, "Exit")
+    label(-1.772, -2, 2.71, "LIFEGUARD ON DUTY", 0.223, "Coal", pi / 2)
+    box(1.94, -1.7, 2.06, 0.085, 2.18, 0.52, "Milk")
+    label(1.89, -1.7, 2.06, "NO RUNNING", 0.29, "Ring", -pi / 2)
+    box(0, -0.44, 3.19, 3.94, 0.18, 0.68, "Petrol", 0.04)
+    label(0, -0.54, 3.18, "01      L I D O", 0.48, "Milk")
+    for d in [-1, 1]:
+        x = d * 1.35
+        collider(x, 0.4, 1.6, 1, 1.4, "barrier")
+        box(x, 0.4, 0.535, 1, 1.4, 0.07, "Steel")
+        wall(x, 0.4, 1.02, 0.9, 1.31, 0.9, "Milk", 0.065)
+        box(x, 0.4, 0.63, 0.94, 1.35, 0.115, "Petrol")
+        box(x, 0.4, 1.43, 0.98, 1.4, 0.22, "Chrome", 0.07, "Detail", 4)
+        box(x, 0.4, 1.55, 0.996, 1.4, 0.1, "Pink", 0.046, "Detail", 4)
+        for t in [-1, 1]:
+            for k in [-1, 1]:
+                rod(
+                    (x + t * 0.443, 0.4 + k * 0.64, 0.55),
+                    (x + t * 0.443, 0.4 + k * 0.64, 0.583),
+                    0.028,
+                    "Chrome",
+                    6,
+                )
+        box(x, -0.266, 1.09, 0.63, 0.028, 0.38, "Steel")
+        box(x, -0.29, 1.09, 0.59, 0.028, 0.34, "Coal")
+        for k in [-1, 1]:
+            rod((x, -0.318, 1.19), (x + k * 0.112, -0.318, 1.075), 0.024, "Go")
+        rod((x, -0.318, 1.19), (x, -0.318, 0.98), 0.024, "Go")
         for j in range(3):
-            box(x,-.263,.77+j*.037,.51,.016,.014,'Rubber')
-        for i,(r,mat) in enumerate([(.21,'Steel'),(.176,'Rubber'),(.152,'Chrome'),(.084,'Steel')]):
-            rod((d*(.92-.045*i),.4,1.12),(d*(.87-.045*i),.4,1.12),r,mat,24)
-        for angle in [-.36,1.73,3.83]:
-            def arm(t):
-                return (d*(.8-.51*t),.4+(.1+t*.44)*cos(angle),1.12+(.1+t*.44)*sin(angle))
-            rod(arm(0),arm(1),.035)
-            rod(arm(.02),arm(.22),.055,'Steel')
-            rod(arm(.88),arm(1.04),.041,'Petrol')
+            box(x, -0.263, 0.77 + j * 0.037, 0.51, 0.016, 0.014, "Rubber")
+        for i, (r, mat) in enumerate(
+            [(0.21, "Steel"), (0.176, "Rubber"), (0.152, "Chrome"), (0.084, "Steel")]
+        ):
+            rod((d * (0.92 - 0.045 * i), 0.4, 1.12), (d * (0.87 - 0.045 * i), 0.4, 1.12), r, mat, 24)
+        for angle in [-0.36, 1.73, 3.83]:
+
+            def arm(t, d=d, angle=angle):
+                return (
+                    d * (0.8 - 0.51 * t),
+                    0.4 + (0.1 + t * 0.44) * cos(angle),
+                    1.12 + (0.1 + t * 0.44) * sin(angle),
+                )
+
+            rod(arm(0), arm(1), 0.035)
+            rod(arm(0.02), arm(0.22), 0.055, "Steel")
+            rod(arm(0.88), arm(1.04), 0.041, "Petrol")
 
 
 def leviathan():
     # Lengthwise folds curl away from the spine. The ends remain outside the bath.
-    for side in [0,-1,1]:
+    for side in [0, -1, 1]:
         rings = []
         for j in range(141):
-            s = j*2-140
-            x = 5*sin(s*.083)+1.8*sin(s*.19)
-            r = 8.2+1.3*sin(s*.13) if not side else 1.12+.69*cos(s*.28)
-            x += side*(9.1+1.9*sin(s*.17+side))
-            z = -11 if not side else -7+1.1*sin(s*.22)
-            rings.append([(x+r*cos(t*pi/8),s,z+.7*r*sin(t*pi/8)) for t in range(16)])
-        strip(rings,'Bone',batch='Undertow')
+            s = j * 2 - 140
+            x = 5 * sin(s * 0.083) + 1.8 * sin(s * 0.19)
+            r = 8.2 + 1.3 * sin(s * 0.13) if not side else 1.12 + 0.69 * cos(s * 0.28)
+            x += side * (9.1 + 1.9 * sin(s * 0.17 + side))
+            z = -11 if not side else -7 + 1.1 * sin(s * 0.22)
+            rings.append([(x + r * cos(t * pi / 8), s, z + 0.7 * r * sin(t * pi / 8)) for t in range(16)])
+        strip(rings, "Bone", batch="Undertow")
 
 
 def assemble():
     groups = defaultdict(list)
-    for (batch,radius,count),(vertices,faces,indices) in batches.items():
+    for (batch, radius, count), (vertices, faces, indices) in batches.items():
         mesh = bpy.data.meshes.new(batch)
-        mesh.from_pydata(vertices,[],faces)
+        mesh.from_pydata(vertices, [], faces)
         for m in materials.values():
             mesh.materials.append(m)
-        mesh.polygons.foreach_set('material_index',indices)
+        mesh.polygons.foreach_set("material_index", indices)
         bm = bmesh.new()
         bm.from_mesh(mesh)
-        bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         if radius:
-            bmesh.ops.bevel(bm,geom=bm.edges[:],offset=radius,segments=count,
-                            affect='EDGES',clamp_overlap=True)
+            bmesh.ops.bevel(
+                bm, geom=bm.edges[:], offset=radius, segments=count, affect="EDGES", clamp_overlap=True
+            )
         bm.normal_update()
         for f in bm.faces:
-            f.smooth = batch=='Undertow' or count>1
-        uv = bm.loops.layers.uv.new('Surface')
+            f.smooth = batch == "Undertow" or (count > 1 and max(map(abs, f.normal)) < 0.999)
+        uv = bm.loops.layers.uv.new("Surface")
         for f in bm.faces:
-            axis = max(range(3),key=lambda i:abs(f.normal[i]))
+            axis = max(range(3), key=lambda i: abs(f.normal[i]))
             for loop in f.loops:
                 p = loop.vert.co
-                a,b = p[axis==0], p[1 if axis==2 else 2]
-                loop[uv].uv = (a/1.6,b/1.6)
+                a, b = p[1 if axis == 0 else 0], p[1 if axis == 2 else 2]
+                if batch == "Caps" and axis == 2:
+                    b -= 0.05 * (round((p.y - 6.7) / 3.65) % 2)
+                loop[uv].uv = (a / 1.6, b / 1.6)
         bm.to_mesh(mesh)
         bm.free()
-        obj = bpy.data.objects.new(batch,mesh)
+        obj = bpy.data.objects.new(batch, mesh)
         scene.collection.objects.link(obj)
-        if indices[0]==names.index('Sky'):
-            obj.visible_shadow = False
         groups[batch].append(obj)
-    for key,items in groups.items():
-        bpy.ops.object.select_all(action='DESELECT')
+    for key, items in groups.items():
+        bpy.ops.object.select_all(action="DESELECT")
         bpy.context.view_layer.objects.active = items[0]
         for o in items:
             o.select_set(True)
-        if len(items)>1:
+        if len(items) > 1:
             bpy.ops.object.join()
         items[0].name = key
-        if key=='Roof':
-            items[0].visible_shadow = False
-    bpy.ops.object.select_all(action='DESELECT')
+    bpy.ops.object.select_all(action="DESELECT")
     for o in letters:
         o.select_set(True)
     bpy.context.view_layer.objects.active = letters[0]
-    bpy.ops.object.convert(target='MESH')
+    bpy.ops.object.convert(target="MESH")
     bpy.ops.object.join()
-    bpy.context.object.name = 'Wayfinding'
-    bpy.data.objects['Undertow'].hide_render = True
+    bpy.context.object.name = "Wayfinding"
+    bpy.data.objects["Undertow"].hide_render = True
 
 
 def preview():
-    water = material('Water','35c8cd',.046)
-    bs = water.node_tree.nodes.get('Principled BSDF')
-    bs.inputs['Transmission Weight'].default_value = .74
-    bs.inputs['IOR'].default_value = 1.333
-    normal = water.node_tree.nodes.new('ShaderNodeNormalMap')
-    normal.inputs['Strength'].default_value  = 1.1
-    tex = texture(water.node_tree.nodes,'ripple0',True)
-    water.node_tree.links.new(tex.outputs[0],normal.inputs[1])
-    water.node_tree.links.new(normal.outputs[0],bs.inputs['Normal'])
-    bpy.ops.mesh.primitive_cube_add(size=1,location=(0,16,-1.52))
+    water = material("Water", "35c8cd", 0.046)
+    bs = water.node_tree.nodes.get("Principled BSDF")
+    bs.inputs["Transmission Weight"].default_value = 0.74
+    bs.inputs["IOR"].default_value = 1.333
+    normal = water.node_tree.nodes.new("ShaderNodeNormalMap")
+    normal.inputs["Strength"].default_value = 1.1
+    tex = texture(water.node_tree.nodes, "ripple0", True)
+    water.node_tree.links.new(tex.outputs[0], normal.inputs[1])
+    water.node_tree.links.new(normal.outputs[0], bs.inputs["Normal"])
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 16, -1.52))
     surface = bpy.context.object
-    surface.scale = (22,32,3.04)
+    surface.scale = (22, 32, 3.04)
     surface.data.materials.append(water)
     for uv in surface.data.uv_layers.active.data:
         uv.uv *= 31
     bpy.ops.object.camera_add()
     scene.camera = cam = bpy.context.object
     cam.data.lens = 20
-    scene.render.resolution_x,scene.render.resolution_y = 1920,1080
-    draft = '--preview' in sys.argv
+    scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
+    draft = "--preview" in sys.argv
     scene.render.resolution_percentage = 55 if draft else 100
-    scene.cycles.samples = 6 if draft else 36
+    scene.cycles.samples = 16 if draft else 128
     scene.cycles.use_denoising = True
-    scene.view_settings.look = 'AgX - Medium High Contrast'
-    for key,eye,target in [('hall',(1.32,3.66,2.15),(-2,12,1.25)),
-                           ('gate',(0,-3.86,1.94),(0,5,1.65))]:
+    scene.view_settings.look = "AgX - Medium High Contrast"
+    for key, eye, target in [
+        ("hall", (1.32, 3.66, 2.15), (-2, 12, 1.25)),
+        ("gate", (0, -3.86, 1.94), (0, 5, 1.65)),
+    ]:
         cam.location = eye
-        cam.rotation_euler = (Vector(target)-Vector(eye)).to_track_quat('-Z','Y').to_euler()
-        scene.render.filepath = str((cache if draft else previews)/('cycles-'+key+'.png'))
+        cam.rotation_euler = (Vector(target) - Vector(eye)).to_track_quat("-Z", "Y").to_euler()
+        scene.render.filepath = str((cache if draft else previews) / ("cycles-" + key + ".png"))
         bpy.ops.render.render(write_still=True)
-    bpy.data.objects.remove(surface,do_unlink=True)
+    bpy.data.objects.remove(surface, do_unlink=True)
 
 
 hall()
@@ -492,76 +576,98 @@ fittings()
 entrance()
 leviathan()
 assemble()
-if '--preview' in sys.argv:
+if "--preview" in sys.argv:
     preview()
 
+
 def bake():
-    shell = bpy.data.objects['Bath']
-    caps = bpy.data.objects['Caps']
-    bpy.ops.object.select_all(action='DESELECT')
+    shell = bpy.data.objects["Bath"]
+    caps = bpy.data.objects["Caps"]
+    bpy.ops.object.select_all(action="DESELECT")
     bpy.context.view_layer.objects.active = shell
     shell.select_set(True)
     mesh = shell.data
-    mesh.uv_layers.new(name='Bounce')
+    mesh.uv_layers.new(name="Bounce")
     mesh.uv_layers.active_index = 1
     mesh.uv_layers[0].active_render = True
-    bpy.ops.object.mode_set(mode='EDIT')
-    bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.uv.smart_project(angle_limit=radians(65), island_margin=.0024,
-                             margin_method='FRACTION', rotate_method='AXIS_ALIGNED')
-    bpy.ops.object.mode_set(mode='OBJECT')
-    light = bpy.data.images.new('Bounce',2048,2048,float_buffer=True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(
+        angle_limit=radians(65), island_margin=0.0024, margin_method="FRACTION", rotate_method="AXIS_ALIGNED"
+    )
+    bpy.ops.object.mode_set(mode="OBJECT")
+    light = bpy.data.images.new("Bounce", 2048, 2048, float_buffer=True)
     for mat in materials.values():
         nodes = mat.node_tree.nodes
-        node = nodes.new('ShaderNodeTexImage')
+        node = nodes.new("ShaderNodeTexImage")
         node.image = light
         nodes.active = node
     # Bake the continuous bed, then transfer its affine UVs to the individual
     # bevelled tiles. This keeps hundreds of tiny UV islands out of the atlas.
     caps.hide_render = True
-    scene.cycles.samples = 64
-    scene.render.bake.margin_type = 'EXTEND'
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT','INDIRECT'},
-                        margin=4, uv_layer='Bounce')
-    scene.view_settings.view_transform = 'Standard'
-    scene.view_settings.exposure = -2.5
-    light.save_render(str(cache/'bounce.png'),scene=scene)
+    scene.cycles.samples = 512
+    scene.render.bake.margin_type = "EXTEND"
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, margin=4, uv_layer="Bounce")
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.exposure = -0.5
+    light.save_render(str(cache / "bounce.png"), scene=scene)
     scene.view_settings.exposure = 0
-    scene.view_settings.view_transform = 'AgX'
+    scene.view_settings.view_transform = "AgX"
     caps.hide_render = False
     from mathutils.interpolate import poly_3d_calc
+
     beds = []
     for f in mesh.polygons:
-        if names[f.material_index]=='Mortar' and f.normal.z>.999 and f.area>1:
+        if names[f.material_index] == "Mortar" and f.normal.z > 0.999 and f.area > 1:
             coords = [mesh.vertices[i].co for i in f.vertices]
             uvs = [mesh.uv_layers[1].data[i].uv for i in f.loop_indices]
-            beds.append((f.center.copy(),coords,uvs))
-    assert len(beds)==6
-    dest = caps.data.uv_layers.new(name='Bounce')
+            beds.append((f.center.copy(), coords, uvs))
+    assert len(beds) == 6
+    dest = caps.data.uv_layers.new(name="Bounce")
     mapped = []
     for v in caps.data.vertices:
         p = v.co.copy()
-        center,coords,uvs = min(beds,key=lambda item:abs(p.y-item[0].y))
+        center, coords, uvs = min(beds, key=lambda item: abs(p.y - item[0].y))
         p.z = center.z
-        weights = poly_3d_calc(coords,p)
+        weights = poly_3d_calc(coords, p)
         # Store once per vertex, then expand to corners below.
-        mapped.append(sum((u*w for u,w in zip(uvs,weights)),Vector((0,0))))
+        mapped.append(sum((u * w for u, w in zip(uvs, weights)), Vector((0, 0))))
     for loop in caps.data.loops:
         dest.data[loop.index].uv = mapped[loop.vertex_index]
     mesh.uv_layers.active_index = 0
     caps.data.uv_layers.active_index = 0
 
 
+def bake_fixtures():
+    # A lightmap chart per curved fitting or letter would waste more area
+    # on padding than on shading. Store their diffuse bake at mesh corners.
+    scene.cycles.samples = 256
+    for name in ["Detail", "Wayfinding"]:
+        bpy.ops.object.select_all(action="DESELECT")
+        obj = bpy.data.objects[name]
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        obj.data.color_attributes.new(name="Bounce", type="FLOAT_COLOR", domain="CORNER")
+        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="VERTEX_COLORS")
+    scene.render.bake.target = "IMAGE_TEXTURES"
+
+
 def export():
     # WebP and packed ORM are attached by pack.mjs. Keep the emission nodes.
     for m in materials.values():
-        if 'finish' in m:
+        if "finish" in m:
             m.use_nodes = False
-    bpy.ops.export_scene.gltf(filepath=str(cache/'shell.glb'),export_extras=True,
-                              export_format='GLB',export_image_format='NONE')
+    bpy.ops.export_scene.gltf(
+        filepath=str(cache / "shell.glb"),
+        export_extras=True,
+        export_format="GLB",
+        export_image_format="NONE",
+        export_vertex_color="ACTIVE",
+    )
 
 
-if '--preview' not in sys.argv:
+if "--preview" not in sys.argv:
+    bake_fixtures()
     bake()
     preview()
     export()

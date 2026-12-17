@@ -16,7 +16,16 @@ The exported GLBs are checked in. To regenerate them, set `BLENDER` to the Blend
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/lido.py --
 ```
 
-Append numbers to either command to select shared props (0) or rooms (1–4). The generator writes GLBs to `public/assets/` and local Cycles previews to `art/previews/`. Room coordinates use metres with forward along Blender +Y, converted to Three.js −Z. Platform dimensions and timings live in the GLB extras.
+Room 1-1 also requires Node dependencies from `npm ci`, system Python with NumPy and Pillow, and an OptiX-capable GPU. To rebuild just Turnstiles and its two 1080p Cycles renders, run
+
+```powershell
+python -m pip install numpy pillow
+python art/turnstiles/build.py
+```
+
+Use `--preview` for quick lighting checks in `art/turnstiles/build/` or `--reuse` to reuse previously generated surface maps. The generator bakes diffuse light into UV1 for the architecture and landings and per corner for the fittings and lettering. The Meshopt GLB embeds all WebP maps, including the lightmap, ripple normals and caustic texture. The game takes a reflection probe at load and projects the passing mesh into a low-resolution overhead texture shared by the shadow, wake and refracted silhouette.
+
+Append numbers to either `art/lido.py` command to select shared props (0) or rooms (1–4). The generator writes GLBs to `public/assets/` and local Cycles previews to `art/previews/`. Room coordinates use metres with forward along Blender +Y, converted to Three.js −Z. Platform dimensions and timings live in the GLB extras.
 
 ## Verification and deployment
 
@@ -26,4 +35,4 @@ Select GitHub Actions as the repository's Pages source before deployment. The Pa
 
 ## Scope
 
-Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. It ends at the entrance to Plant. Zones 2–3 and the ending remain unbuilt. The controller uses the specified speed, jump height and gravity, giving 2.53 m of level flight before edge allowances. Human difficulty tuning, cross-browser performance checks, baked lighting and recorded audio remain open.
+Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. It ends at the entrance to Plant. Zones 2–3 and the ending remain unbuilt. The controller uses the specified speed, jump height and gravity, giving 2.53 m of level flight before edge allowances. Human difficulty tuning, cross-browser performance checks, baked lighting for rooms 1-2 through 1-4 and recorded audio remain open.

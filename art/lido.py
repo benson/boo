@@ -205,23 +205,6 @@ def shell(n,L):
     marker('sfx_drip_03',5,6,3)
     platform(0,-1,.5,4,10)
 
-def entrance():
-    marker('spawn_cp1',0,-4,.5)
-    box(-1.22,-2,.71,1.2,1,.42,'Steel',.05)
-    platform(-1.22,-2,1,1.18,.96,'towel')
-    for y in [-2.36,-2.25]: box(-1.22,y,1,.99,.04,.01,'Cream')
-    box(-1.84,-2,1.76,.08,2,1.25,'Ink')
-    box(-1.84,-2,2.66,.12,2.6,.42,'Light')
-    label(-1.76,-2,2.66,'LIFEGUARD ON DUTY',.207,'Ink',pi/2)
-    marker('chalk',-1.79,-2,1.76)
-    for x in [-1.35,1.35]:
-        box(x,.4,1.02,1,1.4,1.04,'Steel',.1)
-        box(x,.4,1.56,.85,1.2,.08,'Rose',.03)
-        platform(x,.4,1.6,1,1.4,'barrier')
-        for a in [0,2*pi/3,4*pi/3]:
-            rod((x*.62,.4,1.15),(x*.35,.4+.47*cos(a),1.15+.47*sin(a)),.04)
-    label(0,-.23,4.85,'L I D O',.97)
-
 def chair(x,s,h,last=False):
     top=h+3
     for dx in [-.36,.36]:
@@ -265,10 +248,6 @@ def room(n):
     reset()
     L=[32,107,32,72][n-1]
     shell(n,L)
-    if n==1:
-        entrance()
-        for i,x in enumerate([.3,1.4,.4,-.9,-1.5,-.2]):
-            platform(x,6.7+i*3.65,.5,1.85,2,'wet' if i in (1,4) else 'tile')
     if n==2:
         for lane in [-4,0,4]:
             for i in range(10):
@@ -299,4 +278,10 @@ def room(n):
 
 args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
 for i in map(int,args or range(5)):
-    room(i) if i else props()
+    if i==1:
+        subprocess.run(['python',root/'art/turnstiles/build.py'],check=True,
+                       env={**os.environ,'BLENDER':bpy.app.binary_path})
+    elif i:
+        room(i)
+    else:
+        props()
