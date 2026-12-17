@@ -237,7 +237,7 @@ function surface(b) {
 function footstep(p, kind, weight = 1) {
   const side = (state.foot = 1 - state.foot) ? 0.13 : -0.13
   const at = [p.x + cos(p.yaw) * side, p.y + 0.02, p.s - sin(p.yaw) * side]
-  const o = { at, bus: body, ref: 1.6, wet: 0.35 }
+  const o = { at, bus: body, ref: 1.6, wet: 0.55 }
   if (kind === 'rope') {
     // Lane-rope floats: a hollow plastic knock, water slapping, a cable creak.
     play(pick(bank.knock), { ...o, gain: dB(-12) * weight * vary(0.3), rate: vary(0.12) })
@@ -250,6 +250,9 @@ function footstep(p, kind, weight = 1) {
   const soft = weight < 0.8 ? { type: 'lowpass', freq: 1800 + 4000 * weight } : undefined
   const trim = { towel: -4, inflatable: -9, foam: -9, metal: -3 }[kind] || 0
   play(pick(set), { ...o, gain: dB(1 + trim) * weight * vary(0.18), rate: vary(0.05), filter: soft })
+  // Body weight: the heel's low thud, which the close-miked takes lack.
+  if (kind === 'tile' || kind === 'wet' || kind === 'towel')
+    play(pick(bank.land.tile), { ...o, wet: 0.2, gain: dB(-13 + trim) * weight * vary(0.2), rate: 0.85 * vary(0.06), filter: { freq: 450 } })
   if (kind === 'wet' && random() < 0.5) play(pick(bank.steps.splash), { ...o, gain: dB(-18) * weight * vary(0.3), rate: vary(0.08) })
   if (kind === 'inflatable') play(pick(bank.squeak), { ...o, gain: dB(-16) * weight * vary(0.3), rate: vary(0.12) })
 }
