@@ -71,6 +71,7 @@ const quad = new T.Mesh(
       toneMappingExposure: { value: 0.9 },
       size,
       white: { value: 0 },
+      pressure: { value: 0 },
       fade: { value: 0 },
       sub: { value: 0 },
     },
@@ -78,7 +79,7 @@ const quad = new T.Mesh(
     fragmentShader: `
     #include <tonemapping_pars_fragment>
     uniform sampler2D frame;
-    uniform float time,fade,sub,white;
+    uniform float time,fade,sub,white,pressure;
     uniform vec2 size;
     void main(){
       vec2 p=gl_FragCoord.xy/size-.5;
@@ -94,6 +95,20 @@ const quad = new T.Mesh(
       }
       col=ACESFilmicToneMapping(col);
       col*=1.-d*.52;
+      // A pair of rising capillary fringes in the outer glass. No overlay
+      // at rest, no change to water lighting or to the exposure probe.
+      if(pressure>0.){
+        float fill=smoothstep(0.,1.,pressure);
+        float pulse=.5+.5*sin(time*4.6);
+        float h=.5+p.y;
+        float edge=.5-abs(p.x);
+        float waterline=fill+.009*sin(58.*edge+time*2.)+.004*pulse;
+        float line=exp(-abs(h-waterline)*135.);
+        float veil=(1.-smoothstep(waterline-.08,waterline+.04,h))*exp(-edge*38.);
+        vec3 tint=mix(vec3(.33,.92,.91),vec3(1.,.37,.23),smoothstep(.58,.89,pressure));
+        float intensity=veil*(.4+.28*pulse)+line*exp(-edge*19.);
+        col=mix(col,tint,clamp(intensity*smoothstep(0.,.09,pressure),0.,.9));
+      }
       col=mix(col,col*vec3(.04,.33,.4),sub);
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(mix(col*(1.-fade),vec3(1.),white),1.);
@@ -141,13 +156,15 @@ function exposure(watching) {
 
 export function draw(p, room) {
   time.value = p.time + p.death
+  quad.material.uniforms.pressure.value = p.death ? 0 : p.stare / 6
   attack.value = p.stare >= 6 ? Math.min(p.y + 2.2, p.death * 14) : 0
   const sub = clamp((p.death - 0.18) * 3, 0, 1)
   quad.material.uniforms.sub.value = sub
-  quad.material.uniforms.fade.value = clamp((p.death - 0.55) / 2, 0, 1)
+  quad.material.uniforms.fade.value = clamp((p.death - 0.55) / 1.35, 0, 1)
   const deep = room === 4 && p.s > 41
   const descent = room === 4 ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
   uniforms.roomTime.value = p.time
+  uniforms.doorLight.value = T.MathUtils.smoothstep(p.door || 0, 0, 1.45)
   quad.material.uniforms.white.value = T.MathUtils.smoothstep(p.fade || 0, 0, 2)
   const dry = room === 13,
     deepEnd = room >= 9 && !dry
@@ -177,7 +194,7 @@ export function draw(p, room) {
   }
   const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
   puddles(renderer, scene, camera, size.value, !dry && reflect.value && !deep && p.y < 3.5)
-  if (room >= 7) reflectPanel(renderer, scene, camera, reflect.value)
+  if (room >= 7 && !dry) reflectPanel(renderer, scene, camera, reflect.value)
   if (!dry && !deep && sub < 0.6) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)

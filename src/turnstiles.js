@@ -27,6 +27,7 @@ export const uniforms = {
   plant: { value: false },
   hallId: { value: 1 },
   roomTime: { value: 0 },
+  doorLight: { value: 0 },
   resolution: { value: new T.Vector2() },
   poolLength: { value: 32 },
   ceiling: { value: 3.88 },
@@ -54,7 +55,7 @@ uniform mat4 wetMatrix;
 uniform sampler2D wetGlass;
 uniform bool wetEnabled,plant;
 uniform int hallId;
-uniform float roomTime;
+uniform float roomTime,doorLight;
 
 // A front moves from the far wall towards the entrance, blanking each
 // lamp in sequence. Keep enough reflected light for the edges of the route.
@@ -187,11 +188,23 @@ function glaze(material, lightMap, corners) {
           vec3 sheen=textureLod(wetGlass,st,.48+roughnessFactor*9.*(1.-puddle)).rgb;
           float grazing=pow(1.-clamp(dot(V,N),0.,1.),3.);
           outgoingLight*=1.-puddle*.27;
-          outgoingLight+=sheen*(.04+.24*waterFilm)*(.54+grazing);
+          outgoingLight+=sheen*(.06+.35*waterFilm)*(.54+grazing);
         }
         // Light leaking up from the edge lamps makes the coping readable
         // even in the unlit bays. Keep the grout and wet material visible.
         outgoingLight+=vec3(.048,.114,.13)*diffuseColor.rgb*(1.-.59*max(0.,N.y));
+      }
+      // Micro-pitting in the glaze is only resolved within arm's reach.
+      float nearTile=1.-smoothstep(1.4,5.8,length(cameraPosition-bathPoint));
+      if(nearTile>0.){
+        vec2 uvFine=bathPoint.xz+bathPoint.y*vec2(.41,.92);
+        vec2 pore=texture2D(waveB,uvFine*1.65).rg-.5;
+        outgoingLight*=1.+nearTile*clamp(.59*pore.x+.18*pore.y,-.11,.12);
+      }
+      if(hallId==13){
+        vec3 toDoor=bathPoint-vec3(0.,.5,-8.);
+        float spill=exp(-.11*toDoor.z*toDoor.z-1.3*toDoor.x*toDoor.x);
+        outgoingLight+=vec3(.19,.39,.46)*spill*doorLight;
       }
       outgoingLight+=haze(bathPoint);
       #include <opaque_fragment>`,
@@ -211,7 +224,7 @@ vec3 hash3(vec3 p) {
 // recede into the deep when filtered instead of producing a near halo.
 vec4 obstruction(vec2 uv){
   float depth=600.-textureLod(submerged,uv,5.).a;
-  float blur=.4+5.65*smoothstep(30.,210.,depth);
+  float blur=.35+4.65*smoothstep(66.,265.,depth);
   vec4 form=textureLod(submerged,uv,blur);
   form.a=600.-form.a;
   return form;
@@ -287,14 +300,32 @@ function observationWindow(shaft) {
       void main(){
         vec3 ray=normalize(pane-cameraPosition);
         vec2 uv=plant?vec2(.5+pane.x/14.5,.5+(pane.y-6.85)/7.):gl_FragCoord.xy/resolution;
-        vec4 form=obstruction(uv);
-        float hit=form.a;
-        vec3 abyss=form.rgb*vec3(.24,.49,.61);
-        abyss+=scatter(cameraPosition,ray,hit,true,uv);
-        if(plant){
-          gl_FragColor=vec4(abyss*vec3(1.35,2.,1.3),1.);
+        if(plant || cameraPosition.z < -39.){
+          vec2 glass=ripple(pane.xy+pane.z*.26);
+          vec4 animal=texture2D(submerged,uv+glass*.038);
+          float empty=1.-smoothstep(1.,2.,animal.a);
+          float rayBand=texture2D(waveA,vec2(uv.x*.62+uv.y*.12,uv.y*.047)+clock*.0017).r;
+          vec3 volume=vec3(.008,.18,.32)*(.25+1.41*uv.y)*max(.31,.68+2.4*(rayBand-.4));
+          vec3 sea=animal.rgb*vec3(.48,.65,.71)+empty*volume;
+          float mist=.1+.23*smoothstep(.2,.86,uv.x);
+          sea+=volume*(1.-empty)*mist;
+          float rib=abs(fract(-pane.z*.25)-.5);
+          if(!plant)sea+=vec3(.06,.19,.22)*(pow(2.*rib,54.)+.28*pow(abs(pane.x)/1.61,8.));
+          else {
+            vec2 edge=min(uv,1.-uv);
+            float shafts=texture2D(focus,vec2(uv.x-.16*uv.y,uv.y*.042)+clock*.002).r;
+            sea*=vec3(.66,.81,.78)*(.46+.54*smoothstep(0.,.19,min(edge.x,edge.y)));
+            sea+=vec3(.024,.13,.1)*shafts*(.28+empty);
+            sea+=vec3(.065,.11,.12)*pow(max(0.,1.-abs(dot(ray,vec3(0.,0.,1.)))),5.);
+          }
+          gl_FragColor=vec4(sea+scatter(cameraPosition,ray,72.+empty*115.,true,uv)*.84,1.);
           return;
         }
+        vec4 form=obstruction(uv);
+        float hit=form.a;
+        vec3 abyss=form.rgb*vec3(.51,.79,.82);
+        abyss+=scatter(cameraPosition,ray,hit,true,uv);
+
         float ring=abs(fract(-pane.z*.25)-.5);
         float rails=pow(abs(pane.x)/1.61,12.);
         abyss+=vec3(.022,.046,.065)*(.32*rails+pow(2.*ring,24.));
@@ -333,7 +364,30 @@ export async function prepareBath({ scene: hall, parser }) {
     model.traverse((o) => {
       if (!o.isMesh) return
       const m = (o.material = o.material.clone())
-      m.emissive.copy(m.color).multiplyScalar(0.43)
+      const rubber = ['Raft', 'Ring', 'Rope', 'Noodle'].includes(name)
+      m.emissive.copy(m.color).multiplyScalar(rubber ? 0.14 : 0.33)
+      if (rubber) {
+        m.roughness = name === 'Noodle' ? 0.71 : 0.27
+        m.onBeforeCompile = (shader) => {
+          shader.vertexShader =
+            'varying vec3 rubberPoint;\n' +
+            shader.vertexShader.replace(
+              '#include <begin_vertex>',
+              '#include <begin_vertex>\nrubberPoint=position;',
+            )
+          shader.fragmentShader =
+            'varying vec3 rubberPoint;\n' +
+            shader.fragmentShader.replace(
+              '#include <opaque_fragment>',
+              `
+            float seam=abs(fract((rubberPoint.z+.09)*2.5)-.5);
+            float grip=1.-smoothstep(.015,.037,seam);
+            float fleck=fract(sin(dot(floor(rubberPoint.xz*245.),vec2(15.37,8.91)))*2831.);
+            outgoingLight*=.86+.12*fleck-.21*grip;
+            #include <opaque_fragment>`,
+            )
+        }
+      }
       m.emissiveMap = m.map
     })
   }
@@ -458,13 +512,13 @@ export function poolMaterial(base) {
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
       float below=path*abs(eye.y);
       vec3 trans=exp(-path*vec3(1.38,.85,.87))*(1.-smoothstep(.45,2.45,below));
-      vec3 deep=ocean+.78*shafts;
+      vec3 deep=ocean+.91*shafts;
       if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
       vec3 pool=mix(deep,structure,trans);
       // The ceiling banks look like lane markings in a downward view.
       // Keep the mirror at grazing angles, with clear transmission below.
       float facing=clamp(dot(eye,normalize(vec3(n.x,1.,n.y))),0.,1.);
-      float mirror=(1.-smoothstep(.18,.5,facing))*pow(1.-facing,3.6);
+      float mirror=(1.-smoothstep(.19,.53,facing))*pow(1.-facing,3.1);
       if(mirror>0.){
         vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.055).rgb : vec3(.24,.47,.49);
         pool=mix(pool,reflected,mirror);
@@ -493,7 +547,7 @@ export function poolMaterial(base) {
       vec3 local=(toSculpt*vec4(cameraPosition-eye*hit,1.)).xyz;
       float head=smoothstep(-8.,-1.,local.z);
       float visible=(1.-smoothstep(90.,310.,hit))*smoothstep(.18,.52,facing)*(1.-trans.g);
-      float danger=visible*mix(.55,1.,head);
+      float danger=visible*mix(.55,1.,head)*smoothstep(.29,.58,facing);
       gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
     }`,
   })

@@ -6,7 +6,7 @@ A desktop first-person platformer through twelve flooded halls and a dry room. U
 npm install && npm run dev
 ```
 
-Open the printed **/boo/** URL and click Enter Lido for mouse capture. WASD moves, the mouse looks, Space jumps, Shift slows movement and Esc pauses. Walk into ladders to climb and steer with A/D in the slide. Walking onto the towel saves the zone checkpoint locally. New game clears all three saves and chalk tallies.
+Open the printed **/boo/** URL and click Enter Lido for mouse capture. WASD moves, the mouse looks, Space jumps, Shift slows movement and Esc pauses. Walk into ladders to climb and steer with A/D in the slide. Walking onto the towel saves the zone checkpoint locally. Falls retry the current room. Lap Pool and Drain Shaft also remember a halfway landing until you leave the room. New game clears all three saves and chalk tallies.
 
 Open `/boo/?room=2` to start Plant, `?room=3` for Deep End or `?room=end` for the Dry Room. Full room IDs like `?room=3-3` work too. During play, use `[` and `]` to cycle through rooms. Press L or Esc for the numbered room list.
 
@@ -25,7 +25,7 @@ The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the 
 
 ## The shared ocean
 
-The browser draws one creature beneath all twelve halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter.
+The browser draws one creature beneath all twelve halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter. Watch the thin line rising at the screen edges. It turns coral as the room falls silent. Break eye contact to let it recede.
 
 To regenerate the normal map, Cycles portraits, browser mesh and scale views, run the following after building Turnstiles. The scale views use its unpacked shell in `art/turnstiles/build/`.
 
@@ -41,6 +41,8 @@ The sculpt and LOD sample the same anatomical sections. The browser version samp
 ## Verification and deployment
 
 `npm test` simulates routes through the exported platforms and checks movement, death and stare timing. `npm run build` produces `dist/`. Use `npm run preview` to check the production build at /boo/.
+
+With Chrome and Playwright installed (locally or on `NODE_PATH`), `node tools/playthrough.mjs` runs all thirteen routes in a headless browser. Pass room numbers to run a subset. It drives simulation state directly at 120 Hz, renders at 60 samples per simulated second and writes 1080p captures to `art/turnstiles/build/review/`. The report includes uncapped render throughput and remaining horizontal jump range in metres. For a normal landing it subtracts the distance to the nearest edge at landing time, without the extra reach of the player's radius. For the tower it measures travel until the next ladder catches.
 
 Select GitHub Actions as the repository's Pages source before deployment. The Pages workflow tests, builds and publishes pushes to main for bensonperry.com/boo/. The user site owns the domain.
 

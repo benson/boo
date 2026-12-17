@@ -9,7 +9,7 @@ function route(n) {
   const { nodes } = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)))
   const blocks = nodes
     .filter((b) => b.extras?.type)
-    .map((b) => platform(b.extras, b.translation[0], -b.translation[2]))
+    .map((b) => platform(b.extras, b.translation[0], -b.translation[2], n))
   const length = nodes.find((b) => b.name === 'room').extras.length
   const p = player(n === 1 ? -4 : -2)
   function move(to, x = 0, jump = false, slow = false) {

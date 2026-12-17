@@ -8,7 +8,7 @@ export function route(n) {
   const { nodes } = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)))
   const blocks = nodes
     .filter((o) => o.extras?.type)
-    .map((o) => platform(o.extras, o.translation[0], -o.translation[2]))
+    .map((o) => platform(o.extras, o.translation[0], -o.translation[2], n))
   const length = nodes.find((o) => o.name === 'room').extras.length
   const p = spawn(n)
   function step(run = false, slow = false) {

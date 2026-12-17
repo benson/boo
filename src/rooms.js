@@ -7,6 +7,7 @@ import { camera, scene } from './view.js'
 import { encounters, showPeeker } from './peekers.js'
 import { platform, clamp, pumpClock, machinery } from './game.js'
 import { mountPanels } from './panels.js'
+import { fitLandings } from './landings.js'
 import { levels } from './levels.js'
 
 const cache = new Map(),
@@ -105,7 +106,7 @@ export async function enter(n, deaths) {
       if (o.name.includes('_col')) {
         o.visible = false
         o.layers.disableAll()
-        blocks.push(platform(o.userData, o.position.x, -o.position.z))
+        blocks.push(platform(o.userData, o.position.x, -o.position.z, n))
       }
     })
     hall.userData.blocks = blocks
@@ -144,6 +145,7 @@ export async function enter(n, deaths) {
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
   hall.userData.peekHistory = current.encounters.history
+  current.trim = fitLandings(hall, n, current.blocks)
   for (const b of current.blocks) if (b.type === 'pad') machinery(b, { time: 0, stare: 0 }, 0)
   return current
 }
@@ -185,6 +187,7 @@ export function pose(room, p) {
     m.instanceMatrix.needsUpdate = true
     m.computeBoundingSphere()
   }
+  room.trim()
   camera.position.set(
     p.x,
     T.MathUtils.lerp(p.y + 1.65, -1.35, clamp((p.death - 0.16) * 2.3, 0, 1)),
