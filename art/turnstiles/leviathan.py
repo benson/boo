@@ -55,10 +55,12 @@ def material(name, c, r=0.38, sss=0, emit=0):
     bs.inputs["Roughness"].default_value = r
     bs.inputs["Subsurface Weight"].default_value = sss
     bs.inputs["Subsurface Scale"].default_value = 0.085
+    if name not in ("Iris","Eye"):
+        bs.inputs["Specular IOR Level"].default_value=.21
     if emit:
         bs.inputs["Emission Color"].default_value = (*c, 1)
         bs.inputs["Emission Strength"].default_value = emit
-    if not lod and name not in ("Iris", "Jet"):
+    if not lod and name not in ("Iris", "Eye"):
         coord = nodes.new("ShaderNodeTexCoord")
 
         def texture(scale):
@@ -80,7 +82,7 @@ def material(name, c, r=0.38, sss=0, emit=0):
         bump.inputs["Distance"].default_value = 0.049
         bump.inputs["Strength"].default_value = 0.56
         link(texture(19), bump.inputs["Height"])
-        if name in ("Keel", "Hide", "Web"):
+        if name in ("Fold", "Hide", "Mantle","Arm"):
             tex = nodes.new("ShaderNodeTexImage")
             tex.image = dermis
             tex.projection = "BOX"
@@ -95,16 +97,16 @@ def material(name, c, r=0.38, sss=0, emit=0):
     return m
 
 
-material("Hide", (0.027, 0.046, 0.051), 0.4, 0.16)
-material("Keel", (0.056, 0.074, 0.069), 0.35, 0.09)
-material("Web", (0.038, 0.052, 0.059), 0.43, 0.23)
-material("Gum", (0.156, 0.034, 0.038), 0.29, 0.32)
-material("Throat", (0.044, 0.004, 0.009), 0.32, 0.23)
-material("Ivory", (0.51, 0.375, 0.204), 0.3, 0.19)
-material("Horn", (0.083, 0.069, 0.046), 0.38, 0.07)
-material("Jet", (0.002, 0.001, 0.002), 0.14)
-material("Iris", (0.74, 0.23, 0.024), 0.16, emit=0.46)
-material("Scar", (0.19, 0.135, 0.104), 0.39, 0.12)
+material("Hide",(.026,.034,.038),.69,.08)
+material("Fold",(.034,.043,.045),.64,.12)
+material("Mantle",(.023,.029,.033),.72,.1)
+material("Arm",(.037,.046,.052),.58,.16)
+material("Sucker",(.098,.086,.075),.57,.08)
+material("Eye",(.0012,.0026,.0031),.114)
+material("Iris",(.018,.022,.018),.19)
+material("Mouth",(.005,.003,.004),.57)
+material("Shell",(.217,.192,.153),.83)
+material("Scar",(.152,.142,.132),.68,.09)
 data = defaultdict(lambda: ([], []))
 
 
@@ -165,323 +167,161 @@ def bez(points, r, mat="Hide", steps=24, flat=1):
     )
 
 
-# Radial sections continue uninterrupted from the pharynx to the tail.
+# A broad U-shaped seam wraps from the chin to the two jaw hinges.
 def lip(a):
-    s, c = sin(a), cos(a)
-    return V(
-        (
-            3.23 * s * (1 - 0.21 * c),
-            -0.08 - 3.46 * abs(c) ** 1.63 - 0.32 * max(0, -c),
-            -0.76 + 2.98 * c + 0.19 * cos(6 * a) * max(0, c) ** 3,
-        )
-    )
+    x=sin(a)
+    return V((4.96*x,-5.93+5.24*abs(x)**3,-1.48-.69*x*x+.084*cos(a)+.064*sin(6*x)))
 
+def wear(p):
+    return noise.noise_vector(p*.78)*.107+noise.noise_vector(p*3.3)*.034
 
-def trunk(y):
-    t = max(0, y - 5)
-    return V(
-        (
-            0.0012 * t**2.5 * sin(0.121 * t),
-            y - 0.000119 * t**3,
-            0.24 + 0.42 * sin(0.31 * y) - 0.30 * t + 0.004 * t * t + 1.6 * sin(0.2 * t),
-        )
-    )
-
-
-def skin(a, y):
-    s, c = sin(a), cos(a)
-    w = 4.37 / (1 + (y / 12) ** 1.69) + 0.36 * exp(-(((y - 5) / 3) ** 2))
-    h = 4.12 / (1 + (y / 14) ** 1.67)
-    muscle = 0.093 * cos(6 * a + 0.22 * sin(y)) + 0.038 * cos(12 * a + 0.3 * y)
-    fold = 0.048 * sin(3.3 * y + 2 * cos(a * 4)) ** 5
-    keel = 0.23 * exp(-43 * (1 - c))
-    f = 1 + muscle + fold + keel
-    p = trunk(y) + V((s * w * f, 0, c * h * f))
-    if y > 39:
-        p = trunk(y) + (p - trunk(y)) * max(0.01, (49 - y) / 10)
+def barrel(a,y):
+    s,c=sin(a),cos(a)
+    f=max(.005,1-((y-4)/19)**2)**.54
+    width=6.08*f*(1-.009*(y-4))
+    h=5.09*f
+    # Weight settling into the underside of the mantle.
+    sag=.7*sin(y*.32)+.11*(y-4)
+    p=V((width*s+.64*sin(.23*(y-4)),y,h*c+.56-sag))
+    fold=.23*sin(2.24*y+2*c+.64*sin(3*a))*exp(-((y-7)/4)**2)
+    p+=V((s,0,c))*(fold+.13*sin(8*a+.16*y))
     return p
 
+def muzzle(a,t):
+    s,c=sin(a),cos(a)
+    start=lip(a)
+    end=barrel(a,4)
+    # A heavy melon over the thin lip, with pleated expandable throat below.
+    u=1-t
+    upper=max(c,0)
+    lower=max(-c,0)
+    q=V((5.51*s,start.y-.65-1.42*upper,-1.74+6.71*upper-3.34*lower))
+    r=V((6.94*s,-2.91+1.63*abs(s),.32+6.57*upper-5.8*lower))
+    p=start*u**3+3*q*u*u*t+3*r*u*t*t+end*t**3
+    p.z-=lower**3*(.088*cos(34*a)+.06*cos(58*a))*sin(t*pi)
+    p.y+=.13*sin(28*t+2*s)*sin(t*pi)*upper
+    return p
 
-def face(a, t):
-    p = lip(a)
-    q = skin(a, 3.6)
-    d = V((sin(a), 0, cos(a)))
-    return p.lerp(q, t) + sin(pi * t) * (d * (1.26 + 0.12 * cos(18 * a)) + V((0, -2.25, 0)))
+def hide(fn,a,t):
+    p=fn(a,t)
+    return p+wear(p)
 
+def patch(fn,lo,hi,n,m,mat):
+    mesh([[hide(fn,tau*i/n,lo+(hi-lo)*j/m) for i in range(n)] for j in range(m+1)],mat)
 
-def displace(p):
-    amp = 0.033 if lod else 0.074
-    return p + amp * noise.noise_vector(p * 2.65) + 0.022 * noise.noise_vector(p * 9)
-
-
-def shell(fn, n, m, mat):
-    mesh([[displace(fn(t / m, tau * i / n)) for i in range(n)] for t in range(m + 1)], mat)
-
-
-n = 80 if lod else 320
-shell(lambda t, a: face(a, t), n, 20 if lod else 114, "Hide")
-shell(lambda t, a: skin(a, 3.6 + 45.4 * t), n, 88 if lod else 490, "Hide")
-
-
-def palate(a, t):
-    p = lip(a)
-    k = (1 - t) ** 0.68 * (1 - 0.12 * sin(18 * t) ** 4 - 0.065 * sin(26 * a + 3 * t))
-    return V((p.x * k, p.y + 6 * t, (p.z + 0.76) * k - 0.76))
-
-
-shell(lambda t, a: palate(a, t), n, 22 if lod else 108, "Throat")
+patch(muzzle,0,1,116 if lod else 380,40 if lod else 156,"Hide")
+patch(barrel,4,23,116 if lod else 380,58 if lod else 220,"Mantle")
+def cleft(a,t):
+    p=lip(a)
+    p.y+=4*t
+    p.x*=1-t
+    p.z-=.62*t
+    return p
+patch(cleft,0,1,96,8,'Mouth')
 for j in range(3):
-    strand(
-        lambda t: lip(t * tau) + V((0.19 * j * sin(t * tau), j * 0.06, 0.19 * j * cos(t * tau))),
-        lambda t: (0.177 + 0.024 * sin(58 * tau * t)) * (1 if j == 0 else 1.43),
-        "Gum" if j == 0 else "Keel",
-        192,
-        closed=True,
-    )
-for j in range(2 if lod else 3):
-    for i in range(68 - j * 6):
-        a = tau * (i + rng.uniform(-0.27, 0.27)) / (68 - j * 6)
-        p = palate(a, 0.018 + j * 0.067)
-        d = V((-0.72 * sin(a), -0.14, -cos(a))).normalized()
-        L = (
-            (1.06 + 0.39 * cos(a * 12) + rng.uniform(-0.31, 0.31))
-            * (1 - 0.19 * j)
-            * (0.58 + 0.5 * abs(cos(a)))
-        )
-        if i % 7 == 0:
-            L *= 1.38
-        radius = 0.10 * L**0.55
-        bez(
-            [
-                p - d * 0.21,
-                p + d * L * 0.42 + V((0, -0.27, 0)),
-                p + d * L * 0.84,
-                p + d * L + V((0, 0.32, 0)),
-            ],
-            lambda t: radius * (1.01 - t) ** 0.81,
-            "Ivory" if j < 2 else "Horn",
-            14,
-        )
-        if not lod:
-            ball(p, (radius * 1.38, 0.126, 0.165), "Gum")
+    strand(lambda t:hide(muzzle,tau*t,.013+j*.029),lambda t:(.088+.052*j)*(.9+.16*sin(15*tau*t)),'Fold',288,closed=True)
 
-# Hypertrophied brows with inset clusters of amber eyes.
-for d in [-1, 1]:
-    for j, (x, y, z, r) in enumerate(
-        [(2.36, -2.87, 2.07, 0.53), (3.27, -2.03, 1.71, 0.33), (3.85, -1.15, 1.16, 0.21)]
-    ):
-        x *= d
-        ball((x, y + 0.17, z), (r * 1.55, r * 1.45, r * 1.43), "Web")
-        ball((x, y - 0.17 * r, z), (r * 1.1, r, r), "Jet")
-        ball((x + d * r * 0.25, y - r * 0.917, z), (r * 0.49, r * 0.29, r * 0.48), "Iris")
-        ball((x + d * r * 0.29, y - r * 1.19, z), (r * 0.16, r * 0.087, r * 0.43), "Jet")
-        for side in [-1, 1]:
-            strand(
-                lambda t: (
-                    x + d * r * 1.24 * cos(t * pi),
-                    y - r * (0.52 + 0.29 * sin(pi * t)),
-                    z + r * (side * 0.62 * sin(t * pi) + 0.39 * cos(t * pi)),
-                ),
-                lambda t: r * (0.14 + 0.23 * sin(t * pi)),
-                "Keel",
-                30,
-            )
-    for j in range(4):
-        x = j * 0.24
-        bez(
-            [
-                (d * (0.44 + x), -3.47, 2.6),
-                (d * 2.6, -3.99 + x, 2.32 + x),
-                (d * (3.46 + x), -2, 4.42 + x),
-                (d * (4.2 + x), 2.43, 4.8 + x),
-            ],
-            lambda t: (0.09 + 0.52 * sin(pi * t) ** 0.78) * (1.01 - t) ** 0.58,
-            "Keel" if j != 3 else "Horn",
-            44,
-        )
-    for j in range(6):
-        # Stacked opercula and exposed red gill slits
-        y = 2.6 + j * 1.07
-        for k in range(2):
-            strand(
-                lambda t: (
-                    skin(d * (0.74 + 1.49 * t), y + 1.63 * sin(pi * t) + 0.3 * k) + V((d * 0.25, 0, 0))
-                ),
-                lambda t: (0.11 if k else 0.45) * sin(pi * t) ** 0.55,
-                "Throat" if k else "Keel",
-                46,
-                1.66,
-            )
+def frame(fn,a,t):
+    p=fn(a,t)
+    u=(fn(a+.001,t)-p).normalized()
+    w=(fn(a,t+.001)-p).normalized()
+    n=u.cross(w).normalized()
+    if n.dot(V((sin(a),-.3,cos(a))))<0:n=-n
+    return p,u,n.cross(u),n
+
+def circle(p,u,v,n,profile,mat,steps=16):
+    mesh([[p+z*n+r*(u*cos(a)+v*sin(a)) for a in (i*tau/steps for i in range(steps))]
+          for z,r in profile],mat)
+
+def crust(fn,a,t,count,scale):
+    p,u,v,n=frame(fn,a,t)
+    for j in range(count):
+        b=a+rng.gauss(0,.102)
+        h=t+rng.gauss(0,.086 if fn==muzzle else .74)
+        if fn==muzzle and not .07<h<.97:continue
+        p,u,v,n=frame(fn,b,h)
+        p+=wear(p)
+        r=scale*rng.uniform(.24,1)**2
+        if lod and r<scale*.63:continue
+        circle(p,u,v,n,[(z*r,w*r) for z,w in [(-.8,1.18),(.29,1),(.94,.64),(1,.44),(.29,.09)]],
+            'Shell' if j%4 else 'Scar',7 if lod else 11)
+
+for d in [-1,1]:
+    # Just two eyes. Wet globes lie under an overhanging fold and a soft lower lid.
+    a=d*1.275
+    p,u,v,n=frame(muzzle,a,.446)
+    v*=d
+    u*=-d
+    p+=wear(p)
+    ball(p,(.557,.557,.557),"Eye")
+    circle(p,u,v,n,[(.32,.39),(.49,.296),(.553,.23)],"Iris",40)
     for i in range(5):
-        p = lip(d * (2.78 + 0.076 * i))
-        bez(
-            [
-                p,
-                p + V((d * 0.8, -0.94, -0.67)),
-                (d * (4 + i), -0.42, -4.9),
-                (d * (4.7 + i), 4 + i, -6.4 - i),
-            ],
-            lambda t: 0.22 * (1 - t) ** 0.73,
-            "Hide",
-            49,
-        )
-
-    # Pectoral fins supported by swept, branching rays.
-    for y, A in [(7, 13), (18, 6), (28, 4), (40, 5)]:
-
-        def wing(t, u):
-            p = skin(d * (1.66 + 0.32 * u), y + u * 3)
-            return p + V(
-                (
-                    d * A * t * (1 - 0.61 * u),
-                    A * t * (0.62 + u),
-                    A * t * (0.26 - 0.72 * u + 0.2 * sin(5 * t)),
-                )
-            )
-
-        mesh(
-            [
-                [
-                    wing(t, u) + V((0, 0, z * (0.033 + 0.15 * (1 - t))))
-                    for z in [-1, 1]
-                    for u in (j / 32 for j in (range(33) if z == 1 else reversed(range(33))))
-                ]
-                for t in (i / 30 for i in range(31))
-            ],
-            "Web",
-        )
-        for i in range(13):
-            strand(
-                lambda t: wing(t, i / 12),
-                lambda t: (0.63 if i == 0 else 0.19) * (1 - t) ** 0.66,
-                "Keel",
-                36,
-            )
+        def orbit(t):
+            b=t*tau
+            h=sin(b)*(.36+.14*i)
+            w=cos(b)*(.69+.27*i)
+            bulge=.39-.088*i+.155*max(sin(b),0)
+            return p+v*w+u*(h-.095*w-.086*w*w)+n*(bulge-.122*w*w+.022*sin(8*b))
+        strand(orbit,lambda t:(.202 if i==0 else .17+.05*i)*(.82+.19*sin(tau*t+.65)), "Fold" if i%2==0 else "Hide",92,closed=True)
+    # Heavy seams below the eye and behind the hinge.
     for j in range(4):
+        strand(lambda t:hide(muzzle,d*(1.65+.094*j+.064*sin(t*4)),.09+.91*t),
+            lambda t:(.095+.043*j)*sin(pi*t)**.7,'Fold',85)
+    for j in range(4):
+        strand(lambda t:hide(barrel,d*(.53+1.91*t),4.8+j*1.13+1.7*sin(t*3.5)),
+            lambda t:(.33-.043*j)*sin(pi*t)**.55,'Fold',88)
+    # Long, asymmetrical rake marks with a puckered margin.
+    for k in range(3):
+        aa,tt=[(.57,.21),(.92,.55),(2.07,.16)][k]
+        for j in range(4-k):
+            def gash(t):
+                a=d*(aa+.06*j+.51*t+.012*sin(21*t+j))
+                h=tt+.21*t+.009*sin(11*t)
+                return hide(muzzle,a,h)
+            strand(gash,lambda t:(.066+.018*sin(21*t))*sin(pi*t)**.67,'Scar',52)
+    crust(muzzle,d*.85,.235,138 if d==1 else 62,.231)
+    crust(muzzle,d*1.71,.578,94,.19)
+    crust(barrel,d*.72,6,192,.31)
+    crust(barrel,d*1.27,14,112,.22)
 
-        def barb(t):
-            return (
-                d * (3 + (0.96 + 0.31 * j) * t * 11 + 2.2 * sin(8 * t + j) * t),
-                0.8 + 28 * t + 0.9 * j,
-                -1.5 - j * 0.6 - (2 + j) * sin(pi * t) + 3 * t * sin(11 * t + j),
-            )
+    # Wide flippers with missing bites and a frayed trailing margin.
+    def flipper(t,b):
+        s=cos(b)
+        edge=max(s,0.)**4
+        tear=sum(depth*exp(-((t-at)/width)**2) for at,width,depth in
+            [(.38,.04,.31),(.51,.016,.39),(.77,.065,.54),(.89,.022,.28)])
+        notch=edge*(tear+.058*sin(162*t)+.074*sin(64*t+d))
+        chord=(.46+.68*sin(pi*t)**.46)*(1-t)**.39
+        return V((d*(4.45+9.75*t+sin(4*t)+.42*s),5.9+9.24*t+chord*(4*s-6*notch),
+            -1.4-5.92*t+1.46*sin(6*t+.38*d)+.61*chord*sin(b)+.51*s))
+    mesh([[flipper(t,b)+.4*wear(flipper(t,b)) for b in
+           (tau*i/(18 if lod else 48) for i in range(18 if lod else 48))]
+           for t in (j/(85 if lod else 240) for j in range(86 if lod else 241))],'Mantle')
 
-        strand(barb, lambda t: 0.422 * (1 - t) ** 0.87 * (1 + 0.05 * cos(138 * t)), "Hide", 122)
-        if not lod:
-            for i in range(38):
-                t = i / 50
-                ball(
-                    V(barb(t)) + V((0, 0, -0.36 * (1 - t))), (0.15 * (1 - t), 0.23, 0.13 * (1 - t)), "Horn"
-                )
-    for j in range(5):
-        strand(
-            lambda t: skin(d * (0.35 + 0.126 * j + 0.056 * sin(16 * t)), 4.3 + t * 31),
-            lambda t: 0.245 * sin(pi * t) ** 0.5,
-            "Keel",
-            104,
-        )
-for i in range(34):
-    y = 3.6 + i * 1.15
-    p = skin(0, y)
-    h = (2.32 + 0.81 * cos(i * 0.42)) * rng.uniform(0.49, 1.18) * exp(-i * 0.044)
-    bez(
-        [p - V((0, 0, 0.6)), p + V((0, 0.26, h)), p + V((0, 1.34, h)), p + V((0, 2.38, 1.35 * h))],
-        lambda t: 0.66 * (1 - t) ** 1.5,
-        "Keel",
-        27,
-        0.48,
-    )
-
-
-# Armour follows the changing planes of the skull rather than a sphere.
-def armour(surface, a, t):
-    center = surface(a, t)
-    f = (surface(a + 0.01, t) - center).normalized()
-    w = (surface(a, t + 0.001) - center).normalized()
-    normal = f.cross(w).normalized()
-    if normal.dot(V((sin(a), 0, cos(a)))) < 0:
-        normal = -normal
-    return center, f, w, normal
-
-
-def scute(frame, size):
-    p, u, v, n = frame
-    rows = []
-    count = 5 if lod else 12
-    for z, r in [(-0.39, 0.53), (0.04, 1), (0.28, 0.68), (0.49, 0.03)]:
-        rows.append(
-            [
-                p + size * (u * r * cos(b) * 0.65 + v * (r * sin(b) + z * 1.62) + n * z)
-                for b in (k * tau / count for k in range(count))
-            ]
-        )
-    mesh(rows, "Keel")
-
-
-for d in (-1, 1):
-    for j in range(8):
-        for k in range(12):
-            a = d * (0.73 + 0.137 * k + 0.044 * (j % 2))
-            t = 0.15 + 0.092 * j
-            scute(armour(face, a, t), rng.uniform(0.23, 0.53))
-    for j in range(52):
-        for k in range(9):
-            if lod and (j % 2 or k % 2):
-                continue
-            y = 4 + 0.49 * j
-            a = d * (0.26 + 0.18 * k + 0.075 * (j % 2))
-            scute(armour(skin, a, y), rng.uniform(0.35, 0.58) * (1.35 if lod else 1) * (1 - 0.009 * j))
-    for j in range(9):
-        a = d * (0.74 + j * 0.15)
-        bez(
-            [
-                face(a, 0.41),
-                face(a, 0.57) + V((d * 1, 0, 0.1)),
-                face(a, 0.85) + V((d * 1, 0.15, 0.1)),
-                skin(a, 5 + j * 0.09) + V((d * 1.6, -1, 0.51)),
-            ],
-            lambda t: 0.29 * sin(t * pi) ** 0.64,
-            "Keel",
-            39,
-        )
-    for j in range(8):
-        bez(
-            [
-                (d * (0.62 + 0.09 * j), -3.43, 2.42 + 0.024 * j),
-                (d * 2.5, -3.77 + j * 0.08, 2.46 + j * 0.11),
-                (d * 3.73, -1.86, 3.81 + j * 0.11),
-                (d * (4.25 + j * 0.16), 1 + j * 0.43, 4.21 + j * 0.24),
-            ],
-            lambda t: 0.162 * sin(t * pi) ** 0.5,
-            "Horn",
-            42,
-        )
-    # Splintered scars along one side of the muzzle.
-    for j in range(3 if d < 0 else 1):
-        strand(
-            lambda t: (
-                face(d * (1.37 + 0.46 * t + 0.076 * j), 0.156 + t * 0.46)
-                + V((d * 0.265, -0.16, 0.056 * sin(36 * t)))
-            ),
-            lambda t: 0.066 * sin(pi * t) ** 0.45,
-            "Scar",
-            36,
-        )
-    for j in range(6):
-        a = d * rng.uniform(0.77, 2.38)
-        t = rng.uniform(0.27, 0.81)
-        for k in range(5 if lod else 25):
-            p, u, v, n = armour(face, a + rng.gauss(0, 0.061), t + rng.gauss(0, 0.038))
-            radius = rng.uniform(0.042, 0.162)
-            rows = []
-            for z, r in [(-1, 1.24), (0.38, 1), (0.91, 0.68), (1.02, 0.41), (0.22, 0.02)]:
-                rows.append(
-                    [
-                        p + radius * (n * z + (cos(b) * u + sin(b) * v) * r * (1 + 0.13 * cos(6 * b)))
-                        for b in (i * tau / 12 for i in range(12))
-                    ]
-                )
-            mesh(rows, "Scar")
+    # Eight curling arms. Transport paired rows of recessed suckers along
+    # the underside of each arm. The last part of each tip curls back.
+    for j in range(4):
+        length=[23,33,39,31][j]+d*2
+        def arm(t):
+            curl=t*t
+            a=5.67*t+.82*j+.42*d
+            return V((d*((2.05+1.84*j)*(.36+.64*min(1,t*4))+(.55+j*.45)*sin(a)+curl*4.92*cos(a*1.81)),
+               10.5+length*t-5.4*t**6+curl*2.21*sin(a*1.81),
+               -3.05+j*.75-7.3*t+2.57*sin(a+.56)+5.4*curl*sin(1.81*a)))
+        def girth(t):
+            return (1.82-.142*j)*(1.004-t)**.91*(.95+.064*cos(13*t+j))
+        strand(arm,girth,'Arm',222)
+        for i in range(6,62,2 if lod else 1):
+            t=i/69
+            w=(arm(t+.001)-arm(t-.001)).normalized()
+            for k in [-1,1]:
+                normal=V((d*(.58+.36*k),-.31,-.71+.4*k))
+                u=normal.cross(w).normalized()
+                n=w.cross(u).normalized()
+                radius=girth(t)*.241
+                p=arm(t)+n*girth(t)*.91
+                circle(p,u,w,n,[(a*radius,b*radius) for a,b in
+                    [(-.51,.84),(.26,.71),(.67,1),(.76,.72),(.31,.05)]],"Sucker",7 if lod else 16)
 
 
 def assemble():
@@ -536,9 +376,9 @@ def studio():
     light((6, -10, -1), (0, 1, 0), 640, 5, (1, 0.53, 0.29))
     light((-9, 21, 12), (0, 24, -2), 10500, 12, (0.37, 0.75, 1))
     light((-7, 4, -7), (0, 4, 0), 2200, 6, (0.25, 0.64, 0.68))
-    shot("creature-maw", (2, -21, 1.3), (0, 0, 0.23), 29)
-    shot("creature-flank", (-20, -16, 6), (-1, 4, 0), 28)
-    shot("creature-spine", (46, -12, 28), (0, 16, -1), 35)
+    shot("creature-maw", (9, -24, 1.1), (0, 0, .14), 32)
+    shot("creature-flank", (-23, -14, 5), (-1, 6, -.7), 25)
+    shot("creature-spine", (47, -9, 29), (0, 16, -4), 31)
 
 
 def sea(far=False):
@@ -580,7 +420,7 @@ def sea(far=False):
     else:
         light((-6, -10, 3), (0, 2, 0), 2200, 7, (0.43, 0.86, 1))
         light((6, 12, 6), (0, 8, 0), 9600, 7, (0.22, 0.78, 1))
-        shot("creature-submerged", (-6, -20, -3), (0, 3, 1), 29)
+        shot("creature-submerged", (-10, -22, -5), (0, 4, .45), 29)
 
 
 def offshore():
