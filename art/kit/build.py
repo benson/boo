@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bpy
 import numpy as np
+import deep_parts  # noqa: F401
 import plant_parts  # noqa: F401
 import pieces  # noqa: F401
 import studio as s
