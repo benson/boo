@@ -1,13 +1,10 @@
-﻿"""Run with Python or directly with Blender -b --python art/lido.py -- [room numbers]."""
+"""Run with Python or directly with Blender -b --python art/lido.py -- [room numbers]."""
 import os, sys, subprocess, math
 from pathlib import Path
 from math import sin, cos, pi
-if 'bpy' not in sys.modules and not hasattr(sys, 'argv_blender') and not sys.executable.lower().endswith('blender.exe'):
-    try:
-        import bpy
-    except ImportError:
-        sys.exit(subprocess.call([os.environ['BLENDER'], '-b', '--factory-startup',
-                                  '--python-exit-code', '1', '--python', __file__, '--', *sys.argv[1:]]))
+if 'bpy' not in sys.modules:
+    sys.exit(subprocess.call([os.environ['BLENDER'], '-b', '--factory-startup',
+                              '--python-exit-code', '1', '--python', __file__, '--', *sys.argv[1:]]))
 import bpy
 from mathutils import Vector
 root = Path(__file__).resolve().parents[1]
@@ -303,4 +300,3 @@ def room(n):
 args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
 for i in map(int,args or range(5)):
     room(i) if i else props()
-
