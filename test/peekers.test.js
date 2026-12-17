@@ -21,8 +21,8 @@ function spawn(n = 1, angle = 45, random = 0) {
   return state
 }
 
-test('all eight rooms admit only peripheral spawns in the front cone', () => {
-  for (let n = 1; n <= 8; n++) {
+test('all twelve pool rooms admit only peripheral spawns in the front cone', () => {
+  for (let n = 1; n <= 12; n++) {
     for (const angle of [0, 34, 71, 140, 180]) assert.equal(spawn(n, angle, 0.8).active, null)
     for (const angle of [-69, 36, 55]) assert.equal(spawn(n, angle, 0.8).active.amount, 1)
   }

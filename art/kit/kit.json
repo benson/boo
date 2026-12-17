@@ -1045,5 +1045,41 @@
     ],
     "glb": "57-rinse-partition.glb",
     "triangles": 1488
+  },
+  {
+    "number": 58,
+    "slug": "surge-gauge",
+    "name": "Surge gauge",
+    "category": "Landmarks",
+    "size": [
+      0.84,
+      0.43,
+      2.48
+    ],
+    "role": "Count eight seconds between crests. The pink band marks the last surge.",
+    "moves": false,
+    "renders": [
+      "58-surge-gauge.png"
+    ],
+    "glb": "58-surge-gauge.glb",
+    "triangles": 2621
+  },
+  {
+    "number": 59,
+    "slug": "pool-floodlight",
+    "name": "Pool floodlight",
+    "category": "Landmarks",
+    "size": [
+      0.75,
+      0.287,
+      0.75
+    ],
+    "role": "Read the ledge above the recessed lens before the next bank goes out.",
+    "moves": false,
+    "renders": [
+      "59-pool-floodlight.png"
+    ],
+    "glb": "59-pool-floodlight.glb",
+    "triangles": 2560
   }
 ]

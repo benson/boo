@@ -89,6 +89,16 @@
           margin: 2vh 0;
         }
       }
+      @media (min-width: 600px) {
+        #rooms:not([hidden]) {
+          width: 460px;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+        }
+        #rooms small {
+          grid-column: 1 / -1;
+        }
+      }
       #rooms small {
         display: flex;
         justify-content: space-between;
@@ -109,6 +119,9 @@
       #rooms button:is(:hover, :focus-visible) {
         background: #fff6df;
         color: #13363c;
+      }
+      #credits {
+        color: #fff6df;
       }
       kbd {
         border: 1px solid currentColor;
@@ -142,8 +155,12 @@
   <body>
     <main>
       <section>
-        <header><span>Lido</span><span>01 / 04</span></header>
+        <header><span>Lido</span><span>01 / 13</span></header>
         <h1>boo</h1>
+        <p id="credits" hidden>
+          boo · A game by Benson Perry<br />Sound credits in
+          <a href="./audio/CREDITS.md" style="color: inherit">CREDITS.md</a>
+        </p>
         <button id="play" disabled>Loading…</button>
         <button id="new" hidden>New game</button>
         <p>

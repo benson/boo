@@ -18,8 +18,8 @@ if "bpy" in sys.modules:
     args = args[args.index("--") + 1 :] if "--" in args else []
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("rooms", nargs="*", type=int, choices=range(1, 9))
-rooms = parser.parse_args(args).rooms or range(1, 9)
+parser.add_argument("rooms", nargs="*", type=int, choices=range(1, 14))
+rooms = parser.parse_args(args).rooms or range(1, 14)
 # The lightmap and unpacked GLB share a scratch directory. Build in order
 # and only generate the common procedural surfaces on the first invocation.
 for i, room in enumerate(rooms):

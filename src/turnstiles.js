@@ -25,6 +25,8 @@ export function puddles(renderer, scene, camera, size, enabled) {
 
 export const uniforms = {
   plant: { value: false },
+  hallId: { value: 1 },
+  roomTime: { value: 0 },
   resolution: { value: new T.Vector2() },
   poolLength: { value: 32 },
   ceiling: { value: 3.88 },
@@ -51,6 +53,23 @@ uniform vec3 probePosition;
 uniform mat4 wetMatrix;
 uniform sampler2D wetGlass;
 uniform bool wetEnabled,plant;
+uniform int hallId;
+uniform float roomTime;
+
+// A front moves from the far wall towards the entrance, blanking each
+// lamp in sequence. Keep enough reflected light for the edges of the route.
+float bank(float s) {
+  if(hallId!=11) return 1.;
+  float station=3.6*(floor(s/3.6)+.5);
+  float t=mod(roomTime+station/4.5,18.);
+  return 1.-.87*smoothstep(11.9,12.5,t)*(1.-smoothstep(15.,16.3,t));
+}
+float glow(vec2 p) {
+  float spacing=hallId==9?4.:hallId==10?7.65:hallId==11?3.6:8.;
+  float x=hallId==9?6.35:hallId==10?6.52:hallId==11?3.34:7.98;
+  vec2 q=vec2(abs(p.x)-x,mod(-p.y,spacing)-spacing*.5);
+  return exp(-dot(q,q)*.5)*bank(-p.y);
+}
 
 // Closest approach of the visible ray segment to an ellipsoidal light pool.
 // The two banks are centred on bays 1 and 4 of the Blender rig.
@@ -133,7 +152,17 @@ function glaze(material, lightMap, corners) {
         float pulse=smoothstep(.95,1.,sin(clock*.63)) * pow(abs(sin(clock*17.)),8.);
         outgoingLight*=1.-.18*pulse*step(2.,max(outgoingLight.g,outgoingLight.b));
       }
-      if(bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
+      if(hallId>=9 && hallId<=12){
+        float light=bank(-bathPoint.z);
+        float rim=glow(bathPoint.xz)*exp(-abs(bathPoint.y)*.88);
+        outgoingLight*=mix(.16,1.,light);
+        outgoingLight+=vec3(.115,.51,.64)*rim;
+        if(hallId==11 && abs(bathPoint.x)<2.4 && bathPoint.z < -4. && bathPoint.z > -50.){
+          outgoingLight*=.28;
+          outgoingLight+=vec3(.023,.055,.069)*smoothstep(.47,.77,bathPoint.y);
+        }
+      }
+      if(hallId!=13 && bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
         vec2 p=bathPoint.xz;
         // Oblique projection keeps the moving highlights on vertical surfaces too.
         vec2 q=p+bathPoint.y*vec2(.74,.61);
@@ -144,7 +173,7 @@ function glaze(material, lightMap, corners) {
         outgoingLight+=vec3(.026,.082,.07)*max(light-.32,0.)*wet*clamp(length(outgoingLight)*3.,.12,1.);
         outgoingLight*=mix(vec3(1.),vec3(.24,.85,.82),wet*.53);
       }
-      if(abs(bathPoint.y-.5)<.024){
+      if(hallId!=13 && abs(bathPoint.y-.5)<.024){
         vec3 N=inverseTransformDirection(normal,viewMatrix);
         vec3 V=normalize(cameraPosition-bathPoint);
         if(wetEnabled && N.y>.84){
@@ -286,7 +315,18 @@ export async function prepareBath({ scene: hall, parser }) {
   lightMap.generateMipmaps = false
   lightMap.minFilter = T.LinearFilter
   const templates = {}
-  for (const name of ['Rope', 'Raft', 'Noodle', 'Ring', 'Grille', 'Pad', 'Bank', 'Wheel']) {
+  for (const name of [
+    'Rope',
+    'Raft',
+    'Noodle',
+    'Ring',
+    'Grille',
+    'Pad',
+    'Bank',
+    'Wheel',
+    'Board',
+    'Leaf',
+  ]) {
     const model = hall.getObjectByName(name)
     if (!model) continue
     templates[name.toLowerCase()] = model.removeFromParent()
@@ -363,8 +403,11 @@ export function activateBath(hall, n) {
   uniforms.focus.value = c
   const length = n === 4 ? 43 : hall.getObjectByName('room').userData.length
   uniforms.poolLength.value = length
-  uniforms.plant.value = n >= 5
-  uniforms.ceiling.value = [0, 3.88, 4.56, 6.24, 16.6, 4.85, 9.4, 5.26, 17][n]
+  uniforms.hallId.value = n
+  uniforms.plant.value = n >= 5 && n <= 8
+  uniforms.ceiling.value = [
+    0, 3.88, 4.56, 6.24, 16.6, 4.85, 9.4, 5.26, 17, 6.45, 8.2, 4.85, 17.6, 4.2,
+  ][n]
   uniforms.probePosition.value.set(0, n === 4 || n === 8 ? 8 : 1.6, -length * 0.45)
   return active
 }
@@ -392,6 +435,10 @@ export function poolMaterial(base) {
       vec2 uv=gl_FragCoord.xy/size;
       vec2 waves=ripple(p);
       vec2 n=waves*.078;
+      if(hallId==10){
+        float phase=(roomTime-wp.z/8.)*.78539816;
+        n.y-=.3927*wp.y*sin(phase)/max(.1,cos(phase));
+      }
       vec2 offset=n*.044*sqrt(abs(eye.y));
       float surface=linearZ(gl_FragCoord.z);
       float depth=linearZ(texture2D(depthTex,uv+offset).r)-surface;
@@ -429,6 +476,17 @@ export function poolMaterial(base) {
                              :length(max(delta-vec2(toy.z,toy.w),0.));
         pool*=1.-.52*(1.-smoothstep(0.,.18,dist));
       }
+      if(hallId>=9){
+        pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
+        pool+=vec3(.13,.63,.94)*glow(p)*.84;
+        if(hallId==10){
+          // A broken line of reflected uplight makes the crest legible
+          // against a submerged step, even at a shallow viewing angle.
+          float lens=texture2D(focus,p*vec2(.12,.28)+vec2(0.,-.16)*roomTime).r;
+          float crest=smoothstep(.36,.52,wp.y+.06*lens);
+          pool+=vec3(.062,.26,.38)*wp.y*wp.y+vec3(.15,.48,.48)*crest*(.12+.82*lens);
+        }
+      }
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.
@@ -436,7 +494,7 @@ export function poolMaterial(base) {
       float head=smoothstep(-8.,-1.,local.z);
       float visible=(1.-smoothstep(90.,310.,hit))*smoothstep(.18,.52,facing)*(1.-trans.g);
       float danger=visible*mix(.55,1.,head);
-      gl_FragColor=vec4(mix(pool,vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
+      gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
     }`,
   })
 }

@@ -11,8 +11,8 @@ from mathutils import Vector
 
 here = Path(__file__).resolve().parent
 cache = here / "build"
-room = next((int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a in "12345678" and len(a) == 1), 1)
-length = [0, 32, 107, 51, 72, 39, 38, 40, 32][room]
+room = next((int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a.isdecimal() and 1 <= int(a) <= 13), 1)
+length = [0, 32, 107, 51, 72, 39, 38, 40, 32, 44, 46, 54, 48, 8][room]
 pool_end = 43 if room == 4 else length
 previews = here.parent / "previews/zone1-hifi"
 previews.mkdir(parents=True, exist_ok=True)
@@ -526,7 +526,7 @@ def assemble():
     bpy.ops.object.convert(target="MESH")
     bpy.ops.object.join()
     bpy.context.object.name = "Wayfinding"
-    for name in ("Rope", "Raft", "Noodle", "Ring", "Grille", "Pad", "Bank", "Wheel"):
+    for name in ("Rope", "Raft", "Noodle", "Ring", "Grille", "Pad", "Bank", "Wheel", "Board", "Leaf"):
         if name in bpy.data.objects:
             bpy.data.objects[name].hide_render = True
 
@@ -591,7 +591,10 @@ if room == 1:
 else:
     sys.path.insert(0, str(here))
     sys.modules["lido_kit"] = sys.modules[__name__]
-    if room >= 5:
+    if room >= 9:
+        import deep
+        deep.build()
+    elif room >= 5:
         import plant
         plant.build()
     else:

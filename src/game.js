@@ -32,10 +32,13 @@ export function player(s = -4) {
 export function spawn(n) {
   const p = player(n === 1 ? -4 : -2)
   if (n === 8) Object.assign(p, { y: 12.1, s: 2.55, yaw: -1.76, pitch: -0.27 })
+  if (n === 12) Object.assign(p, { y: 11.35, pitch: -0.34 })
+  if (n === 13) Object.assign(p, { door: 0, fade: 0 })
   return p
 }
 
 export function atExit(p, n, length) {
+  if (n === 13) return p.fade >= 2
   if (n === 8) return p.s < -1 && p.grounded?.type === 'threshold' && p.y < 1
   return p.s >= length + (p.ride ? 0 : 2)
 }
@@ -49,7 +52,8 @@ export function gazeRate(samples, watching) {
 
 export function stare(p, rate, dt, room = 1) {
   // Keep effects and sound on the original six-unit scale.
-  const limit = room >= 5 ? 4 : 6
+  if (room === 13) return
+  const limit = room === 12 ? 1.5 : room >= 9 ? 2.5 : room >= 5 ? 4 : 6
   p.stare = clamp(p.stare + (dt * (rate || -0.25) * 6) / limit, 0, 6)
   if (p.stare >= 6) p.death = 0.001
 }
@@ -128,9 +132,21 @@ export function pumpClock(t) {
   return t - ease(t - 7) + ease(t - 11)
 }
 
+// The swell runs toward the entrance. Its amplitude builds over the last
+// pair of ledges. Keep the water vertex displacement in view.js in phase.
+export function crest(time, s) {
+  const envelope = clamp((s - 3) / 3, 0, 1) * clamp((43 - s) / 3, 0, 1)
+  const amplitude = 0.5 + 0.28 * clamp((s - 33) / 5, 0, 1)
+  return envelope * amplitude * max(0, cos(((time + s / 8) * Math.PI) / 4)) ** 4
+}
+
 export function machinery(b, p, dt) {
   const on = p.grounded === b
-  if (b.type === 'pad') {
+  if (b.type === 'board') {
+    const phase = (p.time * Math.PI) / 3 - b.phase
+    b.roll = (0.095 + 0.1 * clamp((p.stare - 5.1) / 0.9, 0, 1)) * sin(phase)
+    b.tilt = 0.061 * cos(phase)
+  } else if (b.type === 'pad') {
     const a = pumpClock(p.time) * 0.72 + b.phase
     const x = 2.12 * sin(a),
       s = b.s0 - 3.1 * cos(a)
@@ -187,6 +203,17 @@ export function tick(p, blocks, room, length, keys, dt) {
   }
   if (p.ladder) {
     const b = p.ladder
+    if (b.type === 'down') {
+      p.x += (b.x - p.x) * dt * 10
+      p.s += (b.s + 0.45 - p.s) * dt * 9
+      p.y -= dt * 2.1
+      if (p.y <= b.base) {
+        p.y = b.base
+        p.grounded = blocks.find((o) => o.type === 'stage' && abs(o.s - b.s) < 1.2)
+        p.ladder = null
+      }
+      return
+    }
     p.y += dt * 2.4
     p.x += (b.x - p.x) * dt * 9
     if (p.y >= b.top) {
@@ -222,7 +249,13 @@ export function tick(p, blocks, room, length, keys, dt) {
     oldS = p.s
   p.x += vx * dt
   p.s = max(-5.5, p.s + vs * dt)
-  if (room === 8) {
+  if (room === 13) {
+    p.x = clamp(p.x, -2.44, 2.68)
+    p.s = clamp(p.s, -3.45, 8.1)
+    if (p.door || (p.s > 6.3 && abs(p.x) < 1.1)) p.door += dt
+    if (p.door < 1.25 || abs(p.x) > 0.56) p.s = Math.min(p.s, 7.42)
+    if (p.fade || p.s >= 8 || p.door >= 30) p.fade += dt
+  } else if (room === 8) {
     if (p.s < 2 && abs(p.x) < 2.35 && (p.y >= 11.76 || p.y < 3.6)) {
       p.x = clamp(p.x, -2.04, 2.04)
       p.s = max(-4.55, p.s)
@@ -237,6 +270,15 @@ export function tick(p, blocks, room, length, keys, dt) {
   }
   for (const b of blocks) {
     if (!overlaps(b, p.x, p.s)) continue
+    if (b.type === 'down') {
+      if (p.grounded?.type === 'board' && vs > 0 && p.s >= b.s - 0.32 && abs(p.x - b.x) < 0.55) {
+        p.ladder = b
+        p.grounded = null
+        p.vy = 0
+        return
+      }
+      continue
+    }
     if (
       ['seat', 'ladder'].includes(b.type) &&
       p.y >= b.base - 0.05 &&
@@ -273,6 +315,7 @@ export function tick(p, blocks, room, length, keys, dt) {
     top = -Infinity
   for (const b of blocks) {
     if (!overlaps(b, p.x, p.s)) continue
+    if (b.type === 'down') continue
     const h = height(b, p)
     if (
       h > top &&
@@ -299,5 +342,6 @@ export function tick(p, blocks, room, length, keys, dt) {
     p.vy = 0
   }
   p.grounded = support
+  if (room === 10 && p.y <= crest(p.time, p.s)) p.death = 0.001
   if (p.y <= -0.05) p.death = 0.001
 }

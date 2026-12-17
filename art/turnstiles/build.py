@@ -118,7 +118,7 @@ def textures():
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    room = next((a for a in args if a in "12345678" and len(a) == 1), "1")
+    room = next((a for a in args if a.isdecimal() and 1 <= int(a) <= 13), "1")
     if "--reuse" not in args:
         textures()
     # Keep the focus map identical for incremental and full builds.

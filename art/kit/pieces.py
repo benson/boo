@@ -1338,7 +1338,7 @@ def kiosk(t):
     angle=19,
     elevation=13,
 )
-def exit_door(t):
+def exit_door(t, daylight=True):
     for d in D:
         box(d * 1.17, 0, 1.515, 0.68, 0.48, 3.03, "tile")
         box(d * 1.17, -0.251, 1.09, 0.675, 0.031, 0.14, "pink")
@@ -1347,7 +1347,8 @@ def exit_door(t):
         rod((d * 0.694, -0.259, 0.888), (d * 0.694, -0.259, 1.286), 0.022, "chrome")
     box(0, 0, 2.726, 1.748, 0.481, 0.61, "tile")
     box(0, -0.19, 2.436, 1.708, 0.235, 0.143, "teal")
-    box(0, 0.113, 1.198, 1.661, 0.025, 2.387, "lamp")
+    if daylight:
+        box(0, 0.113, 1.198, 1.661, 0.025, 2.387, "lamp")
     badge(0, -0.259, 2.759, "WAY OUT", 0.206)
     box(0, -0.269, 0.031, 1.637, 0.96, 0.062, "steel")
     for j in range(7):
