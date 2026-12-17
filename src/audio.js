@@ -2,7 +2,7 @@
 // played through Web Audio: HRTF panning for things in the room, a measured
 // impulse response for the hall, and separate buses so the stare system can
 // duck the world while the player's own body stays audible.
-import { pumpClock } from './game.js'
+import { pumpClock, crest } from './game.js'
 import { bank, roomSpec } from './sounds.js'
 
 const { random, min, max, hypot, sin, cos } = Math
@@ -114,10 +114,11 @@ function voice(buffer, { at, gain, wet, bus, rate, filter, ref }) {
   }
   const level = gainNode(null, gain)
   node.connect(level)
-  if (at) level.connect(panner(at, ref)).connect(bus)
+  const pan = at && panner(at, ref)
+  if (pan) level.connect(pan).connect(bus)
   else level.connect(bus)
   if (wet) level.connect(gainNode(bus.send, wet))
-  return { src, level }
+  return { src, level, pan }
 }
 
 // One-shot sample. `at` is a world position [x, y, s] for HRTF panning, or
@@ -198,12 +199,14 @@ function startBeds(room) {
   loop('tone-hall', { gain: dB(spec.tone), wet: 0 })
   loop('hvac', { gain: dB(spec.hvac), wet: 0.05, at: [7, 6, L * 0.6], ref: 8 })
   // Plant machinery: tube lights overhead, water in the pipes, the pumps.
-  if (spec.buzz) for (const f of [0.2, 0.55, 0.85]) loop('buzz', { gain: dB(spec.buzz), wet: 0.15, at: [random() * 6 - 3, 2.7, L * f], ref: 1, rate: vary(0.02) })
+  if (spec.buzz) for (const f of [0.2, 0.55, 0.85]) loop('buzz', { gain: dB(spec.buzz), wet: 0.15, at: [random() * 6 - 3, spec.buzzY ?? 2.7, L * f], ref: 1, rate: vary(0.02), filter: spec.buzzY < 0 ? { freq: 600 } : undefined })
   if (spec.pipe) for (const f of [0.3, 0.7]) loop('pipe', { gain: dB(spec.pipe), wet: 0.3, at: [random() < 0.5 ? -5 : 6, 1.5, L * f], ref: 2 })
+  if (spec.wave) state.swell = loop('swell', { gain: 0, wet: 0.12, at: [0, 0, L], ref: 2 })
+  if (spec.dry) state.paAt = state.groanAt = Infinity
   if (spec.paUnder) state.paAt = 6 + random() * 8
   state.pumps = spec.pump ? [0.25, 0.5, 0.75].map((f) => loop('pump', { gain: dB(spec.pump), wet: 0.4, at: [0, -1, L * f], ref: 5, rate: vary(0.03) })).filter(Boolean) : []
   // Water lapping against the tiled islands, at most one emitter every few metres.
-  let last = -Infinity
+  let last = spec.dry ? Infinity : -Infinity
   for (const b of [...room.blocks].sort((a, c) => a.s - c.s)) {
     if (b.floating || b.s - last < 6) continue
     last = b.s
@@ -242,7 +245,7 @@ export function setVolume(v) {
 function surface(b) {
   if (!b) return 'tile'
   if (b.type === 'ring' || b.type === 'raft') return 'inflatable'
-  if (['seat', 'ladder', 'pad', 'bank'].includes(b.type)) return 'metal'
+  if (['seat', 'ladder', 'pad', 'bank', 'down'].includes(b.type)) return 'metal'
   return { wet: 'wet', towel: 'towel', rope: 'rope', noodle: 'foam', beam: 'pipe', grille: 'grate' }[b.type] || 'tile'
 }
 
@@ -402,7 +405,7 @@ export function sound(p, room) {
   state.grounded = ground
 
   // Drips somewhere in the hall, always a few metres away.
-  if (t > state.dripAt) {
+  if (spec.dripEvery && t > state.dripAt) {
     state.dripAt = t + spec.dripEvery * (0.3 + random() * 1.4)
     const a = random() * Math.PI * 2,
       d = 4 + random() * 16
@@ -481,6 +484,48 @@ export function sound(p, room) {
       v.src.playbackRate.setTargetAtTime(0.75 + 0.25 * speed, now, 0.5)
       v.level.gain.setTargetAtTime(dB(spec.pump) * (0.35 + 0.65 * speed), now, 0.5)
     }
+  }
+
+  // Wave pool: the swell rolls toward the entrance every eight seconds. A
+  // rush of water rides along the crest, and it breaks over your feet.
+  if (state.swell) {
+    const front = 64 * Math.ceil((8 * t + 3) / 64) - 8 * t
+    const size = crest(t, front) / 0.78
+    state.swell.pan?.positionZ.setValueAtTime(-front, now)
+    state.swell.level.gain.setTargetAtTime(dB(-5) * size, now, 0.15)
+    const here = crest(t, p.s)
+    if (here > 0.3 && !state.washed && ground && p.y < 1.5) {
+      state.washed = true
+      play(pick(bank.splash), { at: [p.x, p.y, p.s + 0.5], gain: dB(-14), rate: 1.2 * vary(0.08), wet: 0.4, bus: body, ref: 1.6 })
+    }
+    if (here < 0.1) state.washed = false
+  }
+
+  // Diving boards flex on their own rhythm: a dry creak at each end of the swing.
+  for (const b of room.blocks) {
+    if (b.type !== 'board') continue
+    const m = machine.get(b) || { last: b.roll, prev: b.roll }
+    const turning = Math.sign(b.roll - m.last) !== Math.sign(m.last - m.prev)
+    if (turning && hypot(b.x - p.x, b.s - p.s) < 12 && random() < 0.6)
+      play(pick(bank.creak), { at: [b.x, b.y, b.s], gain: dB(b === ground ? -16 : -24) * vary(0.3), rate: 0.7 * vary(0.1), wet: 0.6, ref: 1.5 })
+    machine.set(b, { last: b.roll, prev: m.last })
+  }
+
+  // The Dry Room door: it swings open onto the ocean. Wind and slow waves come
+  // in, and after a while one long, low call, the only music in the game.
+  if (spec.dry && p.door > 0) {
+    if (!state.opened) {
+      state.opened = true
+      play(pick(bank.clank), { at: [0.6, 1, 8], gain: dB(-16), rate: 0.5, wet: 0.5, ref: 1.5, filter: { freq: 1200 } })
+      play(pick(bank.creak), { at: [0.6, 1.8, 8], gain: dB(-14), rate: 0.55, wet: 0.5, ref: 1.5 })
+      state.wind = loop('wind', { at: [0, 1.5, 12], gain: dB(-10), wet: 0.3, ref: 2 })
+      state.waves = loop('waves', { at: [0, 0, 16], gain: dB(-12), wet: 0.2, ref: 3 })
+    }
+    if (p.door > 5 && !state.called) {
+      state.called = true
+      play(pick(bank.moan), { bus: below, at: [0, 0, 120], gain: dB(-8), rate: 0.22, wet: 0, ref: 40, filter: { freq: 260 } })
+    }
+    if (p.fade) master.gain.setTargetAtTime(0, now, 1.2)
   }
 
   // The slide: water rushing in the tube, louder as you pick up speed. Once

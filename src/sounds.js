@@ -31,7 +31,7 @@ export const bank = {
   clank: n('clank', 4),
 }
 
-const loopsUsed = ['buzz', 'pump', 'pipe', 'tone-hall', 'hvac', 'deep', 'underwater', 'slide', 'roar', 'breath', 'breath-fast']
+const loopsUsed = ['swell', 'wind', 'waves', 'buzz', 'pump', 'pipe', 'tone-hall', 'hvac', 'deep', 'underwater', 'slide', 'roar', 'breath', 'breath-fast']
 bank.all = [...new Set([...Object.values(bank).flatMap((v) => (Array.isArray(v) ? v : Object.values(v).flat())), ...loopsUsed])]
 
 // Per-room acoustics and levels (dB). Zone 1 rooms are tiled halls of
@@ -49,6 +49,13 @@ export const rooms = {
   6: { ...plant, ir: 'hall-long', deep: -29, pump: -20, buzz: -28 },
   7: { ...plant, ir: 'lockers', deep: -29, pipe: -34, dripEvery: 1.2 },
   8: { ...plant, ir: 'shaft', deep: -26, buzz: -30, pipe: null, lap: -20, dripEvery: 1.4 },
+  // Zone 3, the Deep End: dim halls lit from below, the creature closer.
+  9: { ...plant, ir: 'hall-long', tone: -27, hvac: -34, buzz: null, pipe: null, pump: null, lap: -22, deep: -29, dripEvery: 3 },
+  10: { ...plant, ir: 'hall-long', tone: -26, hvac: -34, buzz: null, pipe: null, pump: null, lap: -21, deep: -29, dripEvery: 3, wave: true },
+  11: { ...plant, ir: 'hall', tone: -28, hvac: -36, buzz: -30, buzzY: -1.2, pipe: null, pump: null, lap: -23, deep: -28, dripEvery: 2.5 },
+  12: { ...plant, ir: 'shaft', tone: -27, hvac: -36, buzz: null, pipe: null, pump: null, lap: -24, deep: -26, dripEvery: 2.2 },
+  // The Dry Room: small, warm, dry and still. Nothing below can be heard.
+  13: { ...lido, ir: 'lockers', tone: -32, hvac: -30, deep: -90, dripEvery: null, dry: true },
   // Rooms without their own entry yet (new zones) borrow a dim, deep hall.
   default: { ...lido, ir: 'hall', deep: -26, tone: -26 },
 }

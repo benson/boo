@@ -4,7 +4,7 @@
 <script type="module">
   // Renders a scripted run through a room with the game's real audio code into
   // a WAV, so the mix can be checked offline (levels, spectrogram, listening).
-  import { player, tick, platform, stare } from '/src/game.js'
+  import { spawn, tick, platform, stare } from '/src/game.js'
   import { startAudio, resetAudio, sound, mute } from '/src/audio.js'
 
   async function blocksFor(n) {
@@ -22,7 +22,7 @@
     const ctx = new OfflineAudioContext(2, rate * seconds, rate)
     const { blocks, length } = await blocksFor(n)
     const room = { n, blocks, length }
-    const p = player(n === 1 ? -4 : -2)
+    const p = spawn(n)
     resetAudio(n)
     await startAudio(ctx)
     const step = 1 / 120,
