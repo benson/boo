@@ -97,7 +97,6 @@ def basin(h, bays, accent):
             wall(5.5 * d, L, (h - 3) / 2, 7, 0.4, h + 3)
         wall(0, L, (h + 6) / 2, 4, 0.4, h - 6)
     wall(0, L / 2, h + 0.12, 18, L, 0.24, "Terrazzo")
-    wall(0, L / 2, -3.17, 18, L, 0.34)
     for d in (-1, 1):
         wall(9 * d, L / 2, (h - 3) / 2, 0.36, L, h + 3)
         for z, mat in [(0.16, "Petrol"), (1.13, accent), (h - 0.57, "Iris")]:
@@ -171,9 +170,6 @@ def lap():
         )
         spool([(y - 0.012, 0.075), (y + 0.012, 0.075)], "Pink" if j < 3 else "Iris")
     for lane in [-4, 0, 4]:
-        box(lane, 53.5, -2.992, 0.22, 105, 0.026, "Lane")
-        for y in [2, 105]:
-            box(lane, y, -2.97, 1.6, 0.19, 0.032, "Lane")
         for i in range(10):
             x = lane + (i % 2 - 0.5) * 0.72
             floating("rope", x, 8 + i * 10, 0.32, 0.15, 8)
