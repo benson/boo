@@ -1,6 +1,6 @@
-﻿import { player, tick, stare } from './game.js'
+import { player, tick, stare } from './game.js'
 import { renderer, resize, draw } from './view.js'
-import { pose, enter, exposure } from './rooms.js'
+import { pose, enter } from './rooms.js'
 import { startAudio, pauseAudio, resetAudio, setVolume, sound } from './audio.js'
 
 const $ = (s) => document.querySelector(s)
@@ -27,7 +27,7 @@ $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
 function render() {
   pose(room, p)
-  draw(p, room.n)
+  return draw(p, room.n)
 }
 function menu() {
   $('main').hidden = active
@@ -122,11 +122,10 @@ function frame(now) {
       return
     }
     if (p.s >= room.length + 2) return change(room.n + 1)
-    pose(room, p)
-    if (!p.ride && !p.death) stare(p, exposure(room), dt)
   }
+  const rate = render()
+  if (!p.ride && !p.death) stare(p, rate, dt)
   sound(p, room)
-  render()
 }
 
 change(1)

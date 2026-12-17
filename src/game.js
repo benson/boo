@@ -29,8 +29,15 @@ export function player(s = -4) {
   }
 }
 
-export function stare(p, fraction, dt) {
-  p.stare = clamp(p.stare + dt * (fraction || -0.6), 0, 6)
+export function gazeRate(samples, watching) {
+  if (!samples[12 * 4]) return 0
+  let coverage = 0
+  for (let i = 0; i < 100; i += 4) coverage += samples[i]
+  return (coverage / (25 * 255)) * (watching ? 1.75 : 1)
+}
+
+export function stare(p, rate, dt) {
+  p.stare = clamp(p.stare + dt * (rate || -0.25), 0, 6)
   if (p.stare >= 6) p.death = 0.001
 }
 

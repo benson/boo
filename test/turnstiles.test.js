@@ -1,4 +1,4 @@
-import { metresPerUnit, swim, turnPeriod } from '../src/ocean.js'
+import { metresPerUnit, swim, turnPeriod, follow } from '../src/ocean.js'
 import { Object3D, Vector3 } from 'three'
 import { MeshoptDecoder } from 'meshoptimizer'
 import { test } from 'node:test'
@@ -133,10 +133,21 @@ test('the animal turns over five minutes and drifts slowly between stares', () =
   const initial = model.rotation.y
   const rest = model.position.clone()
   swim(model, eye, 0, 1)
-  assert.ok(model.position.distanceTo(rest) < 2)
+  assert.ok(model.position.distanceTo(rest) < 6.5)
+  swim(model, eye, 0, 52)
+  assert.ok(model.position.x > 200)
   assert.equal(turnPeriod, 300)
   swim(model, eye, 0, turnPeriod)
   assert.ok(Math.abs(model.rotation.y - initial - 2 * Math.PI) < 1e-6)
+})
+
+test('the eye tracks an overhead player only within its turning range', () => {
+  const model = new Object3D()
+  model.scale.setScalar(metresPerUnit)
+  model.rotation.z = Math.PI / 2
+  model.updateMatrixWorld()
+  assert.equal(follow(model, new Vector3(0, 400, 170)), true)
+  assert.equal(follow(model, new Vector3(0, -400, 170)), false)
 })
 
 test('approach is reversible and the leading jaw reaches water level at full stare', () => {

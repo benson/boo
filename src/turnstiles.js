@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { submerged } from './ocean.js'
+import { submerged, toSculpt } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
 // The main decks share one height. Capture their view of the fixtures once
@@ -352,7 +352,7 @@ export function activateBath(hall, n) {
 
 export function poolMaterial(base) {
   return new T.ShaderMaterial({
-    uniforms: { ...base.uniforms, ...uniforms },
+    uniforms: { ...base.uniforms, ...uniforms, toSculpt },
     vertexShader: base.vertexShader,
     fragmentShader:
       projection +
@@ -360,6 +360,7 @@ export function poolMaterial(base) {
       `
     uniform sampler2D tDiffuse,viewTex,depthTex;
     uniform bool reflectOn;
+    uniform mat4 toSculpt;
     uniform int toyCount;
     uniform vec4 toys[6];
     uniform vec2 size;
@@ -408,7 +409,13 @@ export function poolMaterial(base) {
         pool*=1.-.52*(1.-smoothstep(0.,.18,dist));
       }
       pool+=haze(wp);
-      gl_FragColor=vec4(mix(pool,vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.);
+      // Opaque geometry leaves alpha at 1. Only visible water pixels
+      // contribute exposure, independently of the final water colour.
+      vec3 local=(toSculpt*vec4(cameraPosition-eye*hit,1.)).xyz;
+      float head=smoothstep(-8.,-1.,local.z);
+      float visible=(1.-smoothstep(90.,310.,hit))*smoothstep(.18,.52,facing)*(1.-trans.g);
+      float danger=visible*mix(.55,1.,head);
+      gl_FragColor=vec4(mix(pool,vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
     }`,
   })
 }
