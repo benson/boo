@@ -1,0 +1,38 @@
+// node tools/audio/render.mjs <room> <scenario> <out.wav>
+// Starts vite, renders a scripted run offline in Chromium, writes a WAV.
+import { createRequire } from 'node:module'
+const { chromium } = createRequire(import.meta.url)('playwright')
+import { createServer } from 'vite'
+import { writeFileSync } from 'node:fs'
+
+const scenarios = {
+  // Room 1: walk in, jump the gaps, pause, stare until the room goes quiet,
+  // look away, then step off into the water.
+  run1: [
+    [['walk', 3], ...[0.3, 1.4, 0.4, -0.9, -1.5, -0.2].map((x, i) => ['jump', 6.95 + i * 3.65, x]), ['wait', 6], ['stare', 5.4], ['look', 6], ['fall', 3]],
+    48,
+  ],
+  idle1: [[['wait', 60]], 60],
+  stare1: [[['wait', 2], ['stare', 7]], 14],
+}
+const [room = 1, name = 'run1', out = '/tmp/boo-render.wav', muted = ''] = process.argv.slice(2)
+const server = await createServer({ root: process.cwd(), base: '/', server: { port: 5199 }, logLevel: 'error' })
+await server.listen()
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+const page = await browser.newPage()
+page.on('console', (m) => console.log('[page]', m.text()))
+page.on('pageerror', (e) => console.log('[error]', e.message))
+await page.goto('http://localhost:5199/tools/audio/render.html')
+await page.waitForFunction(() => window.ready)
+const [script, seconds] = scenarios[name]
+const b64 = await page.evaluate(([n, s, sec, m]) => window.render(n, s, sec, m), [Number(room), script, seconds, muted ? muted.split(',') : []])
+const pcm = Buffer.from(b64, 'base64')
+const head = Buffer.alloc(44)
+head.write('RIFF', 0); head.writeUInt32LE(36 + pcm.length, 4); head.write('WAVEfmt ', 8)
+head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(2, 22)
+head.writeUInt32LE(48000, 24); head.writeUInt32LE(48000 * 4, 28); head.writeUInt16LE(4, 32); head.writeUInt16LE(16, 34)
+head.write('data', 36); head.writeUInt32LE(pcm.length, 40)
+writeFileSync(out, Buffer.concat([head, pcm]))
+console.log('wrote', out, (pcm.length / 192000).toFixed(1) + 's')
+await browser.close()
+await server.close()

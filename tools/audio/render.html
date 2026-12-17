@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>boo audio render</title>
+<script type="module">
+  // Renders a scripted run through a room with the game's real audio code into
+  // a WAV, so the mix can be checked offline (levels, spectrogram, listening).
+  import { player, tick, platform, stare } from '/src/game.js'
+  import { startAudio, resetAudio, sound, mute } from '/src/audio.js'
+
+  async function blocksFor(n) {
+    const bytes = new Uint8Array(await (await fetch('/assets/room' + n + '.glb')).arrayBuffer())
+    const view = new DataView(bytes.buffer)
+    const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + view.getUint32(12, true))))
+    const blocks = json.nodes.filter((b) => b.extras?.type).map((b) => platform(b.extras, b.translation[0], -b.translation[2]))
+    return { blocks, length: json.nodes.find((b) => b.name === 'room').extras.length }
+  }
+
+  // A script is a list of [kind, ...args]; see scenarios below.
+  window.render = async function (n, script, seconds, muted = []) {
+    for (const m of muted) mute.add(m)
+    const rate = 48000
+    const ctx = new OfflineAudioContext(2, rate * seconds, rate)
+    const { blocks, length } = await blocksFor(n)
+    const room = { n, blocks, length }
+    const p = player(n === 1 ? -4 : -2)
+    resetAudio(n)
+    await startAudio(ctx)
+    const step = 1 / 120,
+      frame = 1 / 30
+    let i = 0,
+      wait = 0,
+      target = null
+    function advance() {
+      // Run physics for one audio frame following the script.
+      for (let k = 0; k < 4; k++) {
+        const keys = new Set()
+        const cmd = script[i]
+        if (!cmd || p.death) {
+          if (p.death) p.death += step
+          if (!p.death) tick(p, blocks, n, length, keys, step)
+          else p.time += step
+          continue
+        }
+        const [kind, a, b, c] = cmd
+        if (kind === 'wait') {
+          wait += step
+          tick(p, blocks, n, length, keys, step)
+          if (wait >= a) (wait = 0), i++
+        } else if (kind === 'walk' || kind === 'jump' || kind === 'creep') {
+          if (kind === 'jump' && !target) {
+            if (!p.grounded) { tick(p, blocks, n, length, keys, step); continue }
+            p.buffer = 0.1
+            target = true
+          }
+          keys.add('KeyW')
+          if (kind === 'creep') keys.add('ShiftLeft')
+          p.yaw = -Math.atan2((b || 0) - p.x, Math.max(0.35, a - p.s))
+          tick(p, blocks, n, length, keys, step)
+          if (p.s >= a - 0.001) (i++), (target = null)
+        } else if (kind === 'stare') {
+          // Look down at the water for `a` seconds.
+          p.pitch = -1.1
+          stare(p, 1, step)
+          wait += step
+          tick(p, blocks, n, length, keys, step)
+          if (wait >= a) (wait = 0), i++, (p.pitch = 0)
+        } else if (kind === 'look') {
+          p.pitch = 0
+          stare(p, 0, step)
+          wait += step
+          tick(p, blocks, n, length, keys, step)
+          if (wait >= a) (wait = 0), i++
+        } else if (kind === 'fall') {
+          p.x = a
+          tick(p, [], n, length, keys, step)
+        }
+      }
+      sound(p, room)
+      if (window.trace && Math.abs(p.time % 0.5) < 0.017) console.log(p.time.toFixed(1), 's', p.s.toFixed(1), 'y', p.y.toFixed(2), p.grounded?.type, 'cmd', i, 'stare', p.stare.toFixed(1), 'death', p.death.toFixed(2))
+    }
+    for (let t = frame; t < seconds - frame; t += frame)
+      ctx.suspend(t).then(() => {
+        advance()
+        ctx.resume()
+      })
+    advance()
+    const buf = await ctx.startRendering()
+    const l = buf.getChannelData(0),
+      r = buf.getChannelData(1)
+    const pcm = new Int16Array(l.length * 2)
+    for (let j = 0; j < l.length; j++) {
+      pcm[2 * j] = Math.max(-1, Math.min(1, l[j])) * 32767
+      pcm[2 * j + 1] = Math.max(-1, Math.min(1, r[j])) * 32767
+    }
+    const bytes = new Uint8Array(pcm.buffer)
+    let s = ''
+    for (let j = 0; j < bytes.length; j += 0x8000) s += String.fromCharCode(...bytes.subarray(j, j + 0x8000))
+    return btoa(s)
+  }
+  window.ready = true
+  window.trace = false
+</script>

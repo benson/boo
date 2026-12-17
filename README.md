@@ -45,3 +45,12 @@ Select GitHub Actions as the repository's Pages source before deployment. The Pa
 ## Scope
 
 Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. It ends at the entrance to Plant. Zones 2–3 and the ending remain unbuilt. At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning, cross-browser performance checks and recorded audio remain open.
+
+## Sound
+
+All sounds are real recordings (CC0, public domain, or CC BY 4.0; see
+[public/audio/CREDITS.md](public/audio/CREDITS.md)), played by `src/audio.js`
+with HRTF panning and convolution reverb from measured impulse responses.
+`tools/audio/build.py` turns the raw recordings into the game's samples, and
+`node tools/audio/render.mjs <room> <scenario> out.wav` renders a scripted run
+offline so the mix can be checked (`tools/audio/analyze.py` draws a spectrogram).

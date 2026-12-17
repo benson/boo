@@ -1,147 +1,405 @@
-﻿import { wake } from './game.js'
+﻿// Sound for boo. Recorded samples (public/audio, credits in public/audio/CREDITS.md)
+// played through Web Audio: HRTF panning for things in the room, a measured
+// impulse response for the hall, and separate buses so the stare system can
+// duck the world while the player's own body stays audible.
+import { wake } from './game.js'
+import { bank, rooms } from './sounds.js'
 
-let ctx,
-  master,
-  ambient,
-  body,
-  pressure,
-  rumble,
-  filter,
-  echo,
-  noise,
-  volume = 0.6
-let nextDrip = 0,
-  nextBreath = 0,
-  nextPA = 70,
-  nextKnock = 0,
-  steps = 0,
-  dead = false
-function bus(dest, gain = 1) {
+const { random, min, max, hypot, sin, cos } = Math
+const pick = (list) => list[Math.floor(random() * list.length)]
+const vary = (amount) => 1 + (random() * 2 - 1) * amount
+const dB = (v) => 10 ** (v / 20)
+
+let ctx, out, muffle, master, verb, verbOut, under
+let world, body, below
+let volume = 0.6,
+  roomN = 1,
+  allLoaded = false
+const buffers = new Map(),
+  decoded = new Map(),
+  irs = new Map(),
+  loops = []
+let state = fresh()
+// Names to skip, for rendering stems offline (tools/audio).
+export const mute = new Set()
+const muted = (name) => mute.size && [...mute].some((m) => name.startsWith(m))
+
+function fresh() {
+  return {
+    dripAt: 1 + random() * 2,
+    paAt: 40 + random() * 50,
+    groanAt: 25 + random() * 30,
+    knockAt: 1,
+    steps: 0,
+    foot: 0,
+    fall: 0,
+    grounded: null,
+    dead: false,
+    ride: null,
+    bedsDue: true,
+  }
+}
+
+function gainNode(dest, gain = 1) {
   const node = ctx.createGain()
   node.gain.value = gain
-  node.connect(dest)
+  if (dest) node.connect(dest)
   return node
 }
-function tone(dest, freq, level, duration = 0, end = freq, pan = 0, delay = 0) {
-  const t = ctx.currentTime + delay
-  const spatial = ctx.createStereoPanner()
-  spatial.pan.value = pan
-  spatial.connect(dest)
-  const gain = bus(spatial, level)
-  let source
-  if (freq) {
-    source = ctx.createOscillator()
-    source.frequency.value = freq
-    if (duration) source.frequency.exponentialRampToValueAtTime(end, t + duration)
-    source.connect(gain)
-  } else {
-    source = ctx.createBufferSource()
-    source.buffer = noise
-    const low = ctx.createBiquadFilter()
-    low.frequency.value = end
-    source.connect(low).connect(gain)
+
+// A bus has a dry path and its own reverb send, so ducking a bus ducks the
+// echo of everything on it as well.
+function makeBus() {
+  const bus = gainNode(master)
+  bus.send = gainNode(verb)
+  return bus
+}
+function ride(bus, value, now, tau) {
+  bus.gain.setTargetAtTime(value, now, tau)
+  bus.send.gain.setTargetAtTime(value, now, tau)
+}
+
+async function fetchBuffer(name) {
+  const res = await fetch(import.meta.env.BASE_URL + 'audio/' + name + '.m4a')
+  if (!res.ok) throw new Error('audio ' + name + ' ' + res.status)
+  return ctx.decodeAudioData(await res.arrayBuffer())
+}
+
+function load(names) {
+  return Promise.all(
+    names.map((name) => {
+      if (!buffers.has(name))
+        buffers.set(
+          name,
+          fetchBuffer(name)
+            .then((b) => decoded.set(name, b))
+            .catch((err) => console.warn(err)),
+        )
+      return buffers.get(name)
+    }),
+  )
+}
+
+function panner([x, y, s], ref) {
+  const p = ctx.createPanner()
+  p.panningModel = 'HRTF'
+  p.distanceModel = 'inverse'
+  p.refDistance = ref
+  p.rolloffFactor = 1
+  p.maxDistance = 500
+  p.positionX.value = x
+  p.positionY.value = y
+  p.positionZ.value = -s
+  return p
+}
+
+// Shared voice setup: source -> optional filter -> level -> (panner) -> bus,
+// plus level -> wet -> the bus's reverb send.
+function voice(buffer, { at, gain, wet, bus, rate, filter, ref }) {
+  const src = ctx.createBufferSource()
+  src.buffer = buffer
+  src.playbackRate.value = rate
+  let node = src
+  if (filter) {
+    const f = ctx.createBiquadFilter()
+    f.type = filter.type || 'lowpass'
+    f.frequency.value = filter.freq
+    f.Q.value = filter.q ?? 0.7
+    node = node.connect(f)
   }
-  source.start(t)
-  if (duration) {
-    gain.gain.setValueAtTime(0.00001, t)
-    gain.gain.linearRampToValueAtTime(level, t + duration * 0.12)
-    gain.gain.exponentialRampToValueAtTime(0.00001, t + duration)
-    source.stop(t + duration)
+  const level = gainNode(null, gain)
+  node.connect(level)
+  if (at) level.connect(panner(at, ref)).connect(bus)
+  else level.connect(bus)
+  if (wet) level.connect(gainNode(bus.send, wet))
+  return { src, level }
+}
+
+// One-shot sample. `at` is a world position [x, y, s] for HRTF panning, or
+// null for sounds inside the player's head. `wet` is the reverb send.
+function play(name, { at = null, gain = 1, rate = 1, wet = 0.3, bus = world, delay = 0, filter, ref = 1 } = {}) {
+  const buffer = decoded.get(name)
+  if (!buffer || muted(name)) return null
+  const v = voice(buffer, { at, gain, wet, bus, rate, filter, ref })
+  v.src.start(ctx.currentTime + delay)
+  return v
+}
+
+// Looping bed that fades in; returns the voice so callers can ride its level.
+function loop(name, { at = null, gain = 1, wet = 0.2, bus = world, rate = 1, ref = 1.5, filter } = {}) {
+  const buffer = decoded.get(name)
+  if (!buffer || muted(name)) return null
+  const v = voice(buffer, { at, gain: 0, wet, bus, rate, filter, ref })
+  v.src.loop = true
+  v.level.gain.setTargetAtTime(gain, ctx.currentTime, 1.2)
+  v.src.start(ctx.currentTime, random() * buffer.duration)
+  loops.push(v)
+  return v
+}
+
+function stopLoops() {
+  const now = ctx.currentTime
+  for (const l of loops.splice(0)) {
+    l.level.gain.cancelScheduledValues(now)
+    l.level.gain.setTargetAtTime(0, now, 0.3)
+    l.src.stop(now + 2)
   }
 }
-export function startAudio() {
+
+export function startAudio(context) {
   if (ctx) return ctx.resume()
-  ctx = new AudioContext()
-  master = bus(ctx.destination, volume)
-  filter = ctx.createBiquadFilter()
-  filter.frequency.value = 19000
-  filter.connect(master)
-  ambient = bus(filter)
-  body = bus(filter)
-  pressure = bus(filter, 0)
-  rumble = bus(ambient)
-  echo = ctx.createConvolver()
-  echo.connect(bus(ambient, 0.28))
-  noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate)
-  const data = noise.getChannelData(0)
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-  tone(ambient, 94, 0.012)
-  tone(ambient, 96, 0.009)
-  tone(rumble, 39, 0.105)
-  tone(pressure, 57, 0.12)
+  ctx = context || new AudioContext({ latencyHint: 'interactive' })
+  // Final stage: a gentle limiter so a big splash never clips.
+  const limiter = ctx.createDynamicsCompressor()
+  limiter.threshold.value = -6
+  limiter.knee.value = 6
+  limiter.ratio.value = 8
+  limiter.attack.value = 0.003
+  limiter.release.value = 0.25
+  limiter.connect(ctx.destination)
+  out = gainNode(limiter, volume)
+  // Everything above the water goes through `muffle`, closed when you go under.
+  muffle = ctx.createBiquadFilter()
+  muffle.type = 'lowpass'
+  muffle.frequency.value = 20000
+  muffle.Q.value = 0.5
+  muffle.connect(out)
+  master = gainNode(muffle)
+  verb = ctx.createConvolver()
+  verbOut = gainNode(master)
+  verb.connect(verbOut)
+  world = makeBus()
+  body = makeBus()
+  below = makeBus()
+  under = gainNode(out, 0)
+  state.bedsDue = true
+  loadRoom(roomN)
+  return load(bank.all).then(() => (allLoaded = true))
 }
-export function resetAudio(n) {
-  if (!ctx) return
-  const len = Math.floor(ctx.sampleRate * [0, 2, 2.8, 1.6, 2.3][n])
-  const impulse = ctx.createBuffer(2, len, ctx.sampleRate)
-  for (let k = 0; k < 2; k++) {
-    const data = impulse.getChannelData(k)
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 4
+
+function loadRoom(n) {
+  const spec = rooms[n]
+  if (!irs.has(spec.ir)) irs.set(spec.ir, fetchBuffer('ir/' + spec.ir).catch(() => null))
+  return irs.get(spec.ir).then((ir) => {
+    if (ir && roomN === n) verb.buffer = ir
+  })
+}
+
+function startBeds(room) {
+  const spec = rooms[room.n]
+  stopLoops()
+  // Air handling and the faint wash of a big wet room, everywhere at once.
+  loop('tone-hall', { gain: dB(spec.tone), wet: 0 })
+  loop('hvac', { gain: dB(spec.hvac), wet: 0.05, at: [7, 6, spec.length * 0.6], ref: 8 })
+  // Water lapping against the tiled islands, at most one emitter every few metres.
+  let last = -Infinity
+  for (const b of [...room.blocks].sort((a, c) => a.s - c.s)) {
+    if (b.floating || b.s - last < 6) continue
+    last = b.s
+    const side = random() < 0.5 ? -1 : 1
+    loop(pick(bank.lap), { gain: dB(spec.lap), wet: 0.5, at: [b.x + side * (b.w / 2 + 0.2), 0, b.s], ref: 1.5 })
   }
-  echo.buffer = impulse
-  nextBreath = nextDrip = steps = 0
-  nextKnock = 2
-  nextPA = 60 + Math.random() * 120
-  dead = false
+  state.deep = loop('deep', { bus: below, gain: 0, wet: 0, filter: { freq: 160 } })
+  state.breath = loop('breath', { bus: body, gain: dB(-32), wet: 0.02 })
+  state.breathFast = loop('breath-fast', { bus: body, gain: 0, wet: 0.02 })
 }
+
+export function resetAudio(n) {
+  roomN = n
+  state = fresh()
+  if (!ctx) return
+  loadRoom(n)
+  const now = ctx.currentTime
+  for (const p of [muffle.frequency, master.gain, under.gain]) p.cancelScheduledValues(now)
+  muffle.frequency.setValueAtTime(20000, now)
+  master.gain.setTargetAtTime(1, now, 0.4)
+  under.gain.setTargetAtTime(0, now, 0.2)
+  for (const b of [world, body, below]) ride(b, 1, now, 0.3)
+}
+
 export function pauseAudio() {
   ctx?.suspend()
 }
+
 export function setVolume(v) {
   volume = v
-  if (master) master.gain.value = v
+  if (out) out.gain.value = v
 }
+
+function surface(b) {
+  if (!b) return 'tile'
+  if (b.type === 'ring' || b.type === 'raft') return 'inflatable'
+  if (b.type === 'seat' || b.type === 'ladder') return 'metal'
+  return { wet: 'wet', towel: 'towel', rope: 'rope', noodle: 'foam' }[b.type] || 'tile'
+}
+
+// One foot coming down, alternating left and right of the body.
+function footstep(p, kind, weight = 1) {
+  const side = (state.foot = 1 - state.foot) ? 0.13 : -0.13
+  const at = [p.x + cos(p.yaw) * side, p.y + 0.02, p.s - sin(p.yaw) * side]
+  const set = bank.steps[kind] || bank.steps.tile
+  const o = { at, bus: body, ref: 1.6, wet: 0.35 }
+  play(pick(set), { ...o, gain: dB(1) * weight * vary(0.18), rate: vary(0.05) })
+  if (kind === 'wet' && random() < 0.5) play(pick(bank.steps.splash), { ...o, gain: dB(-18) * weight * vary(0.3), rate: vary(0.08) })
+  if (kind === 'rope') play(pick(bank.creak), { ...o, gain: dB(-16) * vary(0.3), rate: vary(0.1) })
+  if (kind === 'inflatable') play(pick(bank.squeak), { ...o, gain: dB(-16) * weight * vary(0.3), rate: vary(0.12) })
+}
+
+function listener(p) {
+  const l = ctx.listener,
+    t = ctx.currentTime,
+    y = p.y + 1.65
+  if (l.positionX) {
+    l.positionX.setValueAtTime(p.x, t)
+    l.positionY.setValueAtTime(y, t)
+    l.positionZ.setValueAtTime(-p.s, t)
+    l.forwardX.setValueAtTime(-sin(p.yaw), t)
+    l.forwardY.setValueAtTime(0, t)
+    l.forwardZ.setValueAtTime(-cos(p.yaw), t)
+    l.upX.setValueAtTime(0, t)
+    l.upY.setValueAtTime(1, t)
+    l.upZ.setValueAtTime(0, t)
+  } else {
+    l.setPosition(p.x, y, -p.s)
+    l.setOrientation(-sin(p.yaw), 0, -cos(p.yaw), 0, 1, 0)
+  }
+}
+
+function die(p) {
+  const now = ctx.currentTime
+  state.dead = true
+  const stared = p.y > 0
+  if (stared) {
+    // The thing below takes you: a vast low groan, then the water closes over.
+    play('roar', { bus: below, gain: dB(-3), wet: 0 })
+    play(pick(bank.groan), { bus: below, gain: dB(-6), rate: 0.5, wet: 0, filter: { freq: 500 } })
+  }
+  const t = now + (stared ? 0.6 : 0.15)
+  play(pick(bank.splash), { at: [p.x, 0, p.s + 0.4], gain: dB(-2), wet: 0.4, bus: body, delay: t - now - 0.15, ref: 2 })
+  // Under the surface: the hall goes dull and distant, then everything fades.
+  muffle.frequency.cancelScheduledValues(now)
+  muffle.frequency.setValueAtTime(20000, t)
+  muffle.frequency.exponentialRampToValueAtTime(350, t + 0.2)
+  ride(world, 0.3, t, 0.2)
+  const u = loop('underwater', { bus: under, gain: 1, wet: 0 })
+  if (u) u.level.gain.setTargetAtTime(1, t, 0.05)
+  under.gain.setValueAtTime(0, now)
+  under.gain.setTargetAtTime(dB(-4), t, 0.08)
+  under.gain.setTargetAtTime(0, t + 1.4, 0.35)
+  master.gain.setTargetAtTime(0, t + 0.9, 0.35)
+}
+
 export function sound(p, room) {
+  if (!ctx || !allLoaded) return
   const now = ctx.currentTime,
-    t = p.time
-  if (p.death && !dead) {
-    dead = true
-    tone(body, 0, 0.85, 1.5, 3200)
-    tone(body, 87, 0.3, 2, 26)
+    t = p.time,
+    spec = rooms[room.n]
+  listener(p)
+  if (state.bedsDue) {
+    state.bedsDue = false
+    startBeds(room)
   }
-  filter.frequency.setTargetAtTime(dead ? 220 : 19000, now, 0.065)
-  ambient.gain.setTargetAtTime(p.stare >= 3.9 || dead ? 0 : 1, now, 0.1)
-  pressure.gain.setTargetAtTime(p.stare >= 5.1 && !dead ? 1 : 0, now, 0.15)
-  rumble.gain.setTargetAtTime(0.15 + wake(t), now, 0.23)
-  if (dead) return
-  if (t > nextDrip) {
-    nextDrip = t + 0.6 + Math.random() * 1.8
-    tone(echo, 530, 0.09, 0.27, 970, Math.random() * 2 - 1)
-    tone(ambient, 0, 0.058, 2, 480)
+  if (p.death) {
+    if (!state.dead) die(p)
+    return
   }
-  if (t > nextPA) {
-    nextPA = t + 60 + Math.random() * 120
-    const pan = Math.random() * 2 - 1
-    for (let i = 0; i < 12; i++)
-      tone(echo, i < 2 ? 660 - i * 165 : 170 + Math.random() * 50, 0.064, 0.55, 165, pan, i * 0.32)
+
+  // Stare stages: silence ducks everything but the body; rising brings the
+  // thing below up under the player.
+  const silence = p.stare >= 3.9,
+    rising = p.stare >= 5.1
+  ride(world, silence ? dB(-36) : 1, now, silence ? 0.15 : 0.7)
+  const swell = wake(t) + (rising ? (p.stare - 5.1) / 0.9 : 0)
+  if (state.deep) {
+    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (1 + 2.5 * swell), now, rising ? 0.3 : 1.5)
+    state.deep.src.playbackRate.setTargetAtTime(0.8 + 0.25 * min(1, swell), now, 1)
   }
-  if (t > nextBreath) {
-    nextBreath = t + (p.stare >= 3.9 ? 0.69 : 1.65)
-    tone(body, 0, 0.049, 1, 1250)
-    if (p.ride) tone(body, 0, 0.44, 2.5, 2350)
+  if (rising && !state.risen) {
+    state.risen = true
+    play(pick(bank.groan), { bus: below, gain: dB(-8), rate: 0.4, wet: 0, filter: { freq: 350 } })
   }
-  if (p.steps < steps || p.steps - steps > 0.86) {
-    steps = p.steps
-    const k = p.grounded?.type
-    tone(body, 0, 0.2, 0.21, k === 'wet' ? 3100 : 930)
-    tone(body, k === 'rope' ? 320 : 117, 0.06, 0.17, 61)
+  if (!silence) state.risen = false
+
+  // Breathing: steady and quiet; fast and close once the room goes silent.
+  if (state.breath) {
+    state.breath.level.gain.setTargetAtTime(silence ? 0 : dB(-32), now, 0.6)
+    state.breathFast.level.gain.setTargetAtTime(silence ? dB(rising ? -12 : -16) : 0, now, 0.4)
   }
-  if (t > nextKnock) {
-    nextKnock = t + 1.27
-    for (const b of room.blocks)
-      if (b.floating) {
-        const x = b.x - p.x,
-          s = b.s - p.s,
-          d = Math.hypot(x, s, p.y - b.y)
-        if (d < 9)
-          tone(
-            ambient,
-            b.type === 'rope' ? 215 : 410,
-            0.045 / (1 + d),
-            0.36,
-            139,
-            (Math.cos(p.yaw) * x + Math.sin(p.yaw) * s) / Math.max(1, d),
-          )
-      }
+
+  // Footsteps: stride lengthens with speed, as in a real gait.
+  const ground = p.grounded,
+    kind = surface(ground),
+    speed = hypot(p.vx, p.vs)
+  if (p.steps < state.steps) state.steps = p.steps
+  if (ground && p.steps - state.steps > 0.5 + 0.2 * speed) {
+    state.steps = p.steps
+    footstep(p, kind, min(1, 0.45 + speed / 5))
   }
+
+  // Jumps and landings.
+  if (!ground && p.vy < 0) state.fall = max(state.fall, -p.vy)
+  if (state.grounded && !ground && p.vy > 0) {
+    footstep(p, kind, 0.8)
+    play(pick(bank.cloth), { gain: dB(-20) * vary(0.2), rate: vary(0.06), wet: 0.05, bus: body })
+    if (random() < 0.4) play(pick(bank.effort), { gain: dB(-32) * vary(0.2), wet: 0.05, bus: body })
+  }
+  if (!state.grounded && ground) {
+    const impact = min(1, state.fall / 8)
+    if (impact > 0.15) {
+      const at = [p.x, p.y, p.s]
+      play(pick(bank.land[kind] || bank.land.tile), { at, gain: dB(-10) * (0.4 + 0.6 * impact), rate: vary(0.04), wet: 0.4, bus: body, ref: 1.6 })
+      play(pick(bank.cloth), { gain: dB(-20) * impact, rate: vary(0.06), wet: 0.05, bus: body, delay: 0.03 })
+      if (kind !== 'tile' && kind !== 'wet') footstep(p, kind, impact)
+      if (kind === 'wet') play(pick(bank.steps.splash), { at, gain: dB(-14) * impact, wet: 0.4, bus: body, ref: 1.6 })
+    }
+    state.steps = p.steps
+    state.fall = 0
+  }
+  state.grounded = ground
+
+  // Drips somewhere in the hall, always a few metres away.
+  if (t > state.dripAt) {
+    state.dripAt = t + spec.dripEvery * (0.3 + random() * 1.4)
+    const a = random() * Math.PI * 2,
+      d = 4 + random() * 16
+    play(pick(bank.drip), {
+      at: [max(-6.5, min(7.8, p.x + cos(a) * d)), random() < 0.6 ? 0 : 0.5, p.s + sin(a) * d],
+      gain: dB(-16) * vary(0.5),
+      rate: vary(0.15),
+      wet: 1.2,
+    })
+  }
+
+  // Distant PA: a chime, then an announcement from a far speaker, never clear.
+  if (t > state.paAt) {
+    state.paAt = t + 60 + random() * 120
+    const at = [random() < 0.5 ? -6 : 7.5, 4, p.s + (random() < 0.5 ? -1 : 1) * (30 + random() * 25)]
+    const o = { at, ref: 3, filter: { type: 'bandpass', freq: 1100, q: 0.6 } }
+    play(pick(bank.chime), { ...o, gain: dB(-12), wet: 2 })
+    play(pick(bank.pa), { ...o, gain: dB(-12), wet: 2.5, delay: 2.4, filter: { type: 'bandpass', freq: 800, q: 0.9 } })
+  }
+
+  // Something very large, far below, moving.
+  if (t > state.groanAt) {
+    state.groanAt = t + 45 + random() * 60
+    play(pick(bank.groan), { bus: below, gain: dB(spec.deep + 10), rate: 0.35 + random() * 0.15, wet: 0, filter: { freq: 250 } })
+  }
+
+  // Floating toys knock and squeak as they rock.
+  if (t > state.knockAt) {
+    state.knockAt = t + 0.5 + random() * 1.5
+    const rock = max(wake(t), (p.stare - 5.1) / 0.9)
+    for (const b of room.blocks) {
+      if (!b.floating || b === ground) continue
+      const d = hypot(b.x - p.x, b.s - p.s)
+      if (d > 14 || random() > 0.25 + rock) continue
+      const set = b.type === 'rope' ? bank.creak : b.type === 'noodle' ? bank.knock : bank.squeak
+      const o = { at: [b.x, b.y, b.s], wet: 0.5, ref: 1.5 }
+      play(pick(set), { ...o, gain: dB(-22 + 10 * max(0, rock)) * vary(0.3), rate: vary(0.15) })
+      if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-26) * vary(0.3), rate: vary(0.1) })
+    }
+  }
+
+  // The slide at the end of the Lido.
+  if (p.ride && !state.ride) state.ride = loop('slide', { bus: body, gain: dB(-6), wet: 0.3 })
 }
