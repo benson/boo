@@ -955,5 +955,95 @@
     ],
     "glb": "52-door-to-daylight.glb",
     "triangles": 1543
+  },
+  {
+    "number": 53,
+    "slug": "sand-filter",
+    "name": "Sand filter",
+    "category": "Landmarks",
+    "size": [
+      2.249,
+      2.612,
+      3.48
+    ],
+    "role": "Pressure vessel with sight gauge and backwash valve. Follow the return mains between paired banks.",
+    "moves": false,
+    "renders": [
+      "53-sand-filter.png"
+    ],
+    "glb": "53-sand-filter.glb",
+    "triangles": 6254
+  },
+  {
+    "number": 54,
+    "slug": "drain-shaft-sector",
+    "name": "Drain shaft sector",
+    "category": "Landmarks",
+    "size": [
+      4.79,
+      3.405,
+      3.12
+    ],
+    "role": "One twentieth of a 30 m bore. Step down onto the pink nosing of the next cantilever.",
+    "moves": false,
+    "renders": [
+      "54-drain-shaft-sector.png"
+    ],
+    "glb": "54-drain-shaft-sector.glb",
+    "triangles": 1004
+  },
+  {
+    "number": 55,
+    "slug": "late-swimmer",
+    "name": "Late swimmer",
+    "category": "Landmarks",
+    "size": [
+      0.572,
+      0.39,
+      0.471
+    ],
+    "role": "Only the cap, brow and curled fingertips break the surface. Sinks when watched.",
+    "moves": false,
+    "renders": [
+      "55-late-swimmer.png"
+    ],
+    "glb": "55-late-swimmer.glb",
+    "triangles": 5080
+  },
+  {
+    "number": 56,
+    "slug": "circulation-pump",
+    "name": "Circulation pump",
+    "category": "Landmarks",
+    "size": [
+      2.8,
+      2.374,
+      2.736
+    ],
+    "role": "The slow flywheel sets the pace of the floating circuit.",
+    "moves": false,
+    "renders": [
+      "56-circulation-pump.png"
+    ],
+    "glb": "56-circulation-pump.glb",
+    "triangles": 5624
+  },
+  {
+    "number": 57,
+    "slug": "rinse-partition",
+    "name": "Rinse partition",
+    "category": "Landmarks",
+    "size": [
+      2.24,
+      0.899,
+      1.58
+    ],
+    "role": "Use the tiled divider between the tilting locker banks as a stable landing.",
+    "moves": false,
+    "renders": [
+      "57-rinse-partition.png"
+    ],
+    "glb": "57-rinse-partition.glb",
+    "triangles": 1488
   }
 ]
