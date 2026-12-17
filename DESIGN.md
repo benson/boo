@@ -65,29 +65,29 @@ The player has three verbs: move, jump, and keep balance. Everything else comes 
 
 ## The stare mechanic
 
-The shapes below only lurk, but staring down at the water for too long makes one rise and take the player. Looking away in time makes it sink back. There is no on-screen meter: the room itself is the warning.
+Looking down is safe until the player fixes their gaze on the creature. It drifts under the route, sometimes crossing the gap the player needs to judge. Jump quickly or look away and wait for it to pass. There is no on-screen meter.
 
-**What counts as staring.** Each frame, cast a 3×3 grid of rays from the camera across the centre 60% of the screen. The stare rate is the fraction of rays that hit water (0 to 1). A player looking at a platform with water around it builds stare slowly; a player looking straight into open water builds it at full speed. Looking at a mirror, a reflection, or the ceiling builds nothing.
+**What counts as staring.** The creature must be visible at the centre of the view through open water. A 5×5 sample measures its visible coverage across the central 30% of the screen. Depth haze reduces exposure. The head and eyes carry more weight than the body. Feet, platforms, open water without the creature and reflections build nothing.
 
-**The stare meter.** A hidden value from 0 to the room’s stare limit (in seconds). It rises by the stare rate each second and drains at 0.6 per second when the rate is zero. It keeps rising in mid-air.
+**The stare meter.** The hidden meter fills by up to one second per second of exposure, even in mid-air. The eye tracks the player. When it turns up toward them, exposure increases by 1.75×. Without exposure the meter drains by 0.25 seconds per second.
 
 **Warning stages**
 
 | Stage | Meter | What the player sees and hears |
 | --- | --- | --- |
 | Calm | 0–40% | Normal room. |
-| Approach | 40–85% | The dark creature becomes visible far below and rises steadily closer. Water colour and light stay unchanged. |
+| Approach | 40–85% | A huge dark shape rises steadily from far below, growing in view. Water colour and light stay unchanged. |
 | Silence | 65–85% | All ambient sound (drips, PA, hum) ducks to silence over 0.5 s. Only the player’s footsteps and breathing remain. |
-| Rising | 85–100% | The head rises directly below the player. Its jaws reach the surface at 100%. Platforms nearby start to rock. |
+| Rising | 85–100% | The dark mass fills the view just under the surface. Nearby platforms rock. Its jaws reach the surface at 100%. |
 | Attack | 100% | The water surface bulges up and closes over the player. Death, same fade as falling in. |
 
-As the meter drains, the creature sinks back into the depths and sound returns with a soft swell below the Silence threshold. Recovery is visible so the player learns the rule without a tutorial.
+As the meter drains, the creature sinks back out of sight and sound returns with a soft swell below the Silence threshold. Recovery is visible so the player learns the rule without a tutorial.
 
 **Stare limit by zone**
 
 | Zone | Stare limit | Notes |
 | --- | --- | --- |
-| 1. Lido | 6.0 s | Generous. Room 1-3 forces the first full warning sequence on a jump whose landing is below eye level. |
+| 1. Lido | 6.0 s | Room 1-3 can expose the player during the jump to a low landing. |
 | 2. Plant | 4.0 s | Wider gaps; mirrors appear in room 2-3. |
 | 3. Deep End | 2.5 s | Mirrored ceilings and lights from below are the main way to aim. |
 | Room 3-4 (final descent) | 1.5 s | The hardest stretch. |

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { player, tick, stare, platform } from '../src/game.js'
+import { player, tick, stare, platform, gazeRate } from '../src/game.js'
 
 const step = 1 / 120
 function route(n) {
@@ -89,12 +89,23 @@ test('Slide Tower – three chairs, ladder, slide and exit', () => {
   move(length)
   assert.ok(p.ride && p.y < -10)
 })
+test('only centred creature coverage counts, with extra danger under the eye', () => {
+  const samples = new Uint8Array(100).fill(255)
+  assert.equal(gazeRate(samples, false), 1)
+  assert.equal(gazeRate(samples, true), 1.75)
+  samples[48] = 0
+  assert.equal(gazeRate(samples, true), 0)
+  samples.fill(0)
+  samples[48] = 128
+  assert.ok(gazeRate(samples, false) > 0 && gazeRate(samples, false) < 0.04)
+})
+
 test('exposure accumulates proportionally, drains only at zero and attacks at six', () => {
   const p = player()
   stare(p, 1 / 3, 6)
   stare(p, 0, 1)
-  assert.equal(p.stare, 1.4)
-  stare(p, 1, 4.5)
+  assert.equal(p.stare, 1.75)
+  stare(p, 1, 4.2)
   assert.equal(p.death, 0)
   stare(p, 1, 0.11)
   assert.ok(p.death)

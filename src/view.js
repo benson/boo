@@ -1,8 +1,8 @@
-﻿import * as T from 'three'
+import * as T from 'three'
 import { renderOcean, submerged } from './ocean.js'
 import { poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
-import { clamp } from './game.js'
+import { clamp, gazeRate } from './game.js'
 
 export const renderer = new T.WebGLRenderer({ powerPreference: 'high-performance' })
 document.body.prepend(renderer.domElement)
@@ -105,6 +105,30 @@ export function resize(half, reflections) {
   reflect.value = reflections
 }
 
+// Reduce the resolved scene to 25 bytes of visible creature coverage.
+const probeTarget = new T.WebGLRenderTarget(5, 5, { depthBuffer: false })
+const samples = new Uint8Array(100)
+const probe = new T.Mesh(
+  quad.geometry,
+  new T.ShaderMaterial({
+    uniforms: { frame: { value: hdr.texture } },
+    vertexShader: quad.material.vertexShader,
+    fragmentShader: `
+ uniform sampler2D frame;
+ void main(){
+  vec2 uv=.5+(gl_FragCoord.xy-2.5)*.06;
+  gl_FragColor=vec4(1.-texture2D(frame,uv).a,0.,0.,1.);
+ }`,
+  }),
+)
+probe.frustumCulled = false
+function exposure(watching) {
+  renderer.setRenderTarget(probeTarget)
+  renderer.render(probe, camera)
+  renderer.readRenderTargetPixels(probeTarget, 0, 0, 5, 5, samples)
+  return gazeRate(samples, watching)
+}
+
 export function draw(p, room) {
   time.value = p.time + p.death
   attack.value = p.stare >= 6 ? Math.min(p.y + 2.2, p.death * 14) : 0
@@ -130,7 +154,7 @@ export function draw(p, room) {
     environments.set(room, rt.texture)
     scene.environment = rt.texture
   }
-  renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
+  const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
   puddles(renderer, scene, camera, size.value, reflect.value && !deep && p.y < 3.5)
   if (!deep && sub < 0.6) {
     renderer.setRenderTarget(refract)
@@ -143,6 +167,8 @@ export function draw(p, room) {
   renderer.setRenderTarget(hdr)
   renderer.render(scene, camera)
   scene.background = skyColor
+  const rate = !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18 ? exposure(watching) : 0
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
+  return rate
 }

@@ -1,4 +1,4 @@
-﻿import * as T from 'three'
+import * as T from 'three'
 import { loadCreature } from './ocean.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { prepareBath, activateBath, uniforms } from './turnstiles.js'
@@ -57,23 +57,6 @@ function marks(deaths) {
   tally.material.map.needsUpdate = true
 }
 
-const ray = new T.Raycaster(),
-  sample = new T.Vector2()
-export function exposure(room) {
-  let count = 0
-  for (const x of [-0.6, 0, 0.6])
-    for (const y of [-0.6, 0, 0.6]) {
-      ray.setFromCamera(sample.set(x, y), camera)
-      const dir = ray.ray.direction
-      if (dir.y >= 0) continue
-      ray.far = -camera.position.y / dir.y
-      const s = -camera.position.z - dir.z * ray.far
-      if (s < 0 || s > room.length || Math.abs(camera.position.x + dir.x * ray.far) > 9) continue
-      if (!ray.intersectObject(room.hall).length) count++
-    }
-  return count / 9
-}
-
 function makeRopes(source, hall, count) {
   const meshes = []
   if (!count) return meshes
@@ -103,17 +86,6 @@ export async function enter(n, deaths) {
         blocks.push(platform(o.userData, o.position.x, -o.position.z))
       }
     })
-    // Static bevels are skipped by gaze rays. Use the same footprints as
-    // collision, keeping the actual meshes for ropes and tilting toys.
-    const box = new T.BoxGeometry()
-    const hidden = new T.MeshBasicMaterial({ visible: false })
-    for (const b of blocks) {
-      if (b.floating) continue
-      const proxy = new T.Mesh(box, hidden)
-      proxy.position.set(b.x, b.top - 0.3, -b.s)
-      proxy.scale.set(b.w, 0.6, b.l)
-      hall.add(proxy)
-    }
     hall.userData.blocks = blocks
     hall.userData.ropes = makeRopes(
       templates.rope,

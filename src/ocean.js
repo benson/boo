@@ -1,4 +1,4 @@
-﻿import * as T from 'three'
+import * as T from 'three'
 
 // Metres. The halls sit alongside one another in a single ocean coordinate
 // system. Move the camera between their local origins, never tile the animal.
@@ -7,7 +7,24 @@ const ocean = new T.Scene()
 const clear = new T.Color()
 const sea = new T.Color(0.002, 0.023, 0.047)
 const eye = new T.PerspectiveCamera()
+const offset = new T.Matrix4()
 const target = new T.Vector3()
+// In the bind pose the right eye sits slightly forward of the cheek.
+const socket = new T.Vector3(5.43, 1.086, 2)
+const resting = new T.Vector3(0.9, 0.06, 0.44).normalize()
+const pupil = new T.Quaternion()
+const direction = new T.Vector3()
+export const toSculpt = { value: new T.Matrix4() }
+export function follow(model, viewer) {
+  toSculpt.value.copy(model.matrixWorld).invert()
+  direction.copy(viewer).applyMatrix4(toSculpt.value).sub(socket).normalize()
+  pupil.setFromUnitVectors(resting, direction)
+  const angle = pupil.angleTo(identity)
+  if (angle > 0.4) pupil.slerp(identity, 1 - 0.4 / angle)
+  const up = direction.clone().applyQuaternion(model.quaternion).y
+  return angle < 0.72 && up > 0.55
+}
+const identity = new T.Quaternion()
 const bend = { value: 0 }
 // Foremost vertex of the closed lip, in sculpt coordinates.
 const lip = new T.Vector3(0.3996, -0.01679, 6.51776)
@@ -40,6 +57,9 @@ export async function loadCreature(loader, focus, clock) {
       uniforms: {
         clock,
         bend,
+        pupil: { value: pupil },
+        socket: { value: socket },
+        ocular: { value: name === 'Eye' || name === 'Iris' },
         focus,
         dermis: { value: skin },
         albedo: { value: color },
@@ -47,9 +67,18 @@ export async function loadCreature(loader, focus, clock) {
       },
       vertexShader: `
       uniform float clock,bend;
+      uniform vec4 pupil;
+      uniform vec3 socket;
+      uniform bool ocular;
+      vec3 track(vec3 v){return v+2.*cross(pupil.xyz,cross(pupil.xyz,v)+pupil.w*v);}
       varying vec3 objectPoint, world, N;
       void main(){
         vec3 p=position;
+        vec3 axis=normal;
+        if(ocular && p.x>0.){
+          p=socket+track(p-socket);
+          axis=track(axis);
+        }
         // The pressure wave reaches the mantle and arms after the head.
         // Evaluate in bind space so crust, creases and suckers stay attached.
         float along=max(0.,-p.z);
@@ -64,7 +93,6 @@ export async function loadCreature(loader, focus, clock) {
         mat2 lift=mat2(cos(pitch),sin(pitch),-sin(pitch),cos(pitch));
         float lag=-along*.008;
         mat2 roll=mat2(cos(lag),sin(lag),-sin(lag),cos(lag));
-        vec3 axis=normal;
         p.yz=lift*p.yz;
         axis.yz=lift*axis.yz;
         p.xy=roll*p.xy;
@@ -116,11 +144,12 @@ export function swim(model, eyePosition, stare, phase) {
   const approach = slowStart * slowStart * (3 - 2 * slowStart)
   const tilt = 1.04 + 0.098 * Math.sin(0.049 * phase)
   const yaw = 1.05 + (phase * 2 * Math.PI) / turnPeriod
-  model.rotation.set(-Math.PI / 2 + tilt * (1 - approach), yaw, 0, 'YXZ')
+  const roll = (0.74 + 0.74 * Math.cos(phase * 0.115)) * (1 - approach)
+  model.rotation.set(-Math.PI / 2 + tilt * (1 - approach), yaw, roll, 'YXZ')
   model.position.set(
-    29 * Math.sin(phase * 0.036),
+    205 * Math.sin(phase * 0.028),
     -232 + 3 * Math.cos(phase * 0.104),
-    -36 + 26 * Math.sin(phase * 0.032),
+    -36 + 52 * Math.sin(phase * 0.032),
   )
   surfaceRotation.set(-Math.PI / 2, yaw, 0, 'YXZ')
   target.copy(lip).multiplyScalar(-metresPerUnit).applyEuler(surfaceRotation)
@@ -146,6 +175,10 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   if (p.ride && p.s > 41) eye.rotateX(-0.79)
   eye.updateProjectionMatrix()
   bend.value = swim(body, eye.position, p.stare, elapsed)
+  body.updateMatrixWorld()
+  const watching = follow(body, eye.position)
+  // The water shader uses the local hall coordinate system.
+  toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)
   renderer.setClearColor(sea, 1)
@@ -153,4 +186,5 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   renderer.setRenderTarget(hit)
   renderer.render(ocean, eye)
   renderer.setClearColor(clear, alpha)
+  return watching
 }
