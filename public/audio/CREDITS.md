@@ -5,12 +5,12 @@ Most are CC0 or public domain and need no credit; they are listed anyway so each
 
 | Recording | Author | Licence | Source |
 | --- | --- | --- | --- |
+| Song of Humpback Whales (below) | Spyrogumas | CC0 1.0 | https://commons.wikimedia.org/wiki/File:Humpbackwhale2.ogg |
 | Underwater Ambience.wav (below) | Tim_Verberne | CC0 1.0 | https://freesound.org/people/Tim_Verberne/sounds/482167/ |
 | Alaska humpback whale song (below) | NOAA PMEL Acoustics Program | Public domain (US Gov, NOAA PMEL) | https://www.pmel.noaa.gov/acoustics/whales/sounds/whalewav/akhumphi1x.wav |
-| "Bloop" (icequake, sped up) (below) | NOAA PMEL Acoustics Program | Public domain (US Gov, NOAA PMEL) | https://www.pmel.noaa.gov/acoustics/sounds/bloop.wav |
+| NE Pacific blue whale call (10x speed) (below) | NOAA PMEL Acoustics Program | Public domain (US Gov, NOAA PMEL) | https://www.pmel.noaa.gov/acoustics/whales/sounds/whalewav/nepblue24s10x.wav |
 | Volcanic harmonic tremor (16x speed) (below) | NOAA PMEL Acoustics Program | Public domain (US Gov, NOAA PMEL) | https://www.pmel.noaa.gov/acoustics/sounds/tremorx16.wav |
-| Humpback whale moo etc., Glacier Bay (below) | US National Park Service, Glacier Bay NP | Public domain (US Gov, NPS) | https://www.nps.gov/glba/learn/nature/upload/Humpback_whale_moo_etc_25Sep01-0840.mp3 |
-| Humpback whale whup call, Glacier Bay (below) | US National Park Service, Glacier Bay NP | Public domain (US Gov, NPS) | https://www.nps.gov/glba/learn/nature/upload/Humpback_whale_whup_24Oct00-131753.mp3 |
+| West Pacific blue whale call (10x speed) (below) | NOAA PMEL Acoustics Program | Public domain (US Gov, NOAA PMEL) | https://www.pmel.noaa.gov/acoustics/whales/sounds/whalewav/wblue26s10x.wav |
 | NERVOUS BREATHING.wav (breath) | ThatMisfit | CC0 1.0 | https://freesound.org/people/ThatMisfit/sounds/388773/ |
 | quiet respiration woman.wav (breath) | dynamique | CC0 1.0 | https://freesound.org/people/dynamique/sounds/554735/ |
 | Water_dripping_echoing.wav (drips) | deleted_user_2104797 | CC0 1.0 | https://freesound.org/people/deleted_user_2104797/sounds/166326/ |

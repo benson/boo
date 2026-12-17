@@ -2,7 +2,6 @@
 // played through Web Audio: HRTF panning for things in the room, a measured
 // impulse response for the hall, and separate buses so the stare system can
 // duck the world while the player's own body stays audible.
-import { wake } from './game.js'
 import { bank, rooms } from './sounds.js'
 
 const { random, min, max, hypot, sin, cos } = Math
@@ -239,7 +238,9 @@ function footstep(p, kind, weight = 1) {
   const at = [p.x + cos(p.yaw) * side, p.y + 0.02, p.s - sin(p.yaw) * side]
   const set = bank.steps[kind] || bank.steps.tile
   const o = { at, bus: body, ref: 1.6, wet: 0.35 }
-  play(pick(set), { ...o, gain: dB(1) * weight * vary(0.18), rate: vary(0.05) })
+  // Creeping (slow walk) lands softly: quieter and duller.
+  const soft = weight < 0.8 ? { type: 'lowpass', freq: 1800 + 4000 * weight } : undefined
+  play(pick(set), { ...o, gain: dB(1) * weight * vary(0.18), rate: vary(0.05), filter: soft })
   if (kind === 'wet' && random() < 0.5) play(pick(bank.steps.splash), { ...o, gain: dB(-18) * weight * vary(0.3), rate: vary(0.08) })
   if (kind === 'rope') play(pick(bank.creak), { ...o, gain: dB(-16) * vary(0.3), rate: vary(0.1) })
   if (kind === 'inflatable') play(pick(bank.squeak), { ...o, gain: dB(-16) * weight * vary(0.3), rate: vary(0.12) })
@@ -272,7 +273,7 @@ function die(p) {
   if (stared) {
     // The thing below takes you: a vast low groan, then the water closes over.
     play('roar', { bus: below, gain: dB(-3), wet: 0 })
-    play(pick(bank.groan), { bus: below, gain: dB(-6), rate: 0.5, wet: 0, filter: { freq: 500 } })
+    play(pick(bank.moan), { bus: below, gain: dB(-6), rate: 0.3, wet: 0, filter: { freq: 300 } })
   }
   const t = now + (stared ? 0.6 : 0.15)
   play(pick(bank.splash), { at: [p.x, 0, p.s + 0.4], gain: dB(-2), wet: 0.4, bus: body, delay: t - now - 0.15, ref: 2 })
@@ -304,21 +305,24 @@ export function sound(p, room) {
     return
   }
 
-  // Stare stages: silence ducks everything but the body; rising brings the
-  // thing below up under the player.
+  // Stare: the thing below starts rising at 2.4 (as drawn in ocean.js); at
+  // 3.9 the room goes silent; past 5.1 it is right under you.
   const silence = p.stare >= 3.9,
-    rising = p.stare >= 5.1
+    rising = p.stare >= 5.1,
+    approach = min(1, max(0, (p.stare - 2.4) / 3.6)) ** 3
   ride(world, silence ? dB(-36) : 1, now, silence ? 0.15 : 0.7)
-  const swell = wake(t) + (rising ? (p.stare - 5.1) / 0.9 : 0)
   if (state.deep) {
-    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (1 + 2.5 * swell), now, rising ? 0.3 : 1.5)
-    state.deep.src.playbackRate.setTargetAtTime(0.8 + 0.25 * min(1, swell), now, 1)
+    // Far below it cruises, so the rumble breathes on a slow, uneven cycle.
+    const cruise = 0.5 + 0.5 * sin(t * 0.09) * sin(t * 0.037 + 1)
+    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (0.6 + cruise + 5 * approach), now, rising ? 0.3 : 1.2)
+    state.deep.src.playbackRate.setTargetAtTime(0.8 + 0.3 * approach, now, 1)
   }
-  if (rising && !state.risen) {
+  if (p.stare >= 4.6 && !state.risen) {
     state.risen = true
-    play(pick(bank.groan), { bus: below, gain: dB(-8), rate: 0.4, wet: 0, filter: { freq: 350 } })
+    // Close now: a humpback call slowed to a low, searching groan.
+    play(pick(bank.groan), { bus: below, gain: dB(-14), rate: 0.45, wet: 0, filter: { freq: 700 } })
   }
-  if (!silence) state.risen = false
+  if (p.stare < 3) state.risen = false
 
   // Breathing: steady and quiet; fast and close once the room goes silent.
   if (state.breath) {
@@ -382,13 +386,14 @@ export function sound(p, room) {
   // Something very large, far below, moving.
   if (t > state.groanAt) {
     state.groanAt = t + 45 + random() * 60
-    play(pick(bank.groan), { bus: below, gain: dB(spec.deep + 10), rate: 0.35 + random() * 0.15, wet: 0, filter: { freq: 250 } })
+    // A blue whale's call, slowed back to its true pitch: felt more than heard.
+    play(pick(bank.moan), { bus: below, gain: dB(spec.deep + 14), rate: 0.25 + random() * 0.08, wet: 0, filter: { freq: 220 } })
   }
 
   // Floating toys knock and squeak as they rock.
   if (t > state.knockAt) {
     state.knockAt = t + 0.5 + random() * 1.5
-    const rock = max(wake(t), (p.stare - 5.1) / 0.9)
+    const rock = (p.stare - 5.1) / 0.9
     for (const b of room.blocks) {
       if (!b.floating || b === ground) continue
       const d = hypot(b.x - p.x, b.s - p.s)

@@ -4,7 +4,8 @@
 # prepares impulse responses (direct sound removed, since the engine plays
 # sources dry and sends them to the convolver).
 import sys, os, subprocess, glob, numpy as np, soundfile as sf
-from scipy.signal import butter, sosfiltfilt, resample_poly
+from scipy.signal import butter, sosfiltfilt, stft, istft
+from scipy.ndimage import uniform_filter
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 SR = 48000
@@ -61,6 +62,15 @@ def shots(x, count, maxlen=0.5, gap=0.3, below=45, pre=0.01, skip=()):
         s = max(0, start - int(pre * SR)); e = min(nxt - int(0.015 * SR), s + int(maxlen * SR))
         res.append(trim(x[s:e], below))
     return res
+
+def denoise(x, k=2.5, pct=30, nper=4096):
+    # Spectral gate: keep only what rises well above each bin's noise floor,
+    # which lifts whale calls out of hydrophone hiss and boat noise.
+    _, _, Z = stft(x, SR, nperseg=nper, noverlap=nper * 3 // 4)
+    mag = np.abs(Z)
+    floor = np.percentile(mag, pct, axis=1, keepdims=True)
+    gain = uniform_filter(np.clip((mag - k * floor) / (mag + 1e-12), 0, 1), size=(3, 5))
+    return istft(Z * gain, SR, nperseg=nper, noverlap=nper * 3 // 4)[1][:len(x)]
 
 def norm(x, peak=-3.0, rms=None):
     if rms is not None:
@@ -130,9 +140,23 @@ trem = filt(load('noaa_tremorx16', 0, None, 4.0), 'low', 200)  # quarter speed
 n = min(len(amb), len(trem), int(64 * SR))
 deep = norm(amb[:n], rms=-20) + 0.6 * norm(trem[:n], rms=-20)
 save('deep', norm(seamless(deep, n / SR - 4, 4), rms=-18))
-groans = [load('nps_glba_Humpback_whale_moo', 0, 8), load('nps_glba_Humpback_whale_whup', 0, 8), load('noaa_akhumphi1x', 0, 10)]
-bank('groan', [trim(filt(g, 'high', 30), 50, 1.0) for g in groans], peak=-3)
-save('roar', norm(trim(filt(load('noaa_bloop', 0, None, 2.0), 'low', 400), 50, 1.0), peak=-2))
+# Whale calls, denoised. Humpback calls are kept at real speed (the game slows
+# them further); blue whale calls come from NOAA's 10x sped-up files, which the
+# game plays at a quarter speed or less, back down near their true 15-40 Hz.
+def windows(x, spans, fade=0.3):
+    out = []
+    for a, b in spans:
+        c = x[int(a * SR):int(b * SR)].copy(); f = int(fade * SR)
+        c[:f] *= np.linspace(0, 1, f); c[-f:] *= np.linspace(1, 0, f)
+        out.append(c)
+    return out
+hump = filt(denoise(load('noaa_akhumphi1x')), 'band', [60, 2000])
+bank('groan', windows(hump, [(5.5, 9), (10, 13), (24.5, 28.5), (31, 35)]), peak=-3)
+nep = filt(denoise(load('noaa_nepblue24s10x')), 'low', 400)
+wbl = filt(denoise(load('noaa_wblue26s10x')), 'low', 400)
+bank('moan', windows(nep, [(0, 3.4), (6.0, 8.8)]) + windows(wbl, [(5.8, 8.4), (20.3, 23.6)]), peak=-3)
+# The attack: a loud stretch of humpback song, slowed an octave.
+save('roar', norm(trim(filt(denoise(load('commons_Humpbackwhale2', 0, None, 2.0)), 'band', [40, 1500])[: int(9 * SR)], 50, 1.5), peak=-2))
 
 # Toys, ropes, ladders --------------------------------------------------
 bank('creak', shots(filt(load('fs231438'), 'high', 80), 4, 1.0, gap=0.8, below=40), peak=-5)
@@ -146,20 +170,39 @@ bank('chime', [trim(filt(load('fs238428'), 'high', 200), 55, 0.5)], peak=-3)
 bank('pa', [trim(filt(load('fs159719', 12, 9), 'band', [250, 3500]), 60, 0.6), trim(filt(load('fs159719', 60, 9), 'band', [250, 3500]), 60, 0.6)], peak=-3)
 
 # Impulse responses -----------------------------------------------------
-def ir(name, pattern, length, damp=None):
+# Measured early reflections (first 80 ms of a real concrete space) joined to
+# a decaying-noise tail whose reverb time per band matches a tiled hall:
+# concrete garages lose their highs much faster than glazed tile and water.
+def tail(n, rts, seed):
+    rng = np.random.default_rng(seed); t = np.arange(n) / SR; y = np.zeros((n, 2))
+    edges = [(None, 250), (250, 1000), (1000, 4000), (4000, None)]
+    for (lo, hi), rt in zip(edges, rts):
+        noise = rng.standard_normal((n, 2))
+        kind, f = ('low', hi) if lo is None else ('high', lo) if hi is None else ('band', [lo, hi])
+        y += sosfiltfilt(butter(3, f, kind, fs=SR, output='sos'), noise, axis=0) * (10 ** (-3 * t / rt))[:, None]
+    return y
+
+def ir(name, pattern, rts, length):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', find(pattern), '-ar', str(SR), '-f', 'f32le', '-ac', '2', '-'], capture_output=True).stdout
     x = np.frombuffer(raw, np.float32).reshape(-1, 2).astype(np.float64)
     m = np.abs(x).sum(1); onset = int(np.argmax(m > m.max() * 0.3))
-    # Drop the direct sound (first 4 ms), keep early reflections and tail.
-    x = x[onset + int(0.004 * SR): onset + int(length * SR)]
-    if damp: x = sosfiltfilt(butter(1, damp, 'low', fs=SR, output='sos'), x, axis=0)
-    x[:int(0.003 * SR)] *= np.linspace(0, 1, int(0.003 * SR))[:, None]
-    f = int(0.3 * SR); x[-f:] *= np.linspace(1, 0, f)[:, None] ** 2
-    x /= np.sqrt((x ** 2).sum(0).mean())  # unit energy: equal loudness across rooms
-    sf.write(f'{tmp}/ir_{name}.wav', x.astype(np.float32), SR)
+    # Drop the direct sound (first 4 ms); the engine plays sources dry.
+    early = x[onset + int(0.004 * SR): onset + int(0.12 * SR)].copy()
+    n = int(length * SR)
+    y = tail(n, rts, len(name))
+    # Match the tail's level to the measured response around 60-100 ms.
+    a, b = int(0.056 * SR), int(0.096 * SR)
+    y *= np.sqrt((early[a:b] ** 2).mean() / (y[a:b] ** 2).mean())
+    fade = np.clip((np.arange(n) / SR - 0.05) / 0.04, 0, 1)[:, None]
+    out = y * fade
+    out[:len(early)] += early * (1 - fade[:len(early)])
+    out[:int(0.003 * SR)] *= np.linspace(0, 1, int(0.003 * SR))[:, None]
+    f = int(0.3 * SR); out[-f:] *= np.linspace(1, 0, f)[:, None] ** 2
+    out /= np.sqrt((out ** 2).sum(0).mean())
+    sf.write(f'{tmp}/ir_{name}.wav', out.astype(np.float32), SR)
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', f'{tmp}/ir_{name}.wav', '-c:a', 'aac', '-b:a', '160k', f'{OUT}/ir/{name}.m4a'], check=True)
-    print('ir', name, round(len(x) / SR, 2), 's peak', round(float(np.abs(x).max()), 3))
+    print('ir', name, round(len(out) / SR, 2), 's')
 
-ir('hall', 'fs732457', 4.0)
-ir('hall-long', 'fs843277', 4.4)
-ir('tower', 'fs732025', 3.7)
+ir('hall', 'fs732457', (2.8, 2.6, 2.1, 1.5), 4.2)
+ir('hall-long', 'fs843277', (3.4, 3.2, 2.5, 1.8), 5.0)
+ir('tower', 'fs732025', (3.0, 2.8, 2.2, 1.6), 4.5)
