@@ -70,6 +70,10 @@
           wait += step
           tick(p, blocks, n, length, keys, step)
           if (wait >= a) (wait = 0), i++
+        } else if (kind === 'ride') {
+          // Put the player at the top of the slide.
+          Object.assign(p, { ride: 0.001, s: 18, x: 0, y: 12.5, yaw: 0, pitch: -0.35 })
+          i++
         } else if (kind === 'fall') {
           p.x = a
           tick(p, [], n, length, keys, step)

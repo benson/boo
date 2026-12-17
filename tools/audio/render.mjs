@@ -13,6 +13,9 @@ const scenarios = {
     48,
   ],
   idle1: [[['wait', 60]], 60],
+  pa1: [[['wait', 100]], 100],
+  // Room 4: chairs, the ladder, then the slide down through the glass.
+  run4: [[['walk', 5.2], ['jump', 9.2, 0.65], ['jump', 13.2], ['jump', 17], ['wait', 1], ['ride'], ['wait', 20]], 32],
   // Room 2: along the lane ropes (creeping on them, jumping between).
   run2: [
     [['walk', 3.8, -0.36], ...[0, 1, 2, 3].flatMap((i) => [['creep', 9.37 + 10 * i, i % 2 ? 0.36 : -0.36], ['jump', 13.65 + 10 * i, i % 2 ? -0.36 : 0.36]]), ['wait', 3], ['fall', 3]],
