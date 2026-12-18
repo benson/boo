@@ -74,6 +74,10 @@ export function stare(p, rate, dt, room = 1) {
   const limit = room === 12 ? 17.5 : room >= 9 ? 18 : room >= 5 ? 18.5 : 19
   const previous = p.stare
   p.stare = clamp(previous + dt * (rate ? (Math.min(1.06, rate) * 6) / limit : -0.25), 0, 6)
+  // Start a single, real-time blink on recognition. Looking away
+  // shouldn't reverse a half-closed lid or retrigger it on a short glance.
+  if (previous < 3.8 && p.stare >= 3.8 && p.blinkAt == null) p.blinkAt = p.time
+  if (p.stare < 1.5) p.blinkAt = undefined
   // Exact critically damped step. A glance away changes the meter at
   // once, but the shelf and its pressure front carry on before reversing.
   const omega = 5

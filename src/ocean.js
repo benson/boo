@@ -54,17 +54,35 @@ export function dart(seconds) {
 function sinTremor(t) {
   return Math.sin(8.3 * t) + 0.45 * Math.sin(14.6 * t)
 }
-export function follow(model, viewer, dt = Infinity, time = 0) {
+// Suppress idle blinks as the eye resolves. The recognition blink has
+// its own clock, independent of the room's ambient animation phase.
+export function expression(time, stare, age) {
+  const attention = smooth(stare, 1.5, 3)
+  const closing = smooth(age, 0.04, 1.73) * (1 - smooth(age, 1.96, 3.93))
+  const glance = smooth(age, 3.45, 3.99) - smooth(age, 4.61, 5.23)
+  return {
+    lid: Math.max(closing, lidAt(time) * (1 - attention)),
+    shift: (1 - attention) * dart(time) + attention * (0.194 * glance + 0.002 * sinTremor(time)),
+    dilation: smooth(stare, 1, 3.8) * (0.3 + 0.7 * smooth(age, 2.98, 4.75)),
+  }
+}
+export function follow(
+  model,
+  viewer,
+  dt = Infinity,
+  time = 0,
+  { shift, lid } = expression(time, 0, 0),
+) {
   toSculpt.value.copy(model.matrixWorld).invert()
   direction.copy(viewer).applyMatrix4(toSculpt.value).normalize()
   const angle = resting.angleTo(direction)
-  direction.x += dart(time)
-  direction.y += 0.017 * Math.sin(0.8 * time) - 0.38 * dart(time)
+  direction.x += shift
+  direction.y += 0.017 * Math.sin(0.8 * time) - 0.38 * shift
   gaze.setFromUnitVectors(resting, direction.normalize())
   const swing = identity.angleTo(gaze)
   if (swing > 0.65) gaze.slerp(identity, 1 - 0.65 / swing)
   pupil.slerp(gaze, 1 - Math.exp(-dt * 11))
-  return angle < 0.7 && Math.abs(dart(time)) < 0.16 && lidAt(time) < 0.86
+  return angle < 0.7 && Math.abs(shift) < 0.16 && lid < 0.86
 }
 const hit = new T.WebGLRenderTarget(1, 1, {
   type: T.HalfFloatType,
@@ -222,14 +240,18 @@ export async function loadCreature(loader, focus, clock, swell) {
       uniform vec4 pupil;
       attribute float _rim;
       varying float seam;
-      varying vec3 world,N,objectPoint;
+      varying vec3 world,N,objectPoint,localView;
       void main(){
         vec3 p=position;
         seam=_rim;
         vec3 axis=normal;
+        localView=vec3(0.);
         if(ocular){
           p+=2.*cross(pupil.xyz,cross(pupil.xyz,p)+pupil.w*p);
           axis=normalize(p);
+          // Bring the incident ray into the rotating globe's rest frame.
+          vec3 observer=(cameraPosition-modelMatrix[3].xyz)*mat3(modelMatrix);
+          localView=observer+2.*cross(pupil.xyz,cross(pupil.xyz,observer)-pupil.w*observer)-position;
         }else if(lid){
           // Slide over the wet sphere, meeting along a shallow curved seam.
           float band=1.-smoothstep(.0,.94,_rim);
@@ -355,8 +377,9 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   // Leave the eye open for the few seconds the slide passes the socket.
   const eyeTime =
     room === 4 && p.ride ? p.ride + 14 : room === 13 ? p.door + 14 : room === 8 ? time + 5 : time
-  blink.value = lidAt(eyeTime)
-  reveal.value = Math.max(pass, smooth(p.stare, 1.2, 5))
+  const motion = expression(eyeTime, p.stare, p.blinkAt == null ? 0 : time - p.blinkAt)
+  blink.value = motion.lid
+  reveal.value = Math.max(pass * 0.42, motion.dilation)
   if (p.title) {
     anchor(body, 0, time, 9 + 9 * Math.sin(time * 0.077), 23, 54 + 5 * Math.cos(0.17 * time))
   }
@@ -378,7 +401,7 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
     eye.rotateX(0.35)
     eye.quaternion.multiply(camera.quaternion)
   }
-  const watching = follow(body, eye.position, delta, eyeTime)
+  const watching = follow(body, eye.position, delta, eyeTime, motion)
   // The water shader uses the local hall coordinate system.
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   const alpha = renderer.getClearAlpha()

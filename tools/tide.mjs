@@ -9,6 +9,17 @@ export async function tide({ n }) {
   const screen = renderer.domElement
   Object.assign(p, { phase: 0, x: 1.85, s: 35, pitch: -1.41, yaw: 0, crossing: 0 })
   const frames = [0, 4, 7, 9, 10, 11, 12, 13, 14, 14.8, 15.4, 16, 17, 18]
+  // Keep the same crop for each column so the lid travel, the gaze
+  // shift and the changing scale can be compared against the ropes.
+  const blink = document.createElement('canvas')
+  const samples = [12, 13, 13.8, 14.8, 16]
+  blink.width = samples.length * 500
+  blink.height = 444
+  const paint = blink.getContext('2d')
+  paint.fillStyle = '#071b20'
+  paint.fillRect(0, 0, blink.width, blink.height)
+  paint.fillStyle = '#d2f0e8'
+  paint.font = '21px monospace'
   function grab(name) {
     shots[name] = screen.toDataURL('image/webp', 0.967)
     levels.push(
@@ -19,6 +30,23 @@ export async function tide({ n }) {
   }
   for (let i = 0; i <= 60 * 24; i++) {
     const rate = render()
+    const col = samples.findIndex((t) => i === Math.round(t * 60))
+    if (col !== -1) {
+      const w = screen.width * 0.64,
+        h = w * 0.8
+      paint.drawImage(
+        screen,
+        (screen.width - w) * 0.5,
+        (screen.height - h) * 0.5,
+        w,
+        h,
+        500 * col,
+        0,
+        500,
+        400,
+      )
+      paint.fillText(samples[col].toFixed(1) + ' s', 500 * col + 20, 429)
+    }
     if (i === Math.round(frames[0] * 60))
       grab('approach-' + frames.shift().toFixed(1).padStart(4, '0') + 's')
     if (p.death) break
@@ -26,6 +54,7 @@ export async function tide({ n }) {
     window.check.advancePatrol(p, n, 1 / 60)
     waterStep()
   }
+  shots['blink-strip'] = blink.toDataURL('image/webp', 0.967)
   const duration = p.time
   grab('contact-' + duration.toFixed(1) + 's')
   if (!p.death || duration < 15 || duration > 20) throw Error(JSON.stringify(levels))
