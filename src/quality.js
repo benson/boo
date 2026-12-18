@@ -1,8 +1,8 @@
-// Keep the baked hall lighting. Only the moving shadows in the water
-// need to be integrated every frame. Scales are relative to CSS pixels.
+// Resolution changes spatial sampling only. The solver clock, gravity
+// and coupling coefficients are identical at every tier.
 export const tiers = {
   high: {
-    grid: 256,
+    grid: 448,
     scale: 1,
     samples: 4,
     shadows: 44,
@@ -12,7 +12,7 @@ export const tiers = {
     puddles: true,
   },
   balanced: {
-    grid: 176,
+    grid: 320,
     scale: 0.82,
     samples: 2,
     shadows: 30,
@@ -22,7 +22,7 @@ export const tiers = {
     puddles: false,
   },
   low: {
-    grid: 112,
+    grid: 192,
     scale: 0.65,
     samples: 0,
     shadows: 18,

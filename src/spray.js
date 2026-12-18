@@ -1,6 +1,6 @@
 import { incident, lighting } from './lighting.js'
 import * as T from 'three'
-import { field, sampleField, breaker } from './surface.js'
+import { field, sampleField } from './surface.js'
 
 // Each impact launches one expanding, perforated curtain and a fan of
 // ballistic droplets. The GPU evaluates their trajectories at display time.
@@ -8,6 +8,15 @@ const capacity = 64,
   groupSize = 12,
   drops = groupSize * 9
 const events = new Float32Array(capacity * 8)
+// Reconstruct the curtain between the very same ballistic trajectories
+// used for re-entry, without a separate animated sheet profile.
+const jets = new T.DataTexture(
+  new Float32Array(capacity * 9 * 4),
+  9,
+  capacity,
+  T.RGBAFormat,
+  T.FloatType,
+)
 const clock = { value: 0 }
 const resolution = { value: new T.Vector2() }
 const backdrop = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
@@ -37,9 +46,11 @@ const flight = `
   p.xz+=dir*(.064+t*spread);
   p.y+=height;
   #ifdef SHEET
-    float level=texture2D(heights,basinUV(p)).x;
-    if(waveRoom)level+=wavePool(seconds,-p.z);
-    p.y=mix(level-.025,p.y,f);
+    float level=elevation(basinUV(p));
+    if(p.y<level)alpha=0.;
+    p.y=mix(level-.008,p.y,f);
+  #else
+    if(p.y<elevation(basinUV(p)))alpha=0.;
   #endif
   point=p;
   vec4 mv=modelViewMatrix*vec4(p,1.);
@@ -76,13 +87,14 @@ function plume(sheet) {
     uniforms: {
       ...field,
       ...lighting,
-      waveRoom: { value: false },
+      jets: { value: jets },
       seconds: clock,
       resolution,
       behind: { value: backdrop.texture },
     },
     vertexShader:
-      (sheet ? '#define SHEET\n uniform bool waveRoom;\n' + sampleField + breaker : '') +
+      (sheet ? '#define SHEET\nuniform sampler2D jets;\n' : '') +
+      sampleField +
       'uniform vec2 resolution; attribute vec4 fan;\n' +
       common +
       (sheet
@@ -90,13 +102,20 @@ function plume(sheet) {
    v=uv;
    float u=uv.x;
    float f=uv.y;
-   float speed=(.85+3.12*power)*(.69+.09*sin(u*37.7+impulse.w)+.08*sin(u*69.115)+.14*rand(mod(round(u*112.),112.)));
-   u+=.012*sin(u*43.982+f*1.8);
-   v.x+=.034*impulse.w;
-   float spread=(.47+.95*power)*(.46+.39*f*f+.09*sin(u*31.416));
-   float a=radial?u*6.283:atan(axis.y,axis.x)+u*1.28-.64;
-   vec2 dir=vec2(cos(a),sin(a));
-   alpha=power*smoothstep(0.,.052,t*speed)*(1.-smoothstep(.55,1.,t*4.905/speed));
+   float k=u*(radial?9.:8.);
+   int i=int(k);
+   vec4 left=texelFetch(jets,ivec2(i%9,gl_InstanceID),0);
+   vec4 right=texelFetch(jets,ivec2((i+1)%9,gl_InstanceID),0);
+   vec4 before=texelFetch(jets,ivec2(radial?(i+8)%9:max(0,i-1),gl_InstanceID),0);
+   vec4 after=texelFetch(jets,ivec2(radial?(i+2)%9:min(8,i+2),gl_InstanceID),0);
+   // The coherent film is slower than the detached tips. A cubic
+   // B-spline across the fan avoids straight facets between droplets.
+   float b=fract(k),a=1.-b;
+   vec4 jet=(before*a*a*a+left*(4.-6.*b*b+3.*b*b*b)+right*(4.-6.*a*a+3.*a*a*a)+after*b*b*b)/6.;
+   float speed=jet.z*.74;
+   float spread=jet.w*(.55+.45*f*f);
+   vec2 dir=normalize(jet.xy);
+   alpha=power*smoothstep(0.,.052,t*speed)*(1.-smoothstep(.33,.88,t*4.905/speed));
   ` +
           flight +
           `}`
@@ -172,13 +191,15 @@ export function installSpray() {
       previous = sea
       slot = end = 0
     }
-    sheets.object.material.uniforms.waveRoom.value = sea.n === 10
     const time = sea.time
     if (sea.bursts.length) {
       for (const e of sea.bursts) {
         const k = slot++ % capacity
         events.set([e.x, e.h, -e.s, e.time, e.nx, -e.ns, e.strength, slot], k * 8)
         const row = events.subarray(k * 8, k * 8 + 8)
+        e.fan.forEach((jet, j) =>
+          jets.image.data.set([jet.dx, -jet.ds, jet.speed, jet.spread], (9 * k + j) * 4),
+        )
         for (let i = 0; i < drops; i++) {
           const index = k * drops + i
           const jet = e.fan[Math.floor(i / groupSize)]
@@ -187,6 +208,7 @@ export function installSpray() {
         }
         end = e.time + 1.25
       }
+      jets.needsUpdate = true
       fans.needsUpdate = true
       mist.array.needsUpdate = true
       sheets.array.needsUpdate = true

@@ -1,3 +1,4 @@
+import { field, sampleField } from './surface.js'
 import { renderSediment } from './sediment.js'
 import { lighting } from './lighting.js'
 import { asset, model } from './assets.js'
@@ -151,7 +152,7 @@ const overcast = new T.Color(1.48, 1.58, 1.5)
 const horizon = new T.Mesh(
   new T.PlaneGeometry(3200, 3200),
   new T.ShaderMaterial({
-    uniforms: { clock: { value: 0 }, reflectedView, reflection: aperture },
+    uniforms: { ...field, reflectedView, reflection: aperture },
     vertexShader: `
  varying vec3 world;
  void main(){
@@ -159,23 +160,21 @@ const horizon = new T.Mesh(
    gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
  }`,
     fragmentShader: `
+ ${sampleField}
  varying vec3 world;
- uniform float clock;
- uniform sampler2D swell,reflection;
+ uniform sampler2D reflection;
  uniform mat4 reflectedView;
  void main(){
    float d=length(cameraPosition-world);
    vec2 p=world.xz;
-   float t=clock*.32;
-   vec2 uv=p*vec2(.15,.76);
-   float a=texture2D(swell,uv*.47+vec2(.03,-.04)*t).r;
-   float b=texture2D(swell,uv.yx*.96+vec2(.05,.02)*t).r;
-   float ripple=(a-b)*1.6+sin(1.4*p.y+3.*a+t)*.065;
+   vec2 uv=clamp(vec2(.5+p.x/extent.y,-p.y/extent.z),.001,.999);
+   vec2 n=slope(uv);
+   float ripple=elevation(uv);
    vec3 sea=mix(vec3(.11,.29,.32),vec3(.53,.82,.85),smoothstep(.0,18.,d+ripple*8.));
    float glint=pow(max(0.,ripple),2.)*(1.-smoothstep(4.,100.,d));
    vec4 proj=reflectedView*vec4(world,1.);
    vec2 st=proj.xy/proj.w*.5+.5;
-   vec4 mirage=texture2D(reflection,st+vec2(a-.5,ripple)*vec2(.064,.083),1.5);
+   vec4 mirage=texture2D(reflection,st+n*vec2(.064,.083),1.5);
    sea=mix(sea+glint+vec3(.14,.18,.16)*ripple,vec3(1.48,1.58,1.5),smoothstep(24.,620.,d));
    float fresnel=pow(1.-clamp(1.7/d,0.,1.),5.);
    gl_FragColor=vec4(mix(sea,mirage.rgb,.58*fresnel*mirage.a),1.);
@@ -200,7 +199,7 @@ function drawAnimal(renderer, camera) {
   for (const { mesh, high } of levels) mesh.visible = high === useDetail
   renderer.render(ocean, camera)
 }
-export async function loadCreature(loader, focus, clock, swell) {
+export async function loadCreature(loader, clock) {
   const textures = new T.TextureLoader()
   const [far, skin] = await Promise.all([
     model(loader, 'leviathan.glb'),
@@ -228,7 +227,6 @@ export async function loadCreature(loader, focus, clock, swell) {
           daylight,
           pupil: { value: pupil },
           ocular: { value: name === 'Eye' },
-          focus,
           dermis,
         },
         vertexShader: `
@@ -278,7 +276,6 @@ export async function loadCreature(loader, focus, clock, swell) {
   }
   skin.wrapS = skin.wrapT = T.RepeatWrapping
   addLevel(far.scene, false)
-  horizon.material.uniforms.swell = swell
   ocean.add(body)
   // Keep the complete distance rig live if a refinement can't be loaded.
   return async () => {
@@ -327,6 +324,17 @@ export function passUnder(model, n, p) {
   return lift * free
 }
 export function swim(model, n, p) {
+  if (p.title) {
+    const t = p.time
+    anchor(model, 0, t, 9 + 9 * Math.sin(t * 0.077), 23, 54 + 5 * Math.cos(0.17 * t))
+    return 0
+  }
+  if (n === 13) {
+    const emergence = smooth(p.door, 1, 13)
+    model.rotation.set(-0.56, 0.1, -0.18 + 0.04 * Math.sin(p.time * 0.09), 'YXZ')
+    model.position.set(17 - 31 * emergence, -65 + 81 * emergence, -90)
+    return 0
+  }
   const pass = patrol(model, n, p)
   // A splash gives the animal a target. The chase is independent of
   // view orientation and both the solver and renderer see this transform.
@@ -382,7 +390,7 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   eye.position.z += origins[room][1]
   eye.updateProjectionMatrix()
   p.phase ??= elapsed - time
-  useDetail = hasClose && quality.grid > 112
+  useDetail = hasClose && quality.grid > 192
   const pass = swim(body, room, p)
   // Leave the eye open for the few seconds the slide passes the socket.
   const eyeTime =
@@ -390,16 +398,7 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   const motion = expression(eyeTime, p.stare, p.blinkAt == null ? 0 : time - p.blinkAt)
   blink.value = motion.lid
   reveal.value = Math.max(pass * 0.42, motion.dilation)
-  if (p.title) {
-    anchor(body, 0, time, 9 + 9 * Math.sin(time * 0.077), 23, 54 + 5 * Math.cos(0.17 * time))
-  }
   daylight.value = horizon.visible = room === 13
-  if (daylight.value) {
-    horizon.material.uniforms.clock.value = time
-    const emergence = smooth(p.door, 1, 13)
-    body.rotation.set(-0.56, 0.1, -0.18 + 0.04 * Math.sin(time * 0.09), 'YXZ')
-    body.position.set(17 - 31 * emergence, -65 + 81 * emergence, -90)
-  }
   body.updateMatrixWorld()
   const tunnel = room === 4 && p.ride && p.s >= 39
   if (tunnel) {

@@ -1,124 +1,242 @@
 import * as T from 'three'
-import { grid, dt, speed, maxSources } from './waves.js'
+import { grid, fluidStep, speed, maxSources } from './waves.js'
+import { section } from './boundaries.js'
 
-// RGBA16F = elevation, vertical velocity, aeration, high-water mark.
-// Sampling the centre of each cell gives a zero normal derivative at
-// closed walls (including the circular shaft). Portal mouths are sponges.
-const update = new T.ShaderMaterial({
-  depthTest: false,
-  depthWrite: false,
-  uniforms: {
-    state: { value: null },
-    transport: { value: null },
-    extent: { value: new T.Vector3() },
-    roundShaft: { value: false },
-    stepSize: { value: new T.Vector2() },
-    count: { value: 0 },
-    sources: { value: new Float32Array(maxSources * 4) },
-  },
-  vertexShader: `varying vec2 st;
- void main(){st=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-  fragmentShader: `
- varying vec2 st;
- uniform sampler2D state, transport;
- // Horizontal velocity (m/s), and the displacement of material coordinates.
- layout(location=1) out vec4 flow;
- uniform vec3 extent;
- uniform vec2 stepSize;
- uniform bool roundShaft;
- uniform vec4 sources[${maxSources}];
- uniform int count;
- const float dt=${dt};
- bool outside(vec2 p){return roundShaft && distance(p,vec2(0.,16.))>=15.;}
- float neighbor(vec2 uv, float h){
-   return outside(uv*extent.yz+vec2(extent.x,0.))?h:texture2D(state,uv).x;
+// Linear shallow water, staggered grid. Each pixel owns its east and
+// south face velocities. Reconstruct the other two with the same face
+// equation, so the volume leaving one cell exactly enters its neighbour.
+// A 60 Hz gameplay tick contains two symplectic 120 Hz fluid steps.
+const vertexShader = 'varying vec2 st;void main(){st=uv;gl_Position=vec4(position.xy,0.,1.);}'
+function pass(uniforms, fragmentShader) {
+  const mesh = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms,
+      vertexShader,
+      fragmentShader,
+    }),
+  )
+  mesh.frustumCulled = false
+  return mesh
+}
+const u = {
+  state: { value: null },
+  transport: { value: null },
+  detail: { value: null },
+  mask: { value: null },
+  extent: { value: new T.Vector3() },
+  stepSize: { value: new T.Vector2() },
+  count: { value: 0 },
+  sources: { value: new Float32Array(maxSources * 4) },
+  first: { value: false },
+  waveRoom: { value: false },
+  clock: { value: 0 },
+  volume: { value: Array.from({ length: 4 }, () => new T.Vector4()) },
+}
+const quad = pass(
+  u,
+  `
+varying vec2 st;
+uniform sampler2D state,transport,detail,mask;
+uniform vec3 extent;
+uniform vec2 stepSize;
+uniform int count;
+uniform bool first,waveRoom;
+uniform float clock;
+uniform vec4 sources[${maxSources}],volume[4];
+layout(location=1) out vec4 flow;
+layout(location=2) out vec4 aux;
+const float dt=${fluidStep},g=9.81,D=${(speed * speed) / 9.81};
+vec4 wall(ivec2 c){
+ if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,textureSize(mask,0))))return vec4(1.,0.,0.,0.);
+ vec4 m=texelFetch(mask,c,0);
+ return m.r==0.?vec4(0.):vec4(m.r,(round(255.*m.gba)-128.)/vec3(40.,40.,64.));
+}
+float face(float old,float diff,float spacing,vec2 a,vec2 b){
+ float stopped=max(a.x,b.x);
+ float boundary=a.x>b.x?a.y:b.y;
+ float free=old*exp(-.78*dt)-g*dt*diff/spacing;
+ return mix(clamp(free,-3.6,3.6),boundary,stopped);
+}
+float displaced(vec4 shape,vec2 p){
+ vec2 d=p-shape.xy;
+ return shape.w*exp(-dot(d,d)*shape.z);
+}
+// A moving pressure load in the wave machine, one pass every 8 s.
+// Apply momentum, never overwrite elevations or normals.
+float paddle(vec2 p){
+ float a=mod(clock+p.y/8.+4.,8.)-4.;
+ return (.5+.28*clamp((p.y-33.)/5.,0.,1.))*smoothstep(3.,6.,p.y)*smoothstep(0.,3.,43.-p.y)*exp(-1.35*a*a);
+}
+void main(){
+ ivec2 c=ivec2(gl_FragCoord.xy),X=ivec2(1,0),Y=X.yx;
+ vec2 p=vec2(extent.x,0.)+st*extent.yz;
+ vec4 m=wall(c),r=wall(c+X),l=wall(c-X),t=wall(c+Y),b=wall(c-Y);
+ vec4 prev=texelFetch(state,c,0), last=texelFetch(detail,c,0);
+ vec2 pixel=stepSize/extent.yz;
+ vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
+ vec4 h4=vec4(texture2D(state,st+dx).r,texture2D(state,st-dx).r,
+              texture2D(state,st+dy).r,texture2D(state,st-dy).r);
+ vec4 solid=vec4(r.x,l.x,t.x,b.x);
+ if(m.x>.999){
+   // Extend the free surface one cell inside solids for mesh interpolation
+   // and wall wetting. No flux crosses these ghost cells.
+   vec4 weights=1.-solid;
+   float h=dot(weights,h4)/max(.001,dot(weights,vec4(1.)));
+   gl_FragColor=vec4(h,0.,0.,max(h,prev.w*exp(-dt*.97)-dt*.012));
+   flow=vec4(0.);aux=vec4(0.);return;
  }
- void main(){
-  vec2 p=vec2(extent.x,0.)+st*extent.yz;
-  if(outside(p)){flow=vec4(0.);gl_FragColor=vec4(0.);return;}
-  vec2 pixel=stepSize/extent.yz;
-  vec4 prev=texture2D(state,st);
-  vec2 ex=vec2(pixel.x,0.),ey=vec2(0.,pixel.y);
-  vec2 east=vec2(neighbor(st+ex,prev.x),neighbor(st+ey,prev.x));
-  vec2 west=vec2(neighbor(st-ex,prev.x),neighbor(st-ey,prev.x));
-  vec2 pair=east+west;
-  vec2 gradient=(east-west)/ (2.*stepSize);
-  float lap=dot(pair-2.*prev.x,1./(stepSize*stepSize));
-  float v=prev.y+dt*(${speed * speed}*lap-prev.x*(3.+70.*prev.x*prev.x));
-  for(int i=0;i<count;i++){
-    vec4 q=sources[i];
-    vec2 d=p-q.xy;
-    float r=dot(d,d)*q.z;
-    if(r<7.) v+=q.w*(1.-r)*exp(-r);
-  }
-  float mouth=abs(p.x)<2.?max(0.,1.-min(p.y,extent.z-p.y)*.5):0.;
-  v*=exp(-dt*(1.35+32.*mouth*mouth));
-  float h=clamp(prev.x+v*dt,-.49,.93);
-  // Semi-Lagrangian transport. Accelerate downhill, backtrace in metres
-  // and relax the UV displacement as old bubbles drain out.
-  vec2 drift=texture2D(transport,st).xy;
-  vec4 upstream=texture2D(transport,st-dt*drift/extent.yz);
-  vec2 velocity=upstream.xy*.966-dt*9.81*gradient;
-  velocity/=max(1.,length(velocity)/2.6);
-  vec2 back=st-dt*velocity/extent.yz;
-  flow=vec4(velocity,(texture2D(transport,back).zw+dt*velocity)*.985);
-  float compression=smoothstep(1.3,6.,-lap);
-  float breaking=compression*smoothstep(.24,1.28,abs(v)+.64*length(gradient));
-  // A narrow ribbon of entrained air marks the shoulder where a
-  // steep front is still moving up. Backtracing stretches its wake.
-  float ribbon=smoothstep(.14,.42,length(gradient))*smoothstep(.04,1.,v)
-               *smoothstep(.02,.15,h)*.56;
-  float foam=max(texture2D(state,back).z*.976,max(ribbon,breaking));
-  // Converted vertical kinetic head. A film loses height under gravity
-  // long after the crest has receded.
-  float wet=max(max(0.,prev.w-dt*(.13+.72*prev.w)),max(0.,h+.045*pow(max(v,0.),2.)));
-  gl_FragColor=vec4(h,v,foam,wet);
- }`,
-})
-const quad = new T.Mesh(new T.PlaneGeometry(2, 2), update)
-quad.frustumCulled = false
-const eye = new T.Camera()
-const targets = [0, 1].map(
-  () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, count: 2, depthBuffer: false }),
+ vec4 old=texelFetch(transport,c,0);
+ vec2 pos=vec2(face(old.x,h4.x-prev.x,stepSize.x,m.xy,r.xy),
+               face(old.y,h4.z-prev.x,stepSize.y,m.xz,t.xz));
+ vec2 neg=vec2(face(texture2D(transport,st-dx).x,prev.x-h4.y,stepSize.x,l.xy,m.xy),
+               face(texture2D(transport,st-dy).y,prev.x-h4.w,stepSize.y,b.xz,m.xz));
+ vec2 speed=.5*(pos+neg);
+ float div=dot(pos-neg,1./stepSize);
+ float impulse=last.x*exp(-dt*6.);
+ if(first)for(int i=0;i<count;i++){
+   vec4 q=sources[i];
+   vec2 d=p-q.xy;float a=dot(d,d)*q.z;
+   if(a<8.)impulse+=q.w*(1.-a)*exp(-a);
+ }
+ float swept=displaced(volume[0],p)-displaced(volume[1],p)+displaced(volume[2],p)-displaced(volume[3],p);
+ float v=-D*div+impulse+m.x*m.w;
+ if(waveRoom)v+=7.*(paddle(p)-prev.x);
+ float mouth=(1.-smoothstep(1.6,2.,abs(p.x)))*max(0.,1.-min(p.y,extent.z-p.y)*.5);
+ float loss=exp(-dt*(.23+32.*mouth*mouth));
+ float h=clamp((prev.x+dt*v+.5*swept)*loss,-.49,.93);
+ v=(h-prev.x)/dt;
+ vec2 upstream=st-dt*speed/extent.yz;
+ flow=vec4(pos*loss,(texture2D(transport,upstream).zw+dt*speed)*exp(-dt*.65));
+ // Dynamic contact angle relaxation, limited by water's capillary
+ // length sqrt(sigma/rho/g). No deformation in a still, level bath.
+ float contact=max(max(r.x,l.x),max(t.x,b.x));
+ float head=contact*max(0.,v+.25*length(speed));
+ float climb=mix(last.y,.00271*min(1.,head*3.),1.-exp(-dt*22.));
+ // Short gravity-capillary mode driven by vertical acceleration. Advect
+ // material height, propagate it at the grid's resolvable wavelength.
+ vec4 z=vec4(texture2D(detail,st+dx).z,texture2D(detail,st-dx).z,
+             texture2D(detail,st+dy).z,texture2D(detail,st-dy).z);
+ float lap=dot((z-last.z)*(1.-solid),1./(stepSize.xxyy*stepSize.xxyy));
+ float k=1.57/min(stepSize.x,stepSize.y);
+ float az=(last.w+dt*lap*(g/k+.000072*k)+.026*(v-prev.y))*exp(-dt*6.);
+ float bump=clamp(texture2D(detail,upstream).z+dt*az,-.004,.004);
+ aux=vec4(impulse,climb,bump,az);
+ float compression=smoothstep(.55,4.,-div);
+ float breaking=smoothstep(.34,1.62,abs(v))*(compression+.25*contact);
+ float impact=smoothstep(1.4,6.,abs(impulse));
+ float foam=texture2D(state,upstream).z*exp(-dt*1.47);
+ foam+=dt*(1.-foam)*(12.*breaking+8.*impact);
+ float wet=max(h+climb+bump,max(0.,prev.w*exp(-dt*.97)-dt*.012));
+ gl_FragColor=vec4(h,v,foam,wet);
+}`,
 )
-let current, resolution
+
+const targets = [0, 1].map(
+  () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, count: 3, depthBuffer: false }),
+)
+const eye = new T.Camera()
 export const field = {
   heights: { value: null },
   currents: { value: null },
-  extent: update.uniforms.extent,
-  stepSize: update.uniforms.stepSize,
+  capillary: { value: null },
+  extent: u.extent,
+  stepSize: u.stepSize,
 }
-// The authored Wave Pool breaker also sets the bottom of the spray sheet.
-export const breaker = `
- float wavePool(float t,float s){
-    float amp=.5+.28*clamp((s-33.)/5.,0.,1.);
-    float envelope=clamp((s-3.)/3.,0.,1.)*clamp((43.-s)/3.,0.,1.);
-    return amp*envelope*pow(max(0.,cos((t+s/8.)*.78539816)),4.);
- }
-`
 export const sampleField = `
- uniform sampler2D heights;
+ uniform sampler2D heights, capillary;
  uniform vec3 extent;
  uniform vec2 stepSize;
  vec2 basinUV(vec3 p){return (vec2(p.x,-p.z)-vec2(extent.x,0.))/extent.yz;}
+ float elevation(vec2 uv){
+   vec2 cap=texture2D(capillary,uv).yz;
+   return texture2D(heights,uv).r+cap.x+cap.y;
+ }
  vec2 slope(vec2 st){
    vec2 d=stepSize/extent.yz;
-   return vec2(texture2D(heights,st-vec2(d.x,0.)).r-texture2D(heights,st+vec2(d.x,0.)).r,
-               texture2D(heights,st+vec2(0.,d.y)).r-texture2D(heights,st-vec2(0.,d.y)).r)/(.00001+2.*stepSize);
+   return vec2(elevation(st-vec2(d.x,0.))-elevation(st+vec2(d.x,0.)),
+               elevation(st+vec2(0.,d.y))-elevation(st-vec2(0.,d.y)))/(2.*stepSize);
  }
 `
+
+// One small readback per rendered frame. Rigs and the swimmer consume
+// filtered GPU samples, never a second water solve. Preserve peak impact
+// speed and boundary direction separately from the hull averages.
+const samples = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
+const gather = pass(
+  u,
+  `
+varying vec2 st;
+uniform sampler2D state,mask;
+uniform vec2 spacing;
+void main(){
+ vec2 sum=vec2(0.);
+ vec2 unit=1./vec2(textureSize(state,0));
+ float peak=0.,angle=0.;
+ for(int j=0;j<4;j++)for(int i=0;i<4;i++){
+   vec2 uv=st+(vec2(i,j)-1.5)*spacing*.25;
+   vec4 q=texture2D(state,uv);
+   sum+=q.xy;
+   if(q.y>max(.34,peak)){
+     vec2 d=unit*1.75;
+     vec2 normal=vec2(texture2D(mask,uv-vec2(d.x,0.)).r-texture2D(mask,uv+vec2(d.x,0.)).r,
+                    texture2D(mask,uv-vec2(0.,d.y)).r-texture2D(mask,uv+vec2(0.,d.y)).r);
+     normal+=step(uv,d)-step(1.-uv,d);
+     if(length(normal)>.18||q.z>.26){
+       peak=q.y;angle=length(normal)>.18?atan(normal.y,normal.x):5.;
+     }
+   }
+ }
+ gl_FragColor=vec4(sum/16.,peak,angle);
+}`,
+)
+u.spacing = { value: new T.Vector2() }
+let current, resolution, raster, buffer
+function feedback(renderer, sea) {
+  u.state.value = targets[0].texture
+  renderer.setRenderTarget(samples)
+  renderer.render(gather, eye)
+  renderer.readRenderTargetPixels(samples, 0, 0, sea.nx, sea.ns, buffer)
+  const half = T.DataUtils.fromHalfFloat
+  for (let i = 0; i < sea.h.length; i++) {
+    sea.h[i] = half(buffer[4 * i])
+    sea.v[i] = half(buffer[4 * i + 1])
+    const peak = half(buffer[4 * i + 2])
+    if (peak > 0.42) {
+      const x = sea.d.left + ((i % sea.nx) + 0.5) * sea.dx,
+        s = (Math.floor(i / sea.nx) + 0.5) * sea.ds,
+        a = half(buffer[4 * i + 3])
+      sea.splash(
+        x,
+        s,
+        sea.h[i] + 0.014,
+        Math.min(3.3, peak),
+        a > 4 ? 0 : Math.cos(a),
+        a > 4 ? 0 : Math.sin(a),
+      )
+    }
+  }
+}
 export function surface(renderer, sea, tier) {
-  const u = update.uniforms
   if (current !== sea || resolution !== tier.grid) {
-    const { left, right, length, round } = sea.d
-    resolution = tier.grid
+    const { left, right, length } = sea.d
     current = sea
-    const { nx, ns, dx, ds } = grid(sea.d, resolution)
+    resolution = tier.grid
+    const size = grid(sea.d, resolution)
+    const { nx, ns, dx, ds } = size
+    raster = section(sea, size)
+    u.mask.value?.dispose()
+    u.mask.value = new T.DataTexture(raster.data, nx, ns)
     u.extent.value.set(left, right - left, length)
     u.stepSize.value.set(dx, ds)
-    u.roundShaft.value = round
+    u.waveRoom.value = sea.n === 10
+    u.spacing.value.set(1 / sea.nx, 1 / sea.ns)
+    samples.setSize(sea.nx, sea.ns)
+    buffer = new Uint16Array(sea.h.length * 4)
     renderer.setRenderTarget(null)
-    for (const t of targets) t.setSize(nx, ns)
+    for (const rt of targets) rt.setSize(nx, ns)
     const color = renderer.getClearColor(new T.Color()),
       alpha = renderer.getClearAlpha()
     renderer.setClearColor(0, 0)
@@ -126,17 +244,29 @@ export function surface(renderer, sea, tier) {
     renderer.clear()
     renderer.setClearColor(color, alpha)
   }
-  for (const impulses of sea.frames) {
-    u.state.value = targets[0].texture
-    u.transport.value = targets[0].textures[1]
-    u.count.value = impulses.length / 4
-    u.sources.value.set(impulses)
-    renderer.setRenderTarget(targets[1])
-    renderer.render(quad, eye)
-    targets.reverse()
+  if (sea.frames.length) {
+    raster.update(sea.frames.length)
+    u.mask.value.needsUpdate = true
+    for (const frame of sea.frames) {
+      u.clock.value = frame.time
+      u.count.value = frame.inputs.length / 4
+      u.sources.value.set(frame.inputs)
+      for (let i = 0; i < 4; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
+      for (const first of [true, false]) {
+        u.first.value = first
+        u.state.value = targets[0].texture
+        u.transport.value = targets[0].textures[1]
+        u.detail.value = targets[0].textures[2]
+        renderer.setRenderTarget(targets[1])
+        renderer.render(quad, eye)
+        targets.reverse()
+      }
+    }
+    feedback(renderer, sea)
+    sea.frames.length = 0
   }
-  sea.frames.length = 0
   field.heights.value = targets[0].texture
   field.currents.value = targets[0].textures[1]
+  field.capillary.value = targets[0].textures[2]
   renderer.setRenderTarget(null)
 }

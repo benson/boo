@@ -56,6 +56,10 @@ function render(state = p) {
 function opening() {
   if (room.n !== 1) return render()
   const t = title.time
+  const water = basinFor(title, 1, room.length, [])
+  water.access = room.access
+  water.stream = true
+  while (t >= water.time + 1 / 60) solve(title, [], 1, room.length, () => 0)
   title.x = -2.1 + 0.58 * Math.sin(0.091 * t)
   title.y = 1.7 + 0.13 * Math.sin(0.14 * t)
   title.s = 5.6 + 1.2 * Math.sin(0.087 * t)

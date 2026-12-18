@@ -1,7 +1,6 @@
 import { illuminate, lighting, incident } from './lighting.js'
-import { surface, sampleField, breaker } from './surface.js'
+import { surface, sampleField, field } from './surface.js'
 import { sediment } from './sediment.js'
-import { crest } from './game.js'
 import { transport } from './hide.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
@@ -53,15 +52,13 @@ Object.assign(mat.uniforms, {
 })
 mat.vertexShader =
   sampleField +
-  breaker +
   `
 uniform float roomTime;
 uniform int hallId;
 varying vec3 wp;
 void main(){
   wp=(modelMatrix*vec4(position,1.)).xyz;
-  if(hallId==10)wp.y+=wavePool(roomTime,-wp.z);
-  wp.y+=texture2D(heights,basinUV(wp)).r;
+  wp.y+=elevation(basinUV(wp));
   gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
 }`
 water.material = poolMaterial(mat)
@@ -72,11 +69,11 @@ const quad = new T.Mesh(
     uniforms: {
       time,
       ...lighting,
+      ...field,
       cameraWorld: { value: camera.matrixWorld },
       unproject: { value: camera.projectionMatrixInverse },
       frame: { value: hdr.texture },
       submerged,
-      waves: uniforms.waveA,
       toneMappingExposure: { value: 0.46 },
       immersion: { value: 2 },
       sediment,
@@ -90,11 +87,12 @@ const quad = new T.Mesh(
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
     #include <tonemapping_pars_fragment>
-    uniform sampler2D frame,submerged,waves,sediment,roomDepth;
+    uniform sampler2D frame,submerged,sediment,roomDepth;
     uniform float immersion;
     uniform float time,fade,sub,white,pressure;
     uniform mat4 cameraWorld,unproject;
     ${incident}
+    ${sampleField}
     uniform vec2 size;
     ${smoothSampling}
     ${transport}
@@ -116,8 +114,8 @@ const quad = new T.Mesh(
       if(immersion<.08){
         vec3 local=normalize((unproject*vec4(uv*2.-1.,1.,1.)).xyz);
         vec3 dir=mat3(cameraWorld)*local;
-        float ripple=texture2D(waves,dir.xz*.93+vec2(.043,.073)*time).r-.5;
-        float edge=-immersion-.074*dir.y+.006*ripple;
+        vec3 lens=cameraWorld[3].xyz+.074*dir;
+        float edge=elevation(basinUV(lens))-lens.y;
         if(edge>-.012){
           vec4 hit=textureLod(submerged,uv,0.);
           float solid=.035/(1.-texture2D(roomDepth,uv).r*.9999)/max(.01,-local.z);
@@ -137,7 +135,6 @@ const quad = new T.Mesh(
           sea+=vec3(.001,.006,.008)*beams+vec3(.35,.73,.81)*texture2D(sediment,uv).r;
           sea=mix(sea,col*.59+vec3(.006,.063,.074),sky);
           col=mix(col,sea,smoothstep(-.012,.012,edge));
-          col+=vec3(.083,.145,.16)*exp(-abs(edge)*1300.);
         }
       }
       // Roll off broad pools of light, retaining detail in the toe.
@@ -146,9 +143,10 @@ const quad = new T.Mesh(
       // Cover the lens before it passes the underside of the deck. Keep
       // the same moving ocean behind the meniscus all the way down.
       if(sub>0.){
-        vec2 drift=texture2D(waves,uv*.61-vec2(.04,.31)*time).rg-.5;
-        float edge=sub*1.65-.32-uv.y+.1*sin(uv.x*8.+time*4.)+.27*drift.x;
-        float depth=clamp(edge,0.,1.);
+        vec3 ray=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
+        vec3 atLens=cameraWorld[3].xyz+.15*ray;
+        vec2 drift=slope(basinUV(atLens));
+        float depth=sub;
         vec4 hit=smoothLod(submerged,uv+.1*drift,2.+2.*depth);
         vec3 below=throughWater(hit.rgb,600.-hit.a);
         vec3 dir=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
@@ -158,8 +156,7 @@ const quad = new T.Mesh(
           shaft+=incidentAt(at).a*.073;
         }
         vec3 water=vec3(.003,.062,.102)*(.28+shaft)+below*.62;
-        water+=vec3(.16,.48,.54)*exp(-24.*abs(edge));
-        col=mix(col,water,smoothstep(-.11,.05,edge));
+        col=mix(col,water,sub);
       }
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(mix(mix(col,vec3(.001,.008,.014),fade),vec3(1.),white),1.);
@@ -221,13 +218,15 @@ export function draw(p, room) {
   quad.material.uniforms.pressure.value = p.death ? 0 : p.stare / 6
   const sea = p.sea ?? titleSurface
   surface(renderer, sea, quality)
+  if (water.geometry.userData.grid !== quality.grid) {
+    water.geometry.dispose()
+    water.geometry = new T.PlaneGeometry(18, 110, quality.grid, quality.grid * 2)
+    water.geometry.userData.grid = quality.grid
+  }
   const sub = T.MathUtils.smoothstep(p.death, 0.055, 0.35)
   quad.material.uniforms.sub.value = sub
   quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, 0.35, 1.04)
-  const immersion =
-    p.swimming || p.escape
-      ? camera.position.y - sea.sample(p.x, p.s) - (room === 10 ? crest(p.time, p.s) : 0)
-      : 2
+  const immersion = p.swimming || p.escape ? camera.position.y - sea.sample(p.x, p.s) : 2
   quad.material.uniforms.immersion.value = immersion
   const deep = room === 4 && p.ride && p.s > 41
   const descent = room === 4 && p.ride ? T.MathUtils.smoothstep(p.s, 36, 48) : 0

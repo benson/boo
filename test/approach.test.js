@@ -88,11 +88,11 @@ test('walk away from a rising eye without dragging the body or the pressure fron
       last = point
       basin.count = 0
       basin.displace(point)
-      // The primary impulse must sit directly over the world-space pole.
-      if (basin.count) {
+      // The displaced volume must sit directly over the world-space pole.
+      if (basin.volumes[3]) {
         loaded = true
-        assert.ok(Math.abs(basin.inputs[0] - fixed.x) < 1e-5)
-        assert.ok(Math.abs(basin.inputs[1] - fixed.s) < 1e-5)
+        assert.ok(Math.abs(basin.volumes[0] - fixed.x) < 1e-5)
+        assert.ok(Math.abs(basin.volumes[1] - fixed.s) < 1e-5)
       }
     }
     assert.ok(loaded)

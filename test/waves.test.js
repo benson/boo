@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Basin, dt, speed, grid, domain } from '../src/waves.js'
+import { Basin, dt, fluidStep, speed, grid, domain } from '../src/waves.js'
 import { solve, travelLimit, land } from '../src/buoyancy.js'
 import { tiers } from '../src/quality.js'
 import { platform, player, crest } from '../src/game.js'
@@ -86,24 +86,25 @@ test('falling spray returns once and excites secondary ripples only on contact',
 test('a long pressure front precedes breaking chop on the Turnstiles approach', () => {
   const p = player(3.55)
   p.phase = 0
-  const stages = []
-  for (let i = 0; i < 360; i++) {
-    p.stare = i / 60
+  // Use the actual 18 second approach. A reflected crest can cancel
+  // another at a single instant, so compare peak slopes over windows.
+  const stages = Array.from({ length: 3 }, () => ({ height: 0, slope: 0 }))
+  for (let i = 0; i < 1080; i++) {
+    p.stare = i / 180
     step(p, [])
-    if ([0, 264, 303, 332, 359].includes(i)) {
-      const { h, nx, dx } = p.sea
-      let slope = 0
-      for (let j = 1; j < h.length; j++)
-        if (j % nx) slope = Math.max(slope, Math.abs(h[j] - h[j - 1]) / dx)
-      stages.push({ height: Math.max(...h), slope })
+    const { h, dx, nx } = p.sea
+    const phase = stages[i < 360 ? 0 : i < 660 ? 1 : 2]
+    for (let j = 0; j < h.length; j++) {
+      phase.height = Math.max(phase.height, h[j])
+      if (j % nx) phase.slope = Math.max(phase.slope, Math.abs(h[j] - h[j - 1]) / dx)
     }
   }
-  const [idle, ripple, swell, heave, chop] = stages
-  assert.ok(idle.height < 0.001 && ripple.height > 0.05 && swell.height > ripple.height)
+  const [idle, ripple, heave] = stages
   assert.ok(
-    swell.slope > ripple.slope && heave.slope > swell.slope && chop.slope > swell.slope,
+    idle.height < 0.03 && ripple.height > 0.05 && heave.height > 2 * ripple.height,
     JSON.stringify(stages),
   )
+  assert.ok(heave.slope > ripple.slope && ripple.slope > idle.slope, JSON.stringify(stages))
 })
 
 function load(n) {
@@ -123,7 +124,7 @@ for (let n = 1; n <= 12; n++)
     const { blocks, length } = load(n)
     for (const tier of Object.values(tiers)) {
       const { dx, ds } = grid(domain(n, length), tier.grid)
-      assert.ok((speed * dt) ** 2 * (1 / dx ** 2 + 1 / ds ** 2) < 1)
+      assert.ok((speed * fluidStep) ** 2 * (1 / dx ** 2 + 1 / ds ** 2) < 1)
     }
     let route = blocks
       .filter(

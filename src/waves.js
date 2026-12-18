@@ -1,11 +1,13 @@
-// Heights and distances in metres, positive s into the hall. Both solvers
-// consume identical impulses (x, s, inverse squared radius, delta velocity).
+// Positive s points into the hall. In game h and v are readback buffers.
+// Without WebGL the physics tests can step a coarse reference field.
 export const frequency = 60,
   dt = 1 / frequency,
+  fluidStep = dt / 2,
   speed = 2.45,
   maxSources = 24
 const { min, max, exp, ceil, hypot, abs, floor } = Math
 export function domain(n, length) {
+  if (n === 13) return { left: -36, right: 36, length: 142, round: false }
   const left =
     n === 1
       ? -10.8
@@ -25,8 +27,8 @@ export function domain(n, length) {
 }
 export function grid(d, resolution) {
   // Courant limit in 2D, including the narrow Light Hall.
-  const nx = min(resolution, floor((d.right - d.left) / 0.0625))
-  const ns = min(1024, ceil((nx * d.length) / (d.right - d.left)))
+  const nx = min(resolution, floor((d.right - d.left) / 0.033))
+  const ns = min(1664, ceil((nx * d.length) / (d.right - d.left)))
   return { nx, ns, dx: (d.right - d.left) / nx, ds: d.length / ns }
 }
 
@@ -40,6 +42,8 @@ export class Basin {
     const N = nx * ns
     this.h = new Float32Array(N)
     this.v = new Float32Array(N)
+    this.forcing = new Float32Array(N)
+    this.sponge = new Float32Array(N)
     this.loss = new Float32Array(N)
     this.neighbors = new Int32Array(4 * N)
     const inside = (x, s) => !round || hypot(x, s - 16) < 15
@@ -50,6 +54,7 @@ export class Basin {
           s = (j + 0.5) * ds
         if (!inside(x, s)) continue
         const mouth = abs(x) < 2 ? max(0, 1 - min(s, L - s) / 2) : 0
+        this.sponge[k] = exp(-dt * (0.23 + 32 * mouth * mouth))
         this.loss[k] = exp(-dt * (1.35 + mouth * mouth * 32))
         this.neighbors.set(
           [
@@ -61,6 +66,8 @@ export class Basin {
           4 * k,
         )
       }
+    this.volumes = new Float32Array(16)
+    this.noise = new Float32Array(12)
     this.time = 0
     this.momentum = 0
     this.count = 0
@@ -84,52 +91,47 @@ export class Basin {
     this.inputs[k + 2] = 1 / (r * r)
     this.inputs[k + 3] = kick
   }
-  // Project the nearest part of the broad corneal
-  // pressure footprint into the basin, attenuating by 3D stand-off distance.
-  displace(front) {
-    const last = this.last
+  // A submerged dome entrains a column above it. Integrate the change
+  // in displaced volume, including lateral transport. Depth attenuates
+  // a potential-flow disturbance of wavenumber k by exp(-k * depth).
+  displace(front, p = {}) {
+    const { x, s, depth } = front,
+      volume = this.volumes
+    volume.copyWithin(4, 0, 4)
+    volume.copyWithin(12, 8, 12)
+    const reach = exp(-depth / 10)
+    const last = this.last ?? front
+    const speed = hypot(x - last.x, s - last.s, depth - last.depth) / dt
+    this.momentum += (Math.min(speed, 8) - this.momentum) * dt * 2
+    const radius = 5.8 + Math.min(5, depth * 0.14)
+    volume.set([x, s, 1 / (radius * radius), 1.04 * reach], 0)
+    if (!this.last) volume.copyWithin(4, 0, 4)
     this.last = front
-    if (!last) return
-    const { x, s } = front
-    const rise = (last.depth - front.depth) / dt
-    const travel = hypot(front.x - last.x, front.s - last.s) / dt
-    const near = exp(-front.depth / 9)
-    // Entrain the column over the width of the globe. Its momentum
-    // outlasts the slowing approach and eases away on retreat.
-    this.momentum +=
-      (Math.tanh((rise + 0.09 * travel) / 4.8) - this.momentum) * (1 - exp(-dt / 0.84))
-    const speedFactor = this.momentum
-    const load = near * (0.19 + speedFactor)
-    // Even the distant shelf moves water. Feed a low frequency
-    // oscillation into the same solver, well below the breaking threshold.
-    this.impulse(x, s, 6.4, (dt * 0.04 * Math.sin(this.time * 1.38)) / (1 + front.depth * 0.012))
-    if (abs(load) < 0.001) return
-    // The wide pressure footprint leads the bow. Two displaced shoulders
-    // lift the approach before the local, short-wavelength forcing takes over.
-    const swell = Math.sqrt(near) * (1 - near) ** 2 * speedFactor
-    this.impulse(x, s, 8.6, dt * load * 7.6)
-    if (abs(swell) > 0.004) {
-      const width = 4.1 + 1.9 * (1 - near)
-      this.impulse(x - 0.85, s + 3.9, width, dt * swell * 9.6)
-      this.impulse(x + 1.6, s + 1.25, width * 0.75, -dt * swell * 4.2)
-      // Narrower, converging bow fronts as the head gains on the swell.
-      const arm = 1.65 + 3.5 * (1 - Math.sqrt(near))
-      for (const side of [-1, 1])
-        this.impulse(x + side * arm, s + 3.1, width * 0.5, dt * swell * 6.5)
+    const immersed = p.swimming || p.escape ? Math.min(1, Math.max(0, -p.y / 1.35)) : 0
+    // Elliptic torso approximated by a Gaussian column of ~75 litres.
+    volume.set([p.x ?? 0, p.s ?? 0, 10, 0.24 * immersed], 8)
+    // Filtered, seeded pressure fluctuations at several scales across
+    // the moving back. Correlation time scales with eddy length.
+    const energy =
+      (0.095 + 0.06 * Math.min(1, this.momentum) + reach * this.momentum * 1.25) /
+      (1 + depth * 0.011)
+    // Near the crown, turbulent pressure scales as the dynamic head
+    // (rho v^2/2). Smaller eddies contribute only near the interface.
+    const wake = 0.5 * reach * reach * this.momentum ** 2
+    for (let i = 0; i < this.noise.length; i++) {
+      const width = 0.43 * 1.52 ** (i % 6)
+      const drag = (dt * 2.45) / width
+      this.noise[i] += (this.random() - 0.5) * Math.sqrt(24 * drag) - drag * this.noise[i]
+      const a = i * 2.4
+      const arm = i < 6 ? 5 : 2.65
+      const pressure = energy + (wake * 3.2) / width
+      this.impulse(
+        x + Math.cos(a) * arm,
+        s + Math.sin(a) * arm,
+        width,
+        dt * pressure * this.noise[i],
+      )
     }
-    // Breaking bow waves. Short impulses scatter in the direction of travel
-    // as the head accelerates. Nothing is driven by a stare-stage animation.
-    for (let i = 0; i < 2; i++)
-      if (this.random() < min(1, abs(speedFactor) * near ** 3 * 1.45)) {
-        const a = this.random() * 6.283,
-          r = 0.7 + this.random() * 4.2
-        this.impulse(
-          x + Math.cos(a) * r,
-          s + Math.sin(a) * r,
-          0.32 + this.random() * 0.58,
-          load * (2.1 + this.random() * 3.6),
-        )
-      }
   }
   sample(x, s, field = this.h) {
     const u = max(0, min(this.nx - 1.001, (x - this.d.left) / this.dx - 0.5))
@@ -169,9 +171,15 @@ export class Basin {
     if (this.drops.length) this.rain(tide)
     if (this.stream) {
       if (this.frames.length >= 12) this.frames.shift()
-      this.frames.push(this.inputs.slice(0, 4 * this.count))
+      this.frames.push({
+        inputs: this.inputs.slice(0, 4 * this.count),
+        volumes: this.volumes.slice(),
+        time: this.time,
+      })
+      this.count = 0
+      return
     }
-    const { v, h, dx, ds, ns, nx, neighbors: q, loss, inputs } = this
+    const { v, h, dx, ds, ns, nx, neighbors: q, loss, inputs, forcing } = this
     for (let l = 0; l < this.count * 4; l += 4) {
       const cx = (inputs[l] - this.d.left) / dx - 0.5,
         cs = inputs[l + 1] / ds - 0.5,
@@ -180,7 +188,20 @@ export class Basin {
       for (let j = max(0, ceil(cs - r / ds)); j <= min(ns - 1, cs + r / ds); j++)
         for (let i = max(0, ceil(cx - r / dx)); i <= min(nx - 1, cx + r / dx); i++) {
           const d = ((i - cx) ** 2 * dx * dx + (j - cs) ** 2 * ds * ds) * b
-          v[j * nx + i] += inputs[l + 3] * (1 - d) * exp(-d)
+          forcing[j * nx + i] += inputs[l + 3] * (1 - d) * exp(-d)
+        }
+    }
+    // The reference solve uses the same swept-volume source.
+    const V = this.volumes
+    for (let a = 0; a < 16; a += 8) {
+      if (!V[a + 3] && !V[a + 7]) continue
+      for (let j = 0; j < ns; j++)
+        for (let i = 0; i < nx; i++) {
+          const x = this.d.left + (i + 0.5) * dx,
+            s = (j + 0.5) * ds
+          h[j * nx + i] +=
+            V[a + 3] * exp(-V[a + 2] * ((x - V[a]) ** 2 + (s - V[a + 1]) ** 2)) -
+            V[a + 7] * exp(-V[a + 6] * ((x - V[a + 4]) ** 2 + (s - V[a + 5]) ** 2))
         }
     }
     this.count = 0
@@ -189,13 +210,13 @@ export class Basin {
     for (let i = 0, k = 0; i < h.length; i++, k += 4) {
       const z = h[i]
       v[i] =
-        (v[i] +
-          ax * (h[q[k]] + h[q[k + 1]] - 2 * z) +
-          as * (h[q[k + 2]] + h[q[k + 3]] - 2 * z) -
-          dt * z * (3 + 70 * z * z)) *
+        (v[i] + ax * (h[q[k]] + h[q[k + 1]] - 2 * z) + as * (h[q[k + 2]] + h[q[k + 3]] - 2 * z)) *
         loss[i]
     }
-    for (let i = 0; i < h.length; i++) h[i] = max(-0.49, min(0.93, h[i] + dt * v[i]))
+    for (let i = 0; i < h.length; i++) {
+      h[i] = max(-0.49, min(0.93, (h[i] + dt * (v[i] + forcing[i])) * this.sponge[i]))
+      forcing[i] *= exp(-dt * 6)
+    }
   }
   splash(x, s, h, strength, nx = 0, ns = 0) {
     if (strength < 0.42) return
@@ -221,37 +242,7 @@ export class Basin {
   }
   impact(x, s, k) {
     this.impulse(x, s, 0.47, -k)
-    this.splash(x, s, 0.04 + this.sample(x, s), k)
-  }
-  lap(tide) {
-    const { left, right, round, length } = this.d
-    const walls = this.access?.masonry
-    const i = Math.floor(this.time * 60 + 0.5)
-    // A short pressure packet against a wall or the exposed side of a
-    // column. Its reflected crest produces run-up in the wetness buffer.
-    if (!i || i % 17) return
-    let x, s, nx, ns
-    if (round) {
-      const a = i * 1.71
-      nx = Math.sin(a)
-      ns = Math.cos(a)
-      x = -14.66 * nx
-      s = 16 - 14.66 * ns
-    } else if (walls?.length && i % 2) {
-      const b = walls[Math.floor(this.random() * walls.length)]
-      nx = b.x < 0 ? 1 : -1
-      ns = 0
-      x = b.x + nx * (b.w * 0.5 + 0.065)
-      s = b.s + (this.random() - 0.5) * b.l
-      if (x < left || x > right || s < 0 || s > length) return
-    } else {
-      nx = i % 4 ? 1 : -1
-      ns = 0
-      x = nx > 0 ? left + 0.16 : right - 0.16
-      s = 0.5 + this.random() * (length - 1)
-    }
-    this.impulse(x, s, 0.38, 0.34 + 0.2 * this.random())
-    if (i % 3 === 0) this.splash(x, s, this.sample(x, s) + tide(this.time, s) + 0.022, 0.46, nx, ns)
+    if (!this.stream) this.splash(x, s, 0.04 + this.sample(x, s), k)
   }
   walls(tide) {
     const { left, right, length, round } = this.d
