@@ -77,9 +77,11 @@ const u = {
   reset: {},
   pressure: {},
   walls: {},
+  rates: {},
+  history: {},
 }
 const shared = `
-uniform sampler2D shape,now,then,old,flux;
+uniform sampler2D shape,now,then,old,flux,rates,history;
 uniform vec2 dx;
 uniform float fraction,span,pressure;
 uniform bool reset,walls;
@@ -111,6 +113,50 @@ function program(code) {
   m.frustumCulled = false
   return m
 }
+// A bottom Fourier mode reaches the surface with gain sech(k*d).
+// Split the displaced column at 0.7 and 2 m. Preserve the top slice
+// locally for contact. For the two submerged slices match the small-k
+// expansion (1 - (k*d)^2/2) with normalized Gaussian footprints.
+// Filter the signed volume CHANGE, never the collision surface.
+const split = program(`
+vec3 layers(float h){
+ float y=displaced(h-300.);
+ return vec3(min(L,y),clamp(y-L,0.,1.3),max(0.,y-L-1.3));
+}
+void main(){
+ ivec2 i=ivec2(gl_FragCoord.xy);
+ gl_FragColor=reset?vec4(0.):vec4((layers(texelFetch(now,i,0).r)-layers(texelFetch(then,i,0).r))/span,0.);
+}`)
+function spread(horizontal) {
+  return program(`
+void main(){
+ ivec2 i=ivec2(gl_FragCoord.xy);
+ vec3 local=texelFetch(rates,i,0).rgb;
+ vec2 sum=local.xy,weight=vec2(1.);
+ const vec2 scale=vec2(3.2,1.35);
+ for(int k=1;k<=28;k++){
+   ivec2 offset=${horizontal ? 'X' : 'Y'}*k;
+   vec2 r=float(k)*dx.${horizontal ? 'x' : 'y'}/scale;
+   vec2 w=exp(-.5*r*r);
+   weight+=2.*w;
+   if(all(lessThan(i+offset,textureSize(rates,0))))sum+=w*texelFetch(rates,i+offset,0).rg;
+   if(all(greaterThanEqual(i-offset,ivec2(0))))sum+=w*texelFetch(rates,i-offset,0).rg;
+ }
+ vec2 v=sum/weight;
+ ${
+   horizontal
+     ? ''
+     : `
+ // Relax over the gravitational response time sqrt(d/g). Constant
+ // speeds pass unchanged and the signed tail drains on withdrawal.
+ vec2 prior=reset?vec2(0.):texelFetch(history,i,0).rg;
+ v=mix(prior,v,1.-exp(-span*sqrt(g/scale)));`
+ }
+ gl_FragColor=vec4(v,local.z,0.);
+}`)
+}
+const horizontal = spread(true),
+  vertical = spread(false)
 // Staggered local-inertia equations. Each face carries two signed
 // discharges (m²/s), one through the opening below the slab and one
 // over the crest. Both neighbours use exactly the same two numbers.
@@ -164,10 +210,10 @@ void main(){
  vec2 div=(q.xz-texelFetch(flux,i-X,0).xz)/dx.x+(q.yw-texelFetch(flux,i-Y,0).yw)/dx.y;
  div.x+=(front(i,i-X,a.x)+front(i,i+X,a.x))/dx.x
        +(front(i,i-Y,a.x)+front(i,i+Y,a.x))/dx.y;
- float y=bed(i,fraction),last=bed(i,fraction-dt/span);
+ float y=bed(i,fraction);
  vec2 cap=profile(i);
  bool deck=cap.y<5.;
- float source=displaced(y)-displaced(last);
+ float source=dt*dot(texelFetch(rates,i,0).rgb,vec3(1.));
  // Weakly compressible pressure head in a roofed column. Its storage
  // coefficient bounds the fast pressure mode at the grid CFL limit.
  float capacity=cap.x<1.8?.68:1.;
@@ -185,6 +231,8 @@ void main(){
 }`)
 const pair = () =>
   [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false }))
+const transfer = pair(),
+  memory = pair()
 const state = pair(),
   q = pair(),
   eye = new T.Camera()
@@ -227,7 +275,7 @@ export function advanceSwell(renderer, sea, tier) {
     const color = renderer.getClearColor(new T.Color()),
       alpha = renderer.getClearAlpha()
     renderer.setClearColor(0, 0)
-    for (const rt of [...state, ...q, ...top]) {
+    for (const rt of [...state, ...q, ...top, ...transfer, ...memory]) {
       rt.setSize(nx, ns)
       renderer.setRenderTarget(rt)
       renderer.clear()
@@ -248,6 +296,17 @@ export function advanceSwell(renderer, sea, tier) {
   u.span.value = sea.frames.length / 60
   u.pressure.value = sea.pressure ?? 1
   u.walls.value = sea.confined ?? true
+  u.history.value = memory[0].texture
+  renderer.setRenderTarget(transfer[0])
+  renderer.render(split, eye)
+  u.rates.value = transfer[0].texture
+  renderer.setRenderTarget(transfer[1])
+  renderer.render(horizontal, eye)
+  u.rates.value = transfer[1].texture
+  renderer.setRenderTarget(memory[1])
+  renderer.render(vertical, eye)
+  memory.reverse()
+  u.rates.value = memory[0].texture
   const steps = sea.frames.length * 2
   for (let i = 1; i <= steps; i++) {
     u.fraction.value = i / steps

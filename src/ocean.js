@@ -190,11 +190,10 @@ const horizon = new T.Mesh(
  uniform sampler2D reflection;
  uniform mat4 reflectedView;
  void main(){
-   float d=length(cameraPosition-world);
+
    vec2 p=world.xz;
    vec2 uv=clamp(vec2(.5+p.x/extent.y,-p.y/extent.z),.001,.999);
    vec2 n=slope(uv);
-   float ripple=elevation(uv);
    // The ending is open to the sky. Integrate the diffuse term
    // analytically to infinity under a uniform overcast sky.
    vec3 eye=normalize(cameraPosition-world);
@@ -202,12 +201,11 @@ const horizon = new T.Mesh(
    vec3 ray=refract(-eye,normal,1./seaIOR);
    vec3 sea=vec3(35.,64.,78.)*phaseHG(.5*ray.y)*scattering/
       (absorption+scattering+diffuseKd*max(0.,-ray.y));
-   float glint=pow(max(0.,ripple),2.)*(1.-smoothstep(4.,100.,d));
    vec4 proj=reflectedView*vec4(world,1.);
    vec2 st=proj.xy/proj.w*.5+.5;
    vec4 mirage=texture2D(reflection,st+n*vec2(.064,.083),1.5);
    float fresnel=.021+.979*pow(1.-clamp(dot(eye,normal),0.,1.),5.);
-   sea=mix(sea+glint,vec3(1.48,1.58,1.5),fresnel);
+   sea=mix(sea,vec3(1.48,1.58,1.5),fresnel);
    gl_FragColor=vec4(mix(sea,mirage.rgb,.58*fresnel*mirage.a),1.);
  }`,
   }),

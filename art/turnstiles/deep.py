@@ -27,9 +27,10 @@ def portal(end, h, z=0.5):
     d = 1 if end else -1
     for side in D:
         wall(side * 6.5, y, h / 2, 9, 0.32, h)
-        wall(side * 2.13, y + d * 3, z + 1.6, 0.26, 6, 3.2)
+        wall(side * 2.13, y + d * 3.06, z + 1.6, 0.26, 5.88, 3.2)
         box(side * 1.986, y + d * 3, z + 1, 0.036, 6, 0.16, "Pink")
-    wall(0, y, z / 2, 4, 0.31, z, "Lane")
+    # Stop the sill inside the slab. The deck owns the entire tread surface.
+    wall(0, y, (z - .08) / 2, 4, 0.31, z - .08, "Lane")
     wall(0, y, (z + 3.16 + h) / 2, 4, 0.31, h - z - 3.16)
     wall(0, y + d * 3, z + 3.22, 4, 6, 0.22)
     wall(0, y + d * 6, z + 1.56, 4, 0.18, 3.16, "Exit" if end else "Lane")

@@ -1,6 +1,5 @@
 import { Vector3, MathUtils } from 'three'
 import { specials } from './afterhours.js'
-import { crest } from './game.js'
 import { levels } from './levels.js'
 
 // Waterline gaps beside trays, a divider, shower arches and the low shaft ledges.
@@ -169,9 +168,8 @@ export function peek(state, camera, time, blocked = false) {
 
 export function showPeeker(room, camera, p) {
   for (const figure of Object.values(room.figures)) figure.visible = false
-  if (room.n === 10) {
-    for (const site of room.encounters.sites) site.point.y = 0.08 + crest(p.time, -site.point.z)
-  }
+  for (const { pose, point } of room.encounters.sites)
+    if (pose === 'Water') point.y = 0.08 + (p.sea?.sample(point.x, -point.z) ?? 0)
   const site = peek(room.encounters, camera, p.time, p.stare > 0 || p.death || p.ride)
   if (!site?.amount) return
   const { pose, point, amount, yaw } = site

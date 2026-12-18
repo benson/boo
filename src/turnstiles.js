@@ -1,7 +1,7 @@
 import { lighting, incident } from './lighting.js'
 import { transport, columnLight } from './optics.js'
 import { sediment } from './sediment.js'
-import { foamMap } from './foam.js'
+import { bubbleDetail } from './foam.js'
 import { field, sampleField } from './surface.js'
 import * as T from 'three'
 import { hideDepth, submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
@@ -39,6 +39,7 @@ export const uniforms = {
   roomTime: { value: 0 },
   doorLight: { value: 0 },
   resolution: { value: new T.Vector2() },
+  airFog: { value: new T.Vector4() },
   poolLength: { value: 32 },
   ceiling: { value: 3.88 },
   probePosition: { value: new T.Vector3() },
@@ -197,7 +198,8 @@ function glaze(material, lightMap, corners) {
       }
       if(hallId>=9 && hallId<=12){
         float light=bank(-bathPoint.z);
-        float rim=glow(bathPoint.xz)*exp(-abs(bathPoint.y)*.88);
+        float gap=abs(bathPoint.y-texture2D(heights,basinUV(bathPoint)).r);
+        float rim=glow(bathPoint.xz)*exp(-gap*.88);
         outgoingLight*=mix(.16,1.,light);
         outgoingLight+=vec3(.09,.39,.54)*rim;
         if(hallId==11 && abs(bathPoint.x)<2.4 && bathPoint.z < -4. && bathPoint.z > -50.){
@@ -207,9 +209,10 @@ function glaze(material, lightMap, corners) {
       }
       if(hallId!=13 && bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
         vec2 p=bathPoint.xz;
-        vec4 flux=incidentAt(vec3(p.x,-abs(bathPoint.y),p.y));
+        float travel=abs(bathPoint.y-texture2D(heights,basinUV(bathPoint)).r);
+        vec4 flux=incidentAt(vec3(p.x,-travel,p.y));
         float light=clamp(flux.a/max(.03,flux.r)-1.,0.,1.);
-        outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a)*transmission(abs(bathPoint.y)/toEmitter(flux).y);
+        outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a)*transmission(travel/toEmitter(flux).y);
       }
       if(hallId!=13 && abs(bathPoint.y-.5)<.024){
         vec3 N=inverseTransformDirection(normal,viewMatrix);
@@ -320,9 +323,7 @@ function observationWindow(shaft) {
           float air=plant?length(vec3(plane,3.5/tan(radians(29.)))):distance(pane,cameraPosition);
           float path=max(0.,600.-animal.a-air);
           vec3 sea=throughWater(animal.rgb,path)+scatter(pane,ray,path,0.)+portScatter(plant,path);
-          float rib=abs(fract(-pane.z*.25)-.5);
-          if(!plant)sea+=vec3(.06,.19,.22)*(pow(2.*rib,54.)+.28*pow(abs(pane.x)/1.61,8.));
-          else {
+          if(plant){
             vec2 edge=min(uv,1.-uv);
             sea*=.46+.54*smoothstep(0.,.19,min(edge.x,edge.y));
             sea+=vec3(.065,.11,.12)*pow(max(0.,1.-abs(dot(ray,vec3(0.,0.,1.)))),5.);
@@ -335,9 +336,6 @@ function observationWindow(shaft) {
         vec3 abyss=throughWater(form.rgb,max(0.,hit-distance(cameraPosition,pane)));
         abyss+=scatter(pane,ray,max(0.,hit-distance(cameraPosition,pane)),0.);
 
-        float ring=abs(fract(-pane.z*.25)-.5);
-        float rails=pow(abs(pane.x)/1.61,12.);
-        abyss+=vec3(.022,.046,.065)*(.32*rails+pow(2.*ring,24.));
         gl_FragColor=vec4(abyss,1.);
       }`,
   })
@@ -413,6 +411,7 @@ export async function prepareBath({ scene: hall, parser }) {
       const m = o.material
       m.transparent = true
       m.depthWrite = false
+      m.emissive.setScalar(0)
       m.opacity = 0.48
       m.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, field)
@@ -423,8 +422,25 @@ export async function prepareBath({ scene: hall, parser }) {
             `
           vec3 transformed=position;
           vec3 at=(modelMatrix*vec4(position,1.)).xyz;
-          // The ends of the shower jets follow the displaced contact.
-          transformed.y+=elevation(basinUV(at))*(1.-smoothstep(0.,.52,at.y));
+          // Free fall from the lip at 1 m/s. Reuse the exported section rings.
+          float i=step(19.,-at.z)+step(33.,-at.z);
+          float feed=2.48+.75*mod(i+sign(at.x),3.);
+          float fraction=pow(clamp(1.-at.y/feed,0.,1.),2./3.);
+          vec2 hub=vec2(sign(at.x)*4.35,-(i<2.?12.+14.*i:41.));
+          const float da=6.28318530718/48.;
+          float j=mod(round(atan(hub.y-at.z,at.x-hub.x)/da),48.);
+          vec2 axis=vec2(cos(j*da),-sin(j*da));
+          float run=.32+.054*cos(j*3.);
+          vec2 offset=at.xz-hub-axis*(1.42+run*fraction);
+          float extra=.013*(1.-step(.5,mod(j,3.)));
+          float level=elevation(basinUV(vec3(hub.x,0.,hub.y)+vec3(axis.x,0.,axis.y)*1.74));
+          float speed=sqrt(1.+19.62*max(0.,feed-level));
+          float t=fraction*(speed-1.)/9.81;
+          transformed.y+=feed-t-4.905*t*t-at.y;
+          // Conserve discharge as each jet narrows in free fall.
+          float width=(.024+extra)/sqrt(1.+9.81*t);
+          vec2 crossSection=offset*width/(.024+extra-.013*fraction);
+          transformed.xz+=hub+axis*(1.42+run*9.81*t/(sqrt(1.+19.62*feed)-1.))+crossSection-at.xz;
         `,
           )
       }
@@ -468,16 +484,18 @@ export function activateBath(hall, n) {
 
 export function poolMaterial(base) {
   return new T.ShaderMaterial({
-    uniforms: { ...base.uniforms, ...uniforms, toSculpt, sediment, foamTex: { value: foamMap() } },
+    uniforms: { ...base.uniforms, ...uniforms, toSculpt, sediment },
     vertexShader: base.vertexShader,
     fragmentShader:
       projection +
       column +
       `
-    uniform sampler2D tDiffuse,viewTex,depthTex,currents,foamTex,sediment;
+    ${bubbleDetail}
+    uniform sampler2D tDiffuse,viewTex,depthTex,currents,sediment;
     uniform mat4 lens;
     uniform bool reflectOn;
     uniform samplerCube enclosure;
+    uniform vec4 airFog;
     uniform mat4 toSculpt;
     uniform vec2 size;
     #ifdef PARTICLE_PHASE
@@ -634,19 +652,7 @@ export function poolMaterial(base) {
       vec3 ray=reflect(-eye,N);
       float rough=.68*churn+.26*state.z;
       vec3 reflected=reflectedLight(ray,rough);
-      // Thin, backlit shoulders transmit more blue-green than the troughs.
-      float crest=smoothstep(.018,.24,state.x)*smoothstep(.015,.43,length(n)+.24*state.z);
-      // Thin refracting ridges on the shoulders of the long swell, before
-      // there is enough compression for aeration.
-      float shoulder=smoothstep(.018,.145,length(n))*(1.-smoothstep(.16,.48,length(n)));
-      float lensing=clamp(.5+dot(n,vec2(-2.,3.5)),.0,1.);
-      float lit=smoothstep(.015,.15,state.x)*shoulder*lensing;
-      pool+=min(1.3,incidentAt(wp).r)*vec3(.018,.109,.12)*lit*.6;
-      float downlight=min(1.3,incidentAt(wp).a);
-      pool+=downlight*vec3(.012,.144,.135)*crest*(.28+.72*(1.-facing));
-      if(hallId>=9)pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
-      // Bank dimming above affects transmitted radiance. The reflected
-      // room already includes its own lights and shadows.
+      // Fixture switching is already in the incident field.
       #ifdef PARTICLE_PHASE
       // Detached sheets have a second interface. Use the actual
       // lit scene (including water) at the refracted exit point.
@@ -662,15 +668,17 @@ export function poolMaterial(base) {
       // resolves sub-cell rims. It cannot create whitewater on its own.
       float gas=clamp(state.z,0.,1.);
       float radius=mix(.0028,.00065,smoothstep(.0,.55,gas));
-      vec2 bubblesUV=material*.72+vec2(flow.y,flow.x)*.035;
-      vec4 bubbles=texture2D(foamTex,bubblesUV);
-      vec4 fine=texture2D(foamTex,material*1.65);
-      float rim=.68*bubbles.g+.32*fine.g;
       // Local air fraction gradient per metre, independent of camera
       // range. The shortest-lived threads trace steep entrainment fronts.
       vec2 span=max(vec2(.0001),vec2(length(dFdx(wp)),length(dFdy(wp))));
       float edge=length(vec2(dFdx(gas),dFdy(gas))/span);
-      float lace=smoothstep(.55,2.5,edge)*(.28+.72*bubbles.a);
+      float footprint=max(span.x,span.y);
+      float rim=0.;
+      if(gas>.001){
+        rim=rims(material,.009,radius,footprint)+
+          rims(mat2(.8,-.6,.6,.8)*material,.0053,.62*radius,footprint);
+      }
+      float lace=smoothstep(.55,2.5,edge)*(.44+.56*min(1.,rim));
       float depthAerated=.019*gas;
       #ifdef PARTICLE_PHASE
       depthAerated=mix(depthAerated,min(.065,thickness)*gas,separate);
@@ -691,7 +699,8 @@ export function poolMaterial(base) {
       float head=1.-smoothstep(9.,20.,length(local.xy));
       float visible=smoothstep(.001,.022,transmission(waterPath).g)*smoothstep(.18,.52,facing)*(1.-solid);
       float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
-      gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.27,.36,.35),smoothstep(12.,65.,distance(cameraPosition,wp))*.68*(1.-fresnel)),1.-danger);
+      float airPath=airFog.w*distance(cameraPosition,wp);
+      gl_FragColor=vec4(mix(pool,airFog.rgb,1.-exp(-airPath*airPath)),1.-danger);
       #ifdef PARTICLE_PHASE
       gl_FragColor.a=layer.a*smoothstep(.0,.018,rise)*smoothstep(.0,.025,thickness);
       #endif

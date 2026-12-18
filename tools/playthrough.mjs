@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { audit } from './water-audit.mjs'
 import { zones } from './zones.mjs'
 import { swell } from './deep.mjs'
 import { living } from './living.mjs'
@@ -23,6 +24,15 @@ const server = await createServer({
     {
       name: 'route-probe',
       transform(code, id) {
+        if (process.env.AUDIT && id.endsWith('/src/view.js'))
+          return (
+            code +
+            `
+          window.probe={T,hdr,water,stepWater(p,n,move){
+            if(move) prepareOcean(camera,p,n,uniforms.clock,quality)
+            surface(renderer,p.sea,quality,p)
+          }}`
+          )
         if (
           (process.env.ZONES ||
             process.env.WORLD_LOCK ||
@@ -136,6 +146,7 @@ try {
     ]),
   )
   const reviews = {
+    AUDIT: audit,
     ZONES: zones,
     DEEP: swell,
     LIVING: living,
@@ -163,6 +174,14 @@ try {
       ? ['fall', 'wall', 'rope', 'breach']
       : []
   if (scenes.length) rooms.push(1, 1, 2, 2)
+  if (review === audit && !rooms.length)
+    rooms.push(
+      ...(process.env.STUDY_MODE === 'stripe'
+        ? [9]
+        : process.env.STUDY_MODE === 'movie'
+          ? [1]
+          : Array.from({ length: 12 }, (_, i) => i + 1)),
+    )
   if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
   if (review === rescue && !rooms.length) rooms.push(1, 2, 9)

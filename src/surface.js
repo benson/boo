@@ -27,6 +27,7 @@ function pass(uniforms, fragmentShader) {
 }
 const u = {
   ...longMode,
+  previousFlow: { value: null },
   prior: { value: null },
   elapsed: { value: 0 },
   state: { value: null },
@@ -39,6 +40,7 @@ const u = {
   sources: { value: new Float32Array(maxSources * 4) },
   first: { value: false },
   waveRoom: { value: false },
+  fountains: { value: false },
   clock: { value: 0 },
   services: { value: null },
   activePlant: { value: false },
@@ -61,7 +63,7 @@ uniform sampler2D state,transport,detail,mask;
 uniform vec3 extent;
 uniform vec2 stepSize;
 uniform int count;
-uniform bool first,waveRoom,moving;
+uniform bool first,waveRoom,moving,fountains;
 uniform sampler2D sweptBed,exchange;
 uniform int patchCount;
 uniform vec2 patchOrigin[4];
@@ -97,10 +99,36 @@ float displaced(vec4 shape,vec2 p){
  vec2 d=p-shape.xy;
  return shape.w*exp(-dot(d,d)*shape.z);
 }
-// A moving pressure load in the wave machine, one pass every 8 s.
-// Apply momentum, never overwrite elevations or normals.
-float paddle(vec2 p){
- float a=mod(clock+p.y/8.+4.,8.)-4.;
+// Integrate the vertical momentum of the actual fountain outlets
+// (halls.py). No random selection of a jet to carry the entire load.
+// Use the gravity mode at k=1/r for the impact footprint. A collapsing
+// cavity has a compensating rim, with zero net volume on the plane.
+float jets(vec2 p,float level){
+ float i=step(19.,p.y)+step(33.,p.y);
+ vec2 d=p-vec2(sign(p.x)*4.35,i<2.?12.+14.*i:41.);
+ if(abs(length(d)-1.74)>.72)return 0.;
+ float feed=2.48+.75*mod(i+sign(p.x),3.);
+ float speed=sqrt(1.+2.*g*max(0.,feed-level));
+ float reach=(speed-1.)/(sqrt(1.+2.*g*feed)-1.);
+ const float da=6.28318530718/48.,r=.19;
+ float centre=round(atan(d.y,d.x)/da);
+ float dv=0.;
+ // Only nearby jets intersect the compact footprint of this cell.
+ for(int k=-4;k<=4;k++){
+   float j=mod(centre+float(k),48.);
+   float a=j*da;
+   vec2 offset=d-vec2(cos(a),sin(a))*(1.42+(.32+.054*cos(j*3.))*reach);
+   float x=dot(offset,offset)/(r*r);
+   float radius=.024+.013*(1.-step(.5,mod(j,3.)));
+   dv-=dt*speed*radius*radius/(r*r*r)*(1.-x)*exp(-x);
+ }
+ return dv;
+}
+// Distributed wave machine. Each chamber displaces and recovers the
+// same volume per cycle. Drive continuity by piston travel, independent
+// of the bath elevation so reflected and incident waves can coexist.
+float paddle(vec2 p,float t){
+ float a=mod(t+p.y/8.+4.,8.)-4.;
  return (.5+.28*clamp((p.y-33.)/5.,0.,1.))*smoothstep(3.,6.,p.y)*smoothstep(0.,3.,43.-p.y)*exp(-1.35*a*a);
 }
 void main(){
@@ -154,6 +182,7 @@ void main(){
  vec2 speed=.5*(pos+neg);
  float div=dot(pos-neg,1./stepSize);
  float impulse=last.x*exp(-dt*6.);
+ if(fountains)impulse+=jets(p,prev.x);
  if(first)for(int i=0;i<count;i++){
    vec4 q=sources[i];
    vec2 d=p-q.xy;float a=dot(d,d)*q.z;
@@ -162,7 +191,10 @@ void main(){
  float swept=displaced(volume[0],p)-displaced(volume[1],p);
  float bed=moving?texelFetch(sweptBed,c,0).r:0.;
  float v=-D*div+impulse+m.x*m.w+bed+intake;
- if(waveRoom)v+=7.*(paddle(p)-prev.x);
+ if(waveRoom){
+   float t=clock-(first?dt:0.);
+   v+=(paddle(p,t)-paddle(p,t-dt))/dt;
+ }
  float mouth=(1.-smoothstep(1.6,2.,abs(p.x)))*max(0.,1.-min(p.y,extent.z-p.y)*.5);
  float loss=exp(-dt*(.23+32.*mouth*mouth));
  float h=clamp((prev.x+dt*v+.5*swept+delta.x)*loss,-.49,.93);
@@ -209,7 +241,7 @@ const resolve = pass(
   u,
   `
 varying vec2 st;
-uniform sampler2D state,transport,surge,discharge,shell,prior,sweptBed;
+uniform sampler2D state,transport,surge,discharge,shell,prior,previousFlow,sweptBed;
 uniform float elapsed;
 uniform vec2 inset;
 uniform vec3 extent;
@@ -248,7 +280,12 @@ void main(){
  foam=max(foam,trail*exp(-elapsed*3.1)+(1.-trail)*breaking*elapsed*3.);
  float wet=max(level,ph.w*exp(-elapsed*.18)-elapsed*.004);
  gl_FragColor=vec4(level,v,foam,wet);
- current=texture2D(transport,st)+vec4(clamp(flow,vec2(-4.),vec2(4.)),0.,0.);
+ // Backtrace on the combined long and short flow. Limit deformation
+ // memory to a few bubble lifetimes so sheets do not stretch indefinitely.
+ vec2 back=st-total*elapsed/extent.yz;
+ vec2 drift=texture2D(previousFlow,back).zw;
+ current=vec4(texture2D(transport,st).xy+clamp(flow,vec2(-4.),vec2(4.)),
+              (drift+elapsed*total)*exp(-elapsed*.65));
 }`,
 )
 let output = targets[0]
@@ -372,7 +409,6 @@ export function surface(renderer, sea, tier, p) {
     u.mask.value = new T.DataTexture(raster.data, nx, ns)
     u.extent.value.set(left, right - left, length)
     u.stepSize.value.set(dx, ds)
-    u.waveRoom.value = sea.n === 10
     u.spacing.value.set(1 / sea.nx, 1 / sea.ns)
     samples.setSize(sea.nx, sea.ns * 2)
     buffer = new Uint16Array(sea.h.length * 8)
@@ -391,6 +427,8 @@ export function surface(renderer, sea, tier, p) {
     renderer.setClearColor(color, alpha)
   }
   if (sea.frames.length) {
+    u.fountains.value = sea.n === 3 && !sea.isolated
+    u.waveRoom.value = sea.n === 10 && sea.waveMachine !== false
     sweep(renderer, sea, output, u.stepSize.value)
     advanceSwell(renderer, sea, tier)
     u.moving.value = !!film.value
@@ -445,6 +483,7 @@ export function surface(renderer, sea, tier, p) {
     }
     output = targets[0]
     if (longMode.active.value) {
+      u.previousFlow.value = resolved[0].textures[1]
       u.prior.value = resolved[0].texture
       u.elapsed.value = sea.frames.length / 60
       u.state.value = output.texture

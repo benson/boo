@@ -153,7 +153,6 @@ void main(){
    float key=max(0.,dot(normal,normalize(vec3(.62,.64,.44))));
    vec3 air=albedo*(.75+1.73*key);
    air+=polish*vec3(.76,.89,.93)*(.018+.12*smoothstep(-.04,.06,reflected.y));
-   air+=vec3(.29,.42,.45)*exp(-abs(world.y-.5)*.37);
    gl_FragColor=vec4(mix(air,vec3(1.48,1.58,1.5),smoothstep(32.,405.,d)),1.);
    return;
  }
