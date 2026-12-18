@@ -347,10 +347,12 @@ export function sound(p, room) {
   if (state.deep) {
     // Far below it cruises, so the rumble breathes on a slow, uneven cycle.
     const cruise = 0.5 + 0.5 * sin(t * 0.09) * sin(t * 0.037 + 1)
-    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (0.6 + cruise + 5 * approach), now, rising ? 0.3 : 1.2)
+    // In the Silence stage even the deep goes quiet, until it starts to rise.
+    const hush = silence && !rising ? 0.3 : 1
+    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (hush * (0.6 + cruise) + 5 * approach), now, rising ? 0.3 : silence ? 0.25 : 1.2)
     state.deep.src.playbackRate.setTargetAtTime(0.8 + 0.3 * approach, now, 1)
   }
-  if (p.stare >= 4.6 && !state.risen) {
+  if (rising && !state.risen) {
     state.risen = true
     // Close now: a humpback call slowed to a low, searching groan.
     play(pick(bank.groan), { bus: below, gain: dB(-14), rate: 0.45, wet: 0, filter: { freq: 700 } })
@@ -360,7 +362,7 @@ export function sound(p, room) {
   // Breathing: steady and quiet; fast and close once the room goes silent.
   if (state.breath) {
     state.breath.level.gain.setTargetAtTime(silence ? 0 : dB(-32), now, 0.6)
-    state.breathFast.level.gain.setTargetAtTime(silence ? dB(rising ? -12 : -16) : 0, now, 0.4)
+    state.breathFast.level.gain.setTargetAtTime(silence ? dB(rising ? -14 : -19) : 0, now, 0.4)
   }
 
   // Footsteps: stride lengthens with speed, as in a real gait.
