@@ -112,6 +112,30 @@ bank('land-tile', shots(filt(load('fs540591'), 'high', 50), 3, 0.3, gap=0.8), pe
 bank('cloth', shots(filt(load('fs435290'), 'high', 120), 2, 0.6, gap=0.6, below=40) + shots(filt(load('fs611276'), 'high', 120), 2, 0.5, gap=0.4, below=40), peak=-6)
 bank('effort', shots(filt(load('fs251225'), 'high', 100), 3, 1.2, gap=1.0, below=40), peak=-6)
 
+# Swimming ---------------------------------------------------------------
+# A body going in: real pool jumps, the low whump of the entry kept.
+def lead(x, under=18, pre=0.02):
+    # Start at the hit itself: the game triggers this on contact.
+    db = env_db(x); i = max(0, np.argmax(db > db.max() - under) * 240 - int(pre * SR))
+    y = x[i:].copy(); y[:48] *= np.linspace(0, 1, 48); return y
+bank('plunge', [lead(x) for x in [trim(filt(load(p, t, d), 'high', 35), 50, 0.8) for p, t, d in
+                [('fs280220', 0, 4), ('fs567942', 0.25, 3.5), ('fs637823', 0.4, 4), ('fs530152', 0.2, 3)]]], peak=-1)
+# Strokes from close recordings of people swimming in pools.
+def window(x, fade_in=0.05, fade_out=0.25):
+    x = x.copy(); i, o = int(fade_in * SR), int(fade_out * SR)
+    x[:i] *= np.linspace(0, 1, i); x[-o:] *= np.linspace(1, 0, o) ** 2; return x
+# Whole stroke gestures (the arm through the water), not just their first click.
+bank('stroke', [window(filt(load(p, t - 0.35, 0.85), 'high', 70)) for p, t in
+                [('fs438845', 0.8), ('fs438845', 9.1), ('fs438845', 15.4), ('fs438845', 22.4), ('fs530158', 5.5), ('fs530158', 6.5)]], peak=-4)
+# Surfacing: a sharp gasp for air.
+bank('gasp', [trim(filt(load('fs157835', 17.6, 1.0), 'high', 90), 40, 0.3)], peak=-4)
+# Bubbles and churn, recorded under the surface of a pool.
+bank('bubbles', [trim(filt(load('fs209459', t - 0.05, 1.3), 'band', [80, 6000]), 50, 0.3) for t in (2.67, 24.67, 27.78, 98.75)] + [trim(filt(load('fs865358', 0.2, 2.6), 'high', 60), 50, 0.4)], peak=-3)
+# Water moving right at your chin while you tread: the take between strokes.
+save('slosh', norm(seamless(filt(load('fs438852', 12, 28), 'high', 90), 24, 2), rms=-24))
+# Hauling out: water streams off the body, then drips.
+save('climb-out', norm(trim(filt(load('fs637948'), 'high', 60), 60, 0.6), peak=-4))
+
 # Breathing: whole breath cycles --------------------------------------
 # Breathing beds; the engine crossfades calm into nervous as the stare builds.
 save('breath', norm(seamless(filt(load('fs554735'), 'high', 80), 14, 2), rms=-26))

@@ -6,6 +6,7 @@
   // a WAV, so the mix can be checked offline (levels, spectrogram, listening).
   import { spawn, tick, platform, stare } from '/src/game.js'
   import { startAudio, resetAudio, sound, mute } from '/src/audio.js'
+  import { grip } from '/src/swimming.js'
 
   async function blocksFor(n) {
     const bytes = new Uint8Array(await (await fetch('/assets/room' + n + '.glb')).arrayBuffer())
@@ -44,6 +45,7 @@
         const [kind, a, b, c] = cmd
         if (kind === 'wait') {
           wait += step
+          if (p.swimming) stare(p, 0, step, n)
           tick(p, blocks, n, length, keys, step)
           if (wait >= a) (wait = 0), i++
         } else if (kind === 'walk' || kind === 'jump' || kind === 'creep') {
@@ -56,7 +58,7 @@
           if (kind === 'creep') keys.add('ShiftLeft')
           p.yaw = -Math.atan2((b || 0) - p.x, Math.max(0.35, a - p.s))
           tick(p, blocks, n, length, keys, step)
-          if (p.s >= a - 0.001) (i++), (target = null)
+          if (p.s >= a - 0.001 || (p.swimming && !window.swum)) (i++), (target = null)
         } else if (kind === 'stare') {
           // Look down at the water for `a` seconds.
           p.pitch = -1.1
@@ -74,13 +76,47 @@
           // Put the player at the top of the slide.
           Object.assign(p, { ride: 0.001, s: 18, x: 0, y: 12.5, yaw: 0, pitch: -0.35 })
           i++
+        } else if (kind === 'swim') {
+          // Swim for the nearest ladder until out of the water (or `a` s).
+          wait += step
+          const ladders = p.sea?.access?.ladders || []
+          let best = null, d = Infinity
+          for (const l of ladders) {
+            const g = grip(l), e = Math.hypot(g.x - p.x, g.s - p.s)
+            if (e < d) (d = e), (best = { ...g, l })
+          }
+          // Come round to the open water in front of the ladder, then in.
+          if (best) {
+            const front = { x: best.x + best.l.dx * 0.5, s: best.s + best.l.ds * 0.5 }
+            if (Math.hypot(front.x - p.x, front.s - p.s) > 0.25 && !window.lined) best = front
+            else window.lined = true
+          }
+          if (p.swimming && best && wait > (b || 0)) {
+            keys.add('KeyW')
+            p.yaw = Math.atan2(-(best.x - p.x), best.s - p.s)
+          }
+          if (p.swimming) window.swum = true
+          stare(p, 0, step, n)
+          tick(p, blocks, n, length, keys, step)
+          if (wait >= a || (window.swum && !p.swimming && !p.escape)) (wait = 0), i++
+        } else if (kind === 'dive') {
+          // Hold the dive key for `a` seconds.
+          wait += step
+          keys.add('KeyC')
+          stare(p, 0, step, n)
+          tick(p, blocks, n, length, keys, step)
+          if (wait >= a) (wait = 0), i++
+        } else if (kind === 'step') {
+          // Step sideways off the deck into the water.
+          p.x += a
+          i++
         } else if (kind === 'fall') {
           p.x = a
           tick(p, [], n, length, keys, step)
         }
       }
       sound(p, room)
-      if (window.trace && Math.abs(p.time % 0.5) < 0.017) console.log(p.time.toFixed(1), 's', p.s.toFixed(1), 'y', p.y.toFixed(2), p.grounded?.type, 'cmd', i, 'stare', p.stare.toFixed(1), 'death', p.death.toFixed(2))
+      if (window.trace && (window.frames_ = (window.frames_ || 0) + 1) % 15 === 0) console.log(p.time.toFixed(1), 's', p.s.toFixed(1), 'x', p.x.toFixed(1), 'y', p.y.toFixed(2), p.grounded?.type, 'cmd', i, 'stare', p.stare.toFixed(1), 'death', p.death.toFixed(2), 'swim', !!p.swimming, !!p.escape, 'air', (p.air ?? 1).toFixed(2), p.diving ? 'dive' : '', p.gasp ? 'gasp' : '')
     }
     for (let t = frame; t < seconds - frame; t += frame)
       ctx.suspend(t).then(() => {
@@ -102,5 +138,5 @@
     return btoa(s)
   }
   window.ready = true
-  window.trace = false
+  window.trace = new URLSearchParams(location.search).has('trace')
 </script>

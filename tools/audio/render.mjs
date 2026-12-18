@@ -30,6 +30,12 @@ const scenarios = {
     40,
   ],
   stare1: [[['wait', 2], ['stare', 7]], 14],
+  // Fall in off the deck, tread a moment, swim to a ladder and climb out.
+  swim1: [[['walk', 5.6], ['swim', 16, 3], ['wait', 1.5], ['walk', 7.3], ['wait', 5]], 18],
+  // Fall in and stay in until the thing below takes you.
+  // Fall in, dive and hold your breath until it runs out, then swim for a ladder.
+  dive: [[['walk', 5.6], ['wait', 1.5], ['dive', 14], ['swim', 14, 2], ['wait', 3]], 30],
+  drown: [[['walk', 5.6], ['wait', 25]], 26],
 }
 const [room = 1, name = 'run1', out = '/tmp/boo-render.wav', muted = ''] = process.argv.slice(2)
 const server = await createServer({ root: process.cwd(), base: '/', server: { port: 5199 }, logLevel: 'error' })
@@ -38,7 +44,7 @@ const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gestur
 const page = await browser.newPage()
 page.on('console', (m) => console.log('[page]', m.text()))
 page.on('pageerror', (e) => console.log('[error]', e.message))
-await page.goto('http://localhost:5199/tools/audio/render.html')
+await page.goto('http://localhost:5199/tools/audio/render.html' + (process.env.TRACE ? '?trace' : ''))
 await page.waitForFunction(() => window.ready)
 const [script, seconds] = scenarios[name]
 const b64 = await page.evaluate(([n, s, sec, m]) => window.render(n, s, sec, m), [Number(room), script, seconds, muted ? muted.split(',') : []])

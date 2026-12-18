@@ -29,9 +29,13 @@ export const bank = {
   knock: n('knock', 3),
   splash: n('splash', 2),
   clank: n('clank', 4),
+  plunge: n('plunge', 4),
+  stroke: n('stroke', 6),
+  bubbles: n('bubbles', 5),
+  gasp: ['gasp-1'],
 }
 
-const loopsUsed = ['swell', 'wind', 'waves', 'buzz', 'pump', 'pipe', 'tone-hall', 'hvac', 'deep', 'underwater', 'slide', 'roar', 'breath', 'breath-fast']
+const loopsUsed = ['swell', 'wind', 'waves', 'buzz', 'pump', 'pipe', 'tone-hall', 'hvac', 'deep', 'underwater', 'slide', 'roar', 'breath', 'breath-fast', 'slosh', 'climb-out']
 bank.all = [...new Set([...Object.values(bank).flatMap((v) => (Array.isArray(v) ? v : Object.values(v).flat())), ...loopsUsed])]
 
 // Per-room acoustics and levels (dB). Zone 1 rooms are tiled halls of

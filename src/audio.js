@@ -42,6 +42,11 @@ function fresh() {
     dead: false,
     ride: null,
     bedsDue: true,
+    stroke: 0,
+    dripUntil: 0,
+    bodyDripAt: 0,
+    winded: 0,
+    leakAt: 0,
   }
 }
 
@@ -216,6 +221,10 @@ function startBeds(room) {
   state.deep = loop('deep', { bus: below, gain: 0, wet: 0, filter: { freq: 160 } })
   state.breath = loop('breath', { bus: body, gain: dB(-32), wet: 0.02 })
   state.breathFast = loop('breath-fast', { bus: body, gain: 0, wet: 0.02 })
+  // Water right at your chin while you swim, and the pool heard from inside
+  // it; both silent until you are in.
+  state.slosh = loop('slosh', { bus: body, gain: 0, wet: 0.3 })
+  state.inside = loop('underwater', { bus: under, gain: 1, wet: 0 })
 }
 
 export function resetAudio(n) {
@@ -302,14 +311,21 @@ function listener(p) {
 function die(p) {
   const now = ctx.currentTime
   state.dead = true
-  const stared = p.y > 0
+  // Swimming, it was always the thing below that ended it.
+  const swim = p.swimming || p.escape
+  const stared = swim || p.y > 0
   if (stared) {
     // The thing below takes you: a vast low groan, then the water closes over.
     play('roar', { bus: below, gain: dB(-3), wet: 0 })
     play(pick(bank.moan), { bus: below, gain: dB(-6), rate: 0.3, wet: 0, filter: { freq: 300 } })
   }
   const t = now + (stared ? 0.6 : 0.15)
-  play(pick(bank.splash), { at: [p.x, 0, p.s + 0.4], gain: dB(-2), wet: 0.4, bus: body, delay: t - now - 0.15, ref: 2 })
+  if (swim) {
+    // Dragged under from the surface: a heavy churn, then bubbles past your ears.
+    play(pick(bank.plunge), { bus: body, gain: dB(-5), rate: 0.7, wet: 0.3, delay: t - now - 0.1, filter: { freq: 1600 } })
+    play(pick(bank.bubbles), { bus: under, gain: dB(2), wet: 0, delay: t - now + 0.05 })
+    play(pick(bank.bubbles), { bus: under, gain: dB(-3), rate: 0.75, wet: 0, delay: t - now + 0.45 })
+  } else play(pick(bank.splash), { at: [p.x, 0, p.s + 0.4], gain: dB(-2), wet: 0.4, bus: body, delay: t - now - 0.15, ref: 2 })
   // Under the surface: the hall goes dull and distant, then everything fades.
   muffle.frequency.cancelScheduledValues(now)
   muffle.frequency.setValueAtTime(20000, t)
@@ -321,6 +337,121 @@ function die(p) {
   under.gain.setTargetAtTime(dB(-4), t, 0.08)
   under.gain.setTargetAtTime(0, t + 1.4, 0.35)
   master.gain.setTargetAtTime(0, t + 0.9, 0.35)
+}
+
+// In the water. Everything here reads state the game already keeps:
+// p.swimming and p.escape (the ladder), the stroke clock, and how high the
+// ears sit above the local water surface, measured as view.js measures the
+// camera's immersion.
+function swim(p, room, now) {
+  const t = p.time,
+    wet = p.swimming || p.escape
+  if (wet) {
+    const level = (p.sea?.sample ? p.sea.sample(p.x, p.s) : 0) + (room.n === 10 && !p.sea?.stream ? crest(t, p.s) : 0)
+    const ear = p.y + 1.57 - level
+    // 0 with the ears clear, 1 with the head under. Treading water the ears
+    // ride the waterline, so every stroke dips them in and out.
+    const sub = min(1, max(0, -ear / 0.12))
+    muffle.frequency.setTargetAtTime(18000 * (420 / 18000) ** sub, now, 0.025)
+    // Deeper down the pool's own noise thins out and the deep takes over.
+    state.depth = max(0, level - p.y - 1.65)
+    under.gain.setTargetAtTime(dB(-5) * sub * (1 - 0.65 * min(1, state.depth / 12)), now, 0.04)
+    if (!state.wet) {
+      // Going in: the body hits, then the rush of bubbles as you go under.
+      const force = min(1, max(0.35, (p.entrySpeed ?? state.fall) / 10))
+      play(pick(bank.plunge), { at: [p.x, 0, p.s], bus: body, gain: dB(-1) * (0.45 + 0.55 * force), rate: vary(0.04), wet: 0.6, ref: 2 })
+      // Heard from under the surface the same hit is one dull, heavy rush.
+      play(pick(bank.plunge), { bus: under, gain: dB(3) * force, rate: 0.8 * vary(0.04), wet: 0, filter: { freq: 900 } })
+      play(pick(bank.bubbles), { bus: under, gain: dB(-2) * force, rate: vary(0.08), wet: 0, delay: 0.1 })
+      state.stroke = Math.floor(p.stroke * 2)
+      state.shock = true
+    }
+    if (sub > 0.7 && !state.under) {
+      state.under = true
+      state.underAt = t
+    } else if (sub < 0.2 && state.under) {
+      state.under = false
+      // Back up after a real dunk: water streams off your head and you gulp air.
+      const held = t - state.underAt
+      if (held > 0.15) play(pick(bank.steps.splash), { bus: body, gain: dB(-16) * vary(0.2), rate: vary(0.08), wet: 0.2 })
+      if (state.shock || held > 0.5) {
+        // The first breath after going in is the cold-shock gasp.
+        play(pick(bank.gasp), { bus: body, gain: dB(state.shock ? -9 : -14) * vary(0.15), rate: vary(0.05), wet: 0.08, delay: 0.04 })
+        state.shock = false
+      } else if (held > 0.15) play(pick(bank.effort), { bus: body, gain: dB(-20) * vary(0.2), wet: 0.05, delay: 0.05 })
+    }
+    // Holding your breath under: as air runs low, a little escapes; when it
+    // runs out the rest goes in one burst and you claw for the surface.
+    if (sub > 0.8 && p.air !== undefined) {
+      if (p.air < 0.45 && t > state.leakAt) {
+        state.leakAt = t + 0.6 + 3 * p.air + random()
+        play(pick(bank.bubbles), { bus: under, gain: dB(-14 + 8 * (0.45 - p.air)) * vary(0.3), rate: 1.25 * vary(0.1), wet: 0 })
+      }
+      if (p.gasp && !state.outOfAir) play('bubbles-5', { bus: under, gain: dB(-2), wet: 0 })
+    }
+    state.outOfAir = !!p.gasp
+    // A duck dive: the surface closes over your head.
+    if (p.diving && !state.diving) play(pick(bank.bubbles), { bus: under, gain: dB(-8), rate: 0.9 * vary(0.1), wet: 0, delay: 0.1 })
+    state.diving = !!p.diving
+    state.sub = sub
+    state.fall = 0
+    state.steps = p.steps
+  } else if (state.wet) {
+    state.depth = 0
+    muffle.frequency.setTargetAtTime(20000, now, 0.05)
+    under.gain.setTargetAtTime(0, now, 0.05)
+    state.under = false
+  }
+
+  if (p.swimming) {
+    const moving = hypot(p.vx, p.vs) > 0.6,
+      half = Math.floor(p.stroke * 2)
+    state.slosh?.level.gain.setTargetAtTime(state.sub > 0.8 ? 0 : dB(moving ? -15 : -21), now, 0.15)
+    if (half !== state.stroke) {
+      state.stroke = half
+      const pull = half % 2 === 0,
+        at = [p.x - sin(p.yaw) * 0.45, 0, p.s + cos(p.yaw) * 0.45],
+        o = { at, bus: body, ref: 1.2, wet: 0.45, rate: vary(0.08) }
+      if (state.sub > 0.8) {
+        // A stroke with your head under: dull churn and your own bubbles.
+        play(pick(bank.stroke), { ...o, gain: dB(-12) * vary(0.2), filter: { freq: 700 } })
+        if (pull) play(pick(bank.bubbles), { bus: under, gain: dB(-10) * vary(0.3), rate: vary(0.1), wet: 0 })
+      } else if (moving) {
+        // The arms' pull breaks the surface; the kick stays under it.
+        play(pick(bank.stroke), { ...o, gain: dB(pull ? -4 : -16) * vary(0.2), filter: pull ? undefined : { freq: 1100 } })
+        if (pull && random() < 0.6) play(pick(bank.effort), { bus: body, gain: dB(-24) * vary(0.3), wet: 0.05, delay: 0.15 })
+      } else if (pull) {
+        // Treading water: small sculling sounds close in front.
+        play(pick(bank.stroke), { ...o, gain: dB(-17) * vary(0.3), filter: { freq: 2200 } })
+      }
+    }
+  } else state.slosh?.level.gain.setTargetAtTime(0, now, 0.4)
+
+  if (p.escape && !state.escape) {
+    // A hand slaps onto the rung, the body heaves out, water pours off it,
+    // a foot finds the bottom rung.
+    const l = p.escape,
+      at = [p.x + l.dx * 0.3, p.y + 1.4, p.s + l.ds * 0.3],
+      o = { at, bus: body, ref: 1.4, wet: 0.45 }
+    play(pick(bank.steps.metal), { ...o, gain: dB(-9) * vary(0.2), rate: 1.3 * vary(0.05) })
+    play(pick(bank.stroke), { ...o, at: [p.x, 0, p.s], gain: dB(-7), rate: 0.85 })
+    play(pick(bank.effort), { bus: body, gain: dB(-14) * vary(0.2), wet: 0.05, delay: 0.08 })
+    play('climb-out', { ...o, at: [p.x, 0.3, p.s], gain: dB(-3), delay: 0.15 })
+    play(pick(bank.steps.metal), { ...o, at: [p.x, p.y + 0.4, p.s], gain: dB(-7) * vary(0.2), rate: 0.95 * vary(0.05), delay: 0.32 })
+  }
+  if (state.escape && !p.escape && !p.swimming) {
+    state.dripUntil = t + 10
+    state.winded = t + 6
+    state.bodyDripAt = t + 0.2
+  }
+  // Out: water runs off you onto the deck, slower and slower.
+  if (!wet && t < state.dripUntil && t > state.bodyDripAt) {
+    const left = (state.dripUntil - t) / 10
+    state.bodyDripAt = t + 0.12 + (1 - left) * 1.2 * random()
+    play(pick(bank.drip), { at: [p.x + (random() - 0.5) * 0.4, p.y, p.s + (random() - 0.5) * 0.4], bus: body, gain: dB(-22) * left * vary(0.4), rate: 1.2 * vary(0.2), wet: 0.3, ref: 1 })
+  }
+  state.wet = wet
+  state.escape = p.escape
 }
 
 export function sound(p, room) {
@@ -349,7 +480,8 @@ export function sound(p, room) {
     const cruise = 0.5 + 0.5 * sin(t * 0.09) * sin(t * 0.037 + 1)
     // In the Silence stage even the deep goes quiet, until it starts to rise.
     const hush = silence && !rising ? 0.3 : 1
-    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (hush * (0.6 + cruise) + 5 * approach), now, rising ? 0.3 : silence ? 0.25 : 1.2)
+    const down = 1 + 2.5 * min(1, (state.depth || 0) / 10)
+    state.deep.level.gain.setTargetAtTime(dB(spec.deep) * (hush * (0.6 + cruise) * down + 5 * approach), now, rising ? 0.3 : silence ? 0.25 : 1.2)
     state.deep.src.playbackRate.setTargetAtTime(0.8 + 0.3 * approach, now, 1)
   }
   if (rising && !state.risen) {
@@ -360,15 +492,23 @@ export function sound(p, room) {
   if (p.stare < 3) state.risen = false
 
   // Breathing: steady and quiet; fast and close once the room goes silent.
+  // Swimming for the ladder, you are breathing hard from the first stroke.
   if (state.breath) {
-    state.breath.level.gain.setTargetAtTime(silence ? 0 : dB(-32), now, 0.6)
-    state.breathFast.level.gain.setTargetAtTime(silence ? dB(rising ? -14 : -19) : 0, now, 0.4)
+    const hard = p.swimming || p.escape || t < state.winded
+    // No breathing at all with your head under.
+    const held = (p.swimming || p.escape) && state.sub > 0.5
+    state.breath.level.gain.setTargetAtTime(silence || hard ? 0 : dB(-32), now, 0.6)
+    state.breathFast.level.gain.setTargetAtTime(held ? 0 : silence ? dB(rising ? -14 : -19) : hard ? dB(-20) : 0, now, held ? 0.08 : 0.4)
   }
+
+  swim(p, room, now)
 
   // Footsteps: stride lengthens with speed, as in a real gait.
   const ground = p.grounded,
-    kind = surface(ground),
     speed = hypot(p.vx, p.vs)
+  // Just out of the water, every step leaves a wet print.
+  let kind = surface(ground)
+  if (kind === 'tile' && t < state.dripUntil) kind = 'wet'
   if (p.steps < state.steps) state.steps = p.steps
   if (ground && p.steps - state.steps > 0.5 + 0.2 * speed) {
     state.steps = p.steps
