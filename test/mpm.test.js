@@ -1,3 +1,4 @@
+import { locate } from '../src/mpm.js'
 import { section } from '../src/boundaries.js'
 import { Basin } from '../src/waves.js'
 import { test } from 'node:test'
@@ -86,4 +87,33 @@ test('Drain Shaft • a returning parcel past the curved lip reaches a wet cell'
     volume += out[4 * k] * g.dx * g.ds
   }
   assert.ok(Math.abs(volume - 0.04 ** 3) < 1e-10)
+})
+
+test('distant swell cannot fill the plunge reserve while prior patches drain', () => {
+  for (const config of budgets.slice(1)) {
+    const sea = {
+      d: { left: -10, right: 10, length: 30 },
+      nx: 1,
+      ns: 1,
+      dx: 1,
+      ds: 1,
+      frames: [],
+      bursts: [{ x: 0, s: 10, strength: 5 }],
+      sample: () => 0,
+    }
+    const draining = Array.from({ length: config.zones - 1 }, (_, i) => ({
+      cx: i * 4 - 4,
+      cs: 17,
+      count: 10,
+    }))
+    for (const idle of [[], [{ cx: 0, cs: 10, count: 0 }]]) {
+      const m = { config, origins: [...draining, ...idle] }
+      const p = { x: 0, s: 2 }
+      locate(m, sea, p)
+      assert.ok(!m.origins.some((o) => o.feed))
+      locate(m, sea, { ...p, swimming: true })
+      assert.ok(m.origins.some((o) => o.feed && o.cx === p.x && o.cs === p.s))
+      assert.ok(draining.every((o) => m.origins.includes(o) && o.count === 10))
+    }
+  }
 })

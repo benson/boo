@@ -8,7 +8,8 @@ export async function zones({ n, mode, baseline, profile, fallback, seam }) {
     sea = p.sea
   const event = mode ?? (n === 1 ? 'wall' : 'rope')
   seam = seam && event === 'fall'
-  const breach = event === 'breach',
+  const optics = event === 'optics'
+  const breach = event === 'breach' || optics,
     fall = event === 'fall',
     rope = event === 'rope'
   const view = Object.create(p),
@@ -130,8 +131,37 @@ export async function zones({ n, mode, baseline, profile, fallback, seam }) {
         for (let k = -4; k <= 4; k++) sea.impulse(-5.53, 26.67 + k * 0.32, 0.36, 4.6)
       c.waterStep()
     }
-    if (i < start - 60 && i % 4) continue
+    const seconds = (i + 1) / 60
+    const still = optics && [7, 12, 15].includes(seconds)
+    if (i < start - 60 && i % 4 && !still) continue
     render(view)
+    if (optics) {
+      const shot = (tag, pose) => {
+        render(Object.assign(Object.create(p), pose))
+        shots[tag] = renderer.domElement.toDataURL('image/webp', 0.97)
+      }
+      if (still)
+        shot('approach-' + String(seconds).padStart(2, '0'), {
+          x: 1.85,
+          s: 35,
+          pitch: -1.34,
+          yaw: -0.42,
+        })
+      if (i === 180) shot('deck', { s: 3.28, y: 0.5, x: -0.5, pitch: -0.37, yaw: 0.08 })
+      if (i === 600)
+        shot('underwater', {
+          s: 34,
+          x: 1,
+          y: -1.98,
+          swimming: true,
+          stroke: 0,
+          pitch: -0.95,
+          yaw: -0.65,
+        })
+      if (i === 899) break
+      if (sea.zones?.busy) await sea.zones.pending
+      continue
+    }
     if (seam && i >= 38 && i <= 94 && i % 4 === 0 && sea.zones?.visible) inspect()
     if (!profile && i === start + Math.floor((frame * 60) / 24)) {
       ctx.drawImage(renderer.domElement, 0, 0, 1280, 720)

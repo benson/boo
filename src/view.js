@@ -2,11 +2,18 @@ import { drawFluid } from './particle-view.js'
 import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, field } from './surface.js'
 import { sediment } from './sediment.js'
-import { transport } from './hide.js'
+import { transport, columnLight } from './optics.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
 import * as T from 'three'
-import { prepareOcean, drawBreach, renderOcean, submerged, smoothSampling } from './ocean.js'
+import {
+  hideDepth,
+  prepareOcean,
+  drawBreach,
+  renderOcean,
+  submerged,
+  smoothSampling,
+} from './ocean.js'
 import { poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { reflectPanel } from './panels.js'
@@ -74,6 +81,8 @@ const quad = new T.Mesh(
       cameraWorld: { value: camera.matrixWorld },
       unproject: { value: camera.projectionMatrixInverse },
       frame: { value: hdr.texture },
+      hideDepth,
+      shadowSteps: uniforms.shadowSteps,
       submerged,
       toneMappingExposure: { value: 0.46 },
       immersion: { value: 2 },
@@ -96,6 +105,8 @@ const quad = new T.Mesh(
     uniform vec2 size;
     ${smoothSampling}
     ${transport}
+    uniform int shadowSteps;
+    ${columnLight}
     void main(){
       vec2 p=gl_FragCoord.xy/size-.5;
       float d=dot(p,p);
@@ -125,15 +136,8 @@ const quad = new T.Mesh(
           if(dir.y<=0.)path=min(solid,600.-hit.a);
           vec3 radiance=solid<600.-hit.a?col:hit.rgb;
           vec3 sea=throughWater(radiance,path);
-          float lengthWet=min(path,52.);
-          float beams=0.;
-          for(int i=0;i<16;i++){
-            float d=(float(i)+.5)*lengthWet/16.;
-            float light=incidentAt(cameraWorld[3].xyz+dir*d).a;
-            beams+=exp(-.026*d)*light/(.41+light)*lengthWet/16.;
-          }
-          sea+=vec3(.001,.006,.008)*beams+vec3(.35,.73,.81)*texture2D(sediment,uv).r;
-          sea=mix(sea,col*.59+vec3(.006,.063,.074),sky);
+          sea+=scatter(cameraWorld[3].xyz,dir,path,lens.y+edge);
+          sea+=texture2D(sediment,uv).rgb*(1.-sky);
           col=mix(col,sea,smoothstep(-.012,.012,edge));
         }
       }
@@ -153,13 +157,8 @@ const quad = new T.Mesh(
         vec4 hit=smoothLod(submerged,uv+.1*drift,2.+2.*depth);
         vec3 below=throughWater(hit.rgb,600.-hit.a);
         vec3 dir=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
-        float shaft=0.;
-        for(int i=0;i<16;i++){
-          vec3 at=cameraWorld[3].xyz+dir*(float(i)+.5)*1.35;
-          shaft+=incidentAt(at).a*.073;
-        }
-        vec3 water=vec3(.003,.062,.102)*(.28+shaft)+below*.62;
-        col=mix(col,water,sub);
+        vec3 water=below+scatter(cameraWorld[3].xyz,dir,600.-hit.a,elevation(basinUV(atLens)));
+        col=mix(col,ACESFilmicToneMapping(water),sub);
       }
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(mix(mix(col,vec3(.001,.008,.014),fade),vec3(1.),white),1.);

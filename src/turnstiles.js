@@ -1,5 +1,5 @@
 import { lighting, incident } from './lighting.js'
-import { transport } from './hide.js'
+import { transport, columnLight } from './optics.js'
 import { sediment } from './sediment.js'
 import { foamMap } from './foam.js'
 import { field, sampleField } from './surface.js'
@@ -56,6 +56,7 @@ const kits = new WeakMap()
 const projection =
   sampleField +
   incident +
+  transport +
   `
 uniform sampler2D submerged, waveA, waveB;
 uniform float clock, poolLength, ceiling;
@@ -206,9 +207,9 @@ function glaze(material, lightMap, corners) {
       }
       if(hallId!=13 && bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
         vec2 p=bathPoint.xz;
-        vec4 flux=incidentAt(vec3(p.x,-bathPoint.y,p.y));
+        vec4 flux=incidentAt(vec3(p.x,-abs(bathPoint.y),p.y));
         float light=clamp(flux.a/max(.03,flux.r)-1.,0.,1.);
-        outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a);
+        outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a)*transmission(abs(bathPoint.y)/toEmitter(flux).y);
       }
       if(hallId!=13 && abs(bathPoint.y-.5)<.024){
         vec3 N=inverseTransformDirection(normal,viewMatrix);
@@ -277,56 +278,19 @@ function glaze(material, lightMap, corners) {
 }
 
 // Integrate only to the first opaque obstruction.
-const column = `
-uniform sampler2D hideDepth;
-${transport}
-${smoothSampling}
-// Store distance subtracted from 600 m. Clear texels (alpha 1) then
-// recede into the deep when filtered instead of producing a near halo.
+const column =
+  columnLight +
+  smoothSampling +
+  `
+// The alpha buffer stores distance subtracted from 600 m. Keep
+// depth filtering independent of the colour blur at every tier.
 vec4 obstruction(vec2 uv){
-  // Never infer the end of a shaft from the colour blur. Mip 5 on Low
-  // is only 20 x 11 texels. Mixing clear ocean with the brow there moved
-  // the occluder by tens of metres when the same ray crossed the frame.
   float height=float(textureSize(submerged,0).y);
   float depth=600.-bicubicLevel(submerged,uv,height>600.?2:1).a;
   float blur=clamp(log2(height*.038),0.,5.)*smoothstep(43.,265.,depth);
   vec4 form=smoothLod(submerged,uv,blur);
   form.a=depth;
   return form;
-}
-// The eye buffer bounds the march. The overhead map bounds the light.
-// All light and particle coordinates are in hall metres.
-vec3 scatter(vec3 origin,vec3 ray,float hit,bool windowView){
-  vec3 sum=vec3(0.);
-  float farT=min(290.,max(.01,hit));
-  int steps=shadowSteps;
-  for(int i=0;i<steps;i++){
-    float u=(float(i)+.5)/float(steps);
-    float t=farT*u*u;
-    float dt=2.*farT*u/float(steps);
-    vec3 v=origin+ray*t;
-    vec4 light=incidentAt(v);
-    float beam=light.a/(.41+light.a);
-    float depth=max(0.,-v.y);
-    vec3 trans=transmission(t+depth);
-    // A beam can pass behind the animal even when this viewing ray
-    // misses it. Look up the upper surface along the shaft in hall space.
-    vec2 q=vec2(v.x,-v.z-bounds.z*.5)/384.+.5;
-    float top=600.*textureLod(hideDepth,q,1.).r;
-    vec2 incoming=light.gb/max(.001,light.r);
-    if(dot(incoming,incoming)>.001 && top<depth){
-      q-=incoming*(depth-top)/384.;
-      top=600.*textureLod(hideDepth,q,1.).r;
-    }
-    float shade=smoothstep(top-3.,top+3.,depth)*
-      (1.-smoothstep(.46,.5,max(abs(q.x-.5),abs(q.y-.5))));
-    // Scattered fill loses the downstream half of its neighbourhood
-    // at an opaque boundary. Its reach is measured along the wet ray.
-    float fill=1.-.49*exp(-.035*(hit-t));
-    float intensity=(.00065+.0066*beam)*(1.-.94*shade);
-    sum+=trans*intensity*fill*dt;
-  }
-  return sum*(windowView?vec3(.084,.48,.74):vec3(.19,.98,1.21));
 }`
 
 function observationWindow(shaft) {
@@ -349,33 +313,27 @@ function observationWindow(shaft) {
         if(plant || cameraPosition.z < -39.){
           vec2 glass=slope(basinUV(pane))*.025;
           vec4 animal=texture2D(submerged,uv+glass*.038);
-          float empty=1.-smoothstep(1.,2.,animal.a);
-          float path=600.-animal.a;
-          vec4 field=incidentAt(pane);
-          float fall=exp(-max(0.,-pane.y)*.078);
-          vec3 volume=mix(vec3(.001,.015,.033),vec3(.024,.193,.223),fall);
-          volume*=.62+min(1.,field.a);
-          float rear=smoothstep(40.,71.,-pane.z);
-          vec3 murk=vec3(.001,.014,.029);
-          vec3 sea=mix(throughWater(animal.rgb,path),volume,empty);
-          if(!plant)sea=mix(sea,murk,.11+.54*rear+.19*(1.-fall));
-          sea+=volume*(1.-empty)*(.027+.051*fall);
+          // The capture includes the viewer's dry side of the pane.
+          // The shaft has a virtual 58 degree camera looking through
+          // 7 m of glazing. In the slide we know the actual pane hit.
+          vec2 plane=(uv-.5)*vec2(7.*16./9.,7.);
+          float air=plant?length(vec3(plane,3.5/tan(radians(29.)))):distance(pane,cameraPosition);
+          float path=max(0.,600.-animal.a-air);
+          vec3 sea=throughWater(animal.rgb,path)+scatter(pane,ray,path,0.)+portScatter(plant,path);
           float rib=abs(fract(-pane.z*.25)-.5);
           if(!plant)sea+=vec3(.06,.19,.22)*(pow(2.*rib,54.)+.28*pow(abs(pane.x)/1.61,8.));
           else {
             vec2 edge=min(uv,1.-uv);
-            float shafts=field.a;
-            sea*=vec3(.66,.81,.78)*(.46+.54*smoothstep(0.,.19,min(edge.x,edge.y)));
-            sea+=vec3(.019,.089,.092)*shafts*(.18+empty);
+            sea*=.46+.54*smoothstep(0.,.19,min(edge.x,edge.y));
             sea+=vec3(.065,.11,.12)*pow(max(0.,1.-abs(dot(ray,vec3(0.,0.,1.)))),5.);
           }
-          gl_FragColor=vec4(sea+scatter(cameraPosition,ray,path,true)*(plant?.54:.24),1.);
+          gl_FragColor=vec4(sea,1.);
           return;
         }
         vec4 form=obstruction(uv);
         float hit=form.a;
         vec3 abyss=throughWater(form.rgb,max(0.,hit-distance(cameraPosition,pane)));
-        abyss+=scatter(cameraPosition,ray,hit,true);
+        abyss+=scatter(pane,ray,max(0.,hit-distance(cameraPosition,pane)),0.);
 
         float ring=abs(fract(-pane.z*.25)-.5);
         float rails=pow(abs(pane.x)/1.61,12.);
@@ -616,7 +574,7 @@ export function poolMaterial(base) {
       float depth=linearZ(texture2D(depthTex,uv).r)-surface;
       vec2 glassUV=uv;
       if(depth>0.&&surface+depth<349.){
-        vec3 bent=refract(-eye,N,1./1.333);
+        vec3 bent=refract(-eye,N,1./seaIOR);
         float reach=depth/max(.01,(mat3(viewMatrix)*eye).z);
         float segment=min(1.2,reach*length(eye.xz)/max(.08,length(bent.xz)));
         vec4 q=lens*viewMatrix*vec4(wp+bent*segment,1.);
@@ -634,8 +592,8 @@ export function poolMaterial(base) {
       // aspect and rotates with the lens, especially away from centre.
       // The ocean camera already looks into the water. Reproject the
       // *change* from a flat interface to keep its world rays registered.
-      vec3 levelRay=refract(-eye,vec3(0.,1.,0.),1./1.333);
-      vec3 rayIn=normalize(-eye+refract(-eye,N,1./1.333)-levelRay);
+      vec3 levelRay=refract(-eye,vec3(0.,1.,0.),1./seaIOR);
+      vec3 rayIn=normalize(-eye+refract(-eye,N,1./seaIOR)-levelRay);
       vec4 projected=lens*vec4(mat3(viewMatrix)*rayIn,0.);
       vec2 oceanUV=.5+.5*projected.xy/max(.001,projected.w);
       // The colour buffer ends at the frustum. Ease back to the
@@ -647,27 +605,31 @@ export function poolMaterial(base) {
       float hit=form.a;
       float waterPath=max(0.,hit-distance(wp,cameraPosition));
       vec3 ocean=throughWater(form.rgb,waterPath);
-      vec3 shafts=scatter(wp,rayIn,waterPath,false);
-      float motes=texture2D(sediment,oceanUV).r;
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
-      // Incoming light also crosses the interface before it reaches
-      // submerged ceramic. Suppress the dry environment reflection there.
-      structure=throughWater(structure*mix(vec3(1.),vec3(.22,.54,.59),smoothstep(.0,.37,path)),path);
-      vec3 deep=ocean+shafts+vec3(.36,.89,1.)*motes;
-      if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
-      // Use opaque depth for occlusion and the same transport as the animal.
       float solid=(1.-step(349.,depth+surface))*(1.-smoothstep(waterPath-.25,waterPath,path));
-      vec3 pool=mix(deep,structure,solid);
+      vec3 shafts=vec3(0.);
+      #ifdef PARTICLE_PHASE
+      // Detached sheets refract the already-integrated backdrop below.
+      if(separate<1.)
+      #endif
+        shafts=scatter(wp,rayIn,mix(waterPath,path,solid),state.x);
+      vec3 snow=texture2D(sediment,oceanUV).rgb;
+      float motes=snow.g;
+      // Downwelling light on submerged ceramic travels from the
+      // interface to the hit, then back up the refracted segment.
+      float down=path*max(0.,-refract(-eye,N,1./seaIOR).y);
+      structure=throughWater(structure*downwelling(down),path);
+      vec3 pool=mix(ocean+snow,structure,solid)+shafts;
       vec4 flow=texture2D(currents,st);
       vec2 material=p-flow.zw*vec2(1.,-1.);
       float churn=smoothstep(.012,.65,length(n)+abs(state.y)*.19+.16*length(flow.xy));
       float facing=clamp(dot(eye,N),0.,1.);
-      // Exact unpolarized Fresnel, air to fresh water. Keep radiance
+      // Exact unpolarized Fresnel, air to seawater. Keep radiance
       // linear until after reflection and transmission have been mixed.
-      float ior=1.333;
-      float ct=sqrt(1.-(1.-facing*facing)/(ior*ior));
-      float rs=(facing-ior*ct)/(facing+ior*ct);
-      float rp=(ior*facing-ct)/(ior*facing+ct);
+
+      float ct=sqrt(1.-(1.-facing*facing)/(seaIOR*seaIOR));
+      float rs=(facing-seaIOR*ct)/(facing+seaIOR*ct);
+      float rp=(seaIOR*facing-ct)/(seaIOR*facing+ct);
       float fresnel=.5*(rs*rs+rp*rp);
       vec3 ray=reflect(-eye,N);
       float rough=.68*churn+.26*state.z;
@@ -682,46 +644,52 @@ export function poolMaterial(base) {
       pool+=min(1.3,incidentAt(wp).r)*vec3(.018,.109,.12)*lit*.6;
       float downlight=min(1.3,incidentAt(wp).a);
       pool+=downlight*vec3(.012,.144,.135)*crest*(.28+.72*(1.-facing));
-      if(hallId>=9){
-        pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
-        pool+=vec3(.13,.63,.94)*glow(p)*(.27+.56*smoothstep(125.,360.,waterPath));
-      }
+      if(hallId>=9)pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
       // Bank dimming above affects transmitted radiance. The reflected
       // room already includes its own lights and shadows.
       #ifdef PARTICLE_PHASE
       // Detached sheets have a second interface. Use the actual
       // lit scene (including water) at the refracted exit point.
-      vec3 exitPoint=wp+refract(-eye,N,1./ior)*thickness;
+      vec3 exitPoint=wp+refract(-eye,N,1./seaIOR)*thickness;
       vec4 exitClip=lens*viewMatrix*vec4(exitPoint,1.);
       vec2 outUV=.5+.5*exitClip.xy/max(.01,exitClip.w);
       vec3 behind=texture2D(backdrop,mix(uv,outUV,border(outUV))).rgb;
-      pool=mix(pool,throughWater(behind,thickness),separate);
+      vec3 thin=throughWater(behind,thickness)+thickness*scatterAt(incidentAt(wp),-eye,thickness*.5,thickness*.5);
+      pool=mix(pool,thin,separate);
       #endif
       pool=mix(pool,reflected,fresnel);
-      // Comb material coordinates along the pressure front. Old foam
-      // survives only in winding threads, with scattered bubble rims.
-      vec2 coord=material*vec2(.34,.64)+.115*n;
-      coord+=vec2(flow.y,flow.x)*.12;
-      vec4 lace=texture2D(foamTex,coord);
-      vec4 grains=texture2D(foamTex,material*1.24+lace.ra*.027);
-      float marble=abs(fract(2.2*lace.r+.37*grains.a+1.85*state.z)-.5);
-      float aeration=state.z;
-      float thread=1.-smoothstep(.006,.028+.093*aeration,marble);
-      float fringe=smoothstep(.44,.83,lace.a+.36*grains.r+.16*aeration);
-      float bubbles=grains.g*.75+lace.g*.42;
-      float white=smoothstep(.025,.41,aeration)*fringe*(thread*.89+bubbles*.73);
-      float trail=1.-smoothstep(.0,.041,abs(fract(1.7*aeration+.61*lace.a+.21*grains.r+.36*flow.y)-.5));
-      white+=trail*fringe*smoothstep(.045,.18,aeration)*.42;
-      float fresh=smoothstep(.68,1.,aeration)*smoothstep(.21,.8,abs(state.y));
-      white+=.78*fresh*smoothstep(.31,.71,lace.r+grains.b*.29);
-      pool=mix(pool,vec3(.83,1.08,1.11)*(.47+.53*downlight)*(.7+.47*grains.b),min(.96,white));
+      // Gas fraction controls optical thickness. The bubble map only
+      // resolves sub-cell rims. It cannot create whitewater on its own.
+      float gas=clamp(state.z,0.,1.);
+      float radius=mix(.0028,.00065,smoothstep(.0,.55,gas));
+      vec2 bubblesUV=material*.72+vec2(flow.y,flow.x)*.035;
+      vec4 bubbles=texture2D(foamTex,bubblesUV);
+      vec4 fine=texture2D(foamTex,material*1.65);
+      float rim=.68*bubbles.g+.32*fine.g;
+      // Local air fraction gradient per metre, independent of camera
+      // range. The shortest-lived threads trace steep entrainment fronts.
+      vec2 span=max(vec2(.0001),vec2(length(dFdx(wp)),length(dFdy(wp))));
+      float edge=length(vec2(dFdx(gas),dFdy(gas))/span);
+      float lace=smoothstep(.55,2.5,edge)*(.28+.72*bubbles.a);
+      float depthAerated=.019*gas;
+      #ifdef PARTICLE_PHASE
+      depthAerated=mix(depthAerated,min(.065,thickness)*gas,separate);
+      #endif
+      // Projected area per volume of bubbles = 3 phi / (4 r).
+      float tau=.75*gas*depthAerated/(radius*max(.48,facing));
+      float cover=(1.-exp(-tau))*min(.91,.095+.49*rim+.68*lace);
+      vec4 flux=incidentAt(wp);
+      float irradiance=flux.r/(.15+flux.r);
+      vec3 froth=vec3(.78,.88,.87)*irradiance*mix(.48,1.,max(0.,dot(toEmitter(flux),N)));
+      froth*=exp(-7.*depthAerated)*(1.+.85*lace);
+      pool=mix(pool,froth,cover);
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.
       // Recognition is gameplay-only. Never use the head weight in RGB.
       vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
       float head=1.-smoothstep(9.,20.,length(local.xy));
-      float visible=(1.-smoothstep(80.,145.,waterPath))*smoothstep(.18,.52,facing)*(1.-solid);
+      float visible=smoothstep(.001,.022,transmission(waterPath).g)*smoothstep(.18,.52,facing)*(1.-solid);
       float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
       gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.27,.36,.35),smoothstep(12.,65.,distance(cameraPosition,wp))*.68*(1.-fresnel)),1.-danger);
       #ifdef PARTICLE_PHASE

@@ -49,11 +49,12 @@ export function contrast() {
     if (!o.isMesh) return
     patch(
       o.material,
-      'gl_FragColor=vec4(film,',
+      'gl_FragColor=vec4(film,max(',
       `
       if(mode==1)film=ocular?vec3(1.,0.,0.):vec3(0.,1.-step(17.,length(objectPoint.xy)),0.);
-      if(mode>=2)film=vec3(mode==2?0.:.12);
-      gl_FragColor=vec4(film,`,
+      // Use a unit radiance step, measurable even through 12 m of water.
+      if(mode>=2)film=vec3(mode==2?0.:1.);
+      gl_FragColor=vec4(film,max(`,
     )
   })
   patch(
@@ -74,7 +75,9 @@ export function contrast() {
   const f = T.DataUtils.fromHalfFloat
   const y = (a, i) => 0.2126 * f(a[i]) + 0.7152 * f(a[i + 1]) + 0.0722 * f(a[i + 2])
   const report = []
-  Object.assign(p, { phase: 0, x: 1.85, s: 35, pitch: -1.41, yaw: 0, time: 40, crossing: 0 })
+  // Observe the rim off axis. Directly over the rising pupil the hide
+  // falls outside the frame before the last sample.
+  Object.assign(p, { phase: 0, x: 1.85, s: 31, pitch: -1.41, yaw: 0, time: 40, crossing: 13.2 })
   for (const level of [0, 2.25, 3.2, 3.9, 4.35]) {
     p.stare = level
     const normal = read(0)
@@ -83,14 +86,15 @@ export function contrast() {
     body.visible = true
     const mask = read(1)
     const black = read(2)
-    const grey = read(3)
+    const white = read(3)
     const bins = new Map()
     // Mark only pure pixels. The opaque decks/ropes have alpha one.
     for (let i = 0; i < mask.length; i += 4) {
       if (mask[i + 3] !== 0) continue
       const id = f(mask[i]) > 0.985 ? 0 : f(mask[i + 1]) > 0.985 ? 1 : -1
       if (id < 0) continue
-      const bin = Math.floor(f(mask[i + 2]) / 2)
+      // A 2 m interval now spans more than a factor of two in radiance.
+      const bin = Math.floor(f(mask[i + 2]) * 10)
       if (!bins.has(bin))
         bins.set(bin, [
           [0, 0, 0],
@@ -99,14 +103,14 @@ export function contrast() {
       const v = bins.get(bin)[id]
       v[0]++
       v[1] += Math.abs(y(normal, i) - y(open, i))
-      v[2] += y(grey, i) - y(black, i)
+      v[2] += y(white, i) - y(black, i)
     }
     const sums = [0, 0, 0, 0, 0, 0]
     for (const [bin, [eye, hide]] of bins) {
       const count = Math.min(eye[0], hide[0])
       if (count < 30) continue
       sums[0] += count
-      sums[1] += count * (2 * bin + 1)
+      sums[1] += count * (0.1 * bin + 0.05)
       for (let j = 0; j < 2; j++) {
         sums[2 + j * 2] += (count * eye[j + 1]) / eye[0]
         sums[3 + j * 2] += (count * hide[j + 1]) / hide[0]

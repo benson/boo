@@ -159,7 +159,9 @@ export function lock() {
     shaft: track(a, b, new T.Vector3(4, -4, -29), 1),
     shaftRim: track(a, b, new T.Vector3(5, -4, -30), 1),
     shaftFar: track(a, b, new T.Vector3(4, -4, -31), 1),
-    edge: track(a, b, point(w * 0.64, h * 0.52, a.c), 3),
+    // Cover the contour at the shallower patrol depth. A narrow
+    // patch on the smooth dome can slide along an iso-depth arc.
+    edge: track(a, b, point(w * 0.64, h * 0.52, a.c), 3, 84),
   }
   // Use actual untonemapped glint, mote and reflected fixture light.
   // Choose a bright feature with enough clearance for the search on

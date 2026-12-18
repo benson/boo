@@ -4,6 +4,7 @@ import { renderSediment } from './sediment.js'
 import { lighting } from './lighting.js'
 import { asset, model } from './assets.js'
 import * as T from 'three'
+import { transport } from './optics.js'
 import { hideShader } from './hide.js'
 
 // Metres. The halls sit alongside one another in a single ocean coordinate
@@ -164,6 +165,7 @@ const side = new T.WebGLRenderTarget(768, 432, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const aperture = { value: side.texture }
+const glazing = { value: 0 }
 const reveal = { value: 0 },
   blink = { value: 0 }
 // In the last doorway the very same ocean is seen from above, in daylight.
@@ -183,6 +185,7 @@ const horizon = new T.Mesh(
  }`,
     fragmentShader: `
  ${sampleField}
+ ${transport}
  varying vec3 world;
  uniform sampler2D reflection;
  uniform mat4 reflectedView;
@@ -192,13 +195,19 @@ const horizon = new T.Mesh(
    vec2 uv=clamp(vec2(.5+p.x/extent.y,-p.y/extent.z),.001,.999);
    vec2 n=slope(uv);
    float ripple=elevation(uv);
-   vec3 sea=mix(vec3(.11,.29,.32),vec3(.53,.82,.85),smoothstep(.0,18.,d+ripple*8.));
+   // The ending is open to the sky. Integrate the diffuse term
+   // analytically to infinity under a uniform overcast sky.
+   vec3 eye=normalize(cameraPosition-world);
+   vec3 normal=normalize(vec3(n.x,1.,n.y));
+   vec3 ray=refract(-eye,normal,1./seaIOR);
+   vec3 sea=vec3(35.,64.,78.)*phaseHG(.5*ray.y)*scattering/
+      (absorption+scattering+diffuseKd*max(0.,-ray.y));
    float glint=pow(max(0.,ripple),2.)*(1.-smoothstep(4.,100.,d));
    vec4 proj=reflectedView*vec4(world,1.);
    vec2 st=proj.xy/proj.w*.5+.5;
    vec4 mirage=texture2D(reflection,st+n*vec2(.064,.083),1.5);
-   sea=mix(sea+glint+vec3(.14,.18,.16)*ripple,vec3(1.48,1.58,1.5),smoothstep(24.,620.,d));
-   float fresnel=pow(1.-clamp(1.7/d,0.,1.),5.);
+   float fresnel=.021+.979*pow(1.-clamp(dot(eye,normal),0.,1.),5.);
+   sea=mix(sea+glint,vec3(1.48,1.58,1.5),fresnel);
    gl_FragColor=vec4(mix(sea,mirage.rgb,.58*fresnel*mirage.a),1.);
  }`,
   }),
@@ -244,6 +253,7 @@ export async function loadCreature(loader, clock) {
           depthOnly,
           sectionOnly,
           exposed,
+          glazing,
           clearance,
           planSize,
           bathSize: field.extent,
@@ -368,13 +378,15 @@ export function passUnder(model, n, p) {
   const lane = n === 2 ? 37 : n === 6 ? 21 : 28
   const drift = Math.tanh(u)
   const offset = (n === 6 ? -1 : 1) * (4 + 8 * drift)
-  anchor(model, stare, t, x + offset, lane - z + 6 * drift, 6.8 + 7.6 * (1 - lift))
+  // Keep the actual cornea near the optical range of Type III.
+  // The sim sees this same, shallower patrol before terminal ascent.
+  anchor(model, stare, t, x + offset, lane - z + 6 * drift, 4.15 + 7.6 * (1 - lift))
   return lift * free
 }
 export function swim(model, n, p) {
   if (p.title) {
     const t = p.time
-    anchor(model, 0, t, 9 + 9 * Math.sin(t * 0.077), 23, 54 + 5 * Math.cos(0.17 * t))
+    anchor(model, 0, t, 9 + 9 * Math.sin(t * 0.077), 23, 5.7 + 1.1 * Math.cos(0.17 * t))
     return 0
   }
   if (n === 13) {
@@ -408,8 +420,8 @@ function patrol(model, n, p) {
   const lane =
     n === 8 ? 16 : 15 + 19 * Math.tanh((0.22 * patrol) / 19) + 5 * Math.sin(0.028 * phase)
   const depth = deep
-    ? 10 + 2 * Math.cos((patrol * 2 * Math.PI) / (n === 10 ? 45 : 80))
-    : 11 + 1.6 * Math.sin(0.14 * phase)
+    ? 5.65 + 1.35 * Math.cos((patrol * 2 * Math.PI) / (n === 10 ? 45 : 80))
+    : 5.4 + 1.25 * Math.sin(0.14 * phase)
   anchor(model, approach(p), (p.phase ?? 0) + t, x + offset, lane - z, depth)
   return 0
 }
@@ -453,8 +465,9 @@ export function prepareOcean(camera, p, room, clock, quality) {
     // Carry the pupil with the rider, not the direction they're looking.
     const travel = smooth(p.s, 36, 78)
     eye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-    eye.position.set(-24 + 35 * travel, -5, 31).applyMatrix4(body.matrixWorld)
-    eye.lookAt(target.set(-2 + 29 * travel, -5, 3).applyMatrix4(body.matrixWorld))
+    // Frame the glass within the visibility range of the same water.
+    eye.position.set(-10 + 19 * travel, -3, 16).applyMatrix4(body.matrixWorld)
+    eye.lookAt(target.set(1 + 10 * travel, -3, 3).applyMatrix4(body.matrixWorld))
     eye.rotateX(0.35)
     eye.quaternion.multiply(camera.quaternion)
   }
@@ -507,18 +520,22 @@ export function renderOcean(renderer, camera, size, p, room, quality) {
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
   renderer.setRenderTarget(hit)
   if (tunnel) reveal.value = 1
+  glazing.value = tunnel ? 1.61 : 0
   drawAnimal(renderer, eye)
-  if (!tunnel && !daylight.value) renderSediment(renderer, camera, hit, time)
+  glazing.value = 0
+  if (!tunnel && !daylight.value) renderSediment(renderer, camera, hit, time, room)
   if (room === 8) {
     const width = Math.round(1600 * quality.scale)
     side.setSize(width, Math.round((width * 9) / 16))
     // The shaft glazing cuts across one socket at close range.
     const sweep = 7 * Math.sin(0.095 * time)
     sideEye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-    sideEye.position.set(-6 + sweep, 1, 33).applyMatrix4(body.matrixWorld)
-    sideEye.lookAt(target.set(-7 + 0.45 * sweep, -3, 6).applyMatrix4(body.matrixWorld))
+    sideEye.position.set(-3 + sweep, 1, 18.9).applyMatrix4(body.matrixWorld)
+    sideEye.lookAt(target.set(-2 + 0.45 * sweep, -2, 6).applyMatrix4(body.matrixWorld))
     renderer.setRenderTarget(side)
+    glazing.value = 3.5 / Math.tan(T.MathUtils.degToRad(29))
     drawAnimal(renderer, sideEye)
+    glazing.value = 0
   }
   renderer.setClearColor(clear, alpha)
 }

@@ -17,6 +17,7 @@ let lamps, blocks, mounts
 const seconds = { value: 0 },
   movingBank = { value: false }
 export const lighting = {
+  portFlux: { value: 0 },
   eyeshine: { value: Array.from({ length: 8 }, () => new T.Vector4()) },
   lampX: { value: Array.from({ length: 8 }, () => new T.Vector3()) },
   lampY: { value: Array.from({ length: 8 }, () => new T.Vector3()) },
@@ -285,6 +286,7 @@ export function illuminate(renderer, scene, camera, tier, time) {
       (l.width * l.height)
   })
   // Keep reflected rectangles on the cornea in hall space.
+  lighting.portFlux.value = 0
   lighting.eyeshine.value.forEach((light, i) => {
     const panel = cluster[i]
     if (!panel) {
@@ -293,6 +295,7 @@ export function illuminate(renderer, scene, camera, tier, time) {
     }
     const { x, y, z } = panel.position
     light.set(x, y, z, panel.intensity)
+    lighting.portFlux.value += panel.intensity * panel.width * panel.height
     lighting.lampX.value[i].set(panel.width * 0.5, 0, 0).applyQuaternion(panel.quaternion)
     lighting.lampY.value[i].set(0, panel.height * 0.5, 0).applyQuaternion(panel.quaternion)
   })
