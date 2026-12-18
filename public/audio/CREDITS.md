@@ -49,3 +49,12 @@ Most are CC0 or public domain and need no credit; they are listed anyway so each
 | swiming pool underwater.wav (splash) | bruno.auzet | CC0 1.0 | https://freesound.org/people/bruno.auzet/sounds/706430/ |
 | Footsteps, barefoot on wet tile.wav (steps) | SpliceSound | CC0 1.0 | https://freesound.org/people/SpliceSound/sounds/338106/ |
 | Barefoot walking on tiles (steps) | johnnydekk | CC0 1.0 | https://freesound.org/people/johnnydekk/sounds/614628/ |
+| G54-26-Person Swimming.wav (swim) | craigsmith | CC0 1.0 | https://freesound.org/people/craigsmith/sounds/438845/ |
+| POOL SWIMMING R-L (swim) | tbsounddesigns | CC0 1.0 | https://freesound.org/people/tbsounddesigns/sounds/530158/ |
+| splash body dive into water pool.flac (swim) | kyles | CC0 1.0 | https://freesound.org/people/kyles/sounds/637823/ |
+| POOL CANONBALL DIVE 4 (swim) | tbsounddesigns | CC0 1.0 | https://freesound.org/people/tbsounddesigns/sounds/530152/ |
+| Guy retching water and gasping for air.wav (swim) | Tonsofpaperbrokenpen | CC0 1.0 | https://freesound.org/people/Tonsofpaperbrokenpen/sounds/157835/ |
+| 26.07.26- Underwater Bubble (swim) | Valerie-Vivegnis | CC0 1.0 | https://freesound.org/people/Valerie-Vivegnis/sounds/865358/ |
+|  Aquatic sound of some bubble in a swimming pool (underwater recording) (splash) | felix.blume | CC0 1.0 | https://freesound.org/people/felix.blume/sounds/209459/ |
+| G54-33-Swimming and Drips.wav (lapping) | craigsmith | CC0 1.0 | https://freesound.org/people/craigsmith/sounds/438852/ |
+| 200620 Splashes, jumping in pool, water, Mineral Springs Rd, Hamilton, 3pm.flac (splash) | TRP | CC0 1.0 | https://freesound.org/people/TRP/sounds/567942/ |
