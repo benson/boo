@@ -74,8 +74,9 @@ test('an idle swimmer is carried by the measured surge and follows its elevation
   p.sea.u.fill(0.64)
   p.sea.w.fill(-0.35)
   p.sea.h.fill(0.42)
+  p.y = 0.42 - 1.565
   plunge(p)
-  for (let i = 0; i < 120; i++) paddle(p, [], 2, 0, 0, 0, 1 / 120)
+  for (let i = 0; i < 240; i++) paddle(p, [], 2, 0, 0, 0, 1 / 120)
   assert.ok(p.x > 0.46 && p.s < 17.78)
   assert.ok(Math.abs(p.y - (0.42 - 1.54)) < 0.14)
 })

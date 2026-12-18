@@ -5,6 +5,7 @@ import { crest, spawn, tick, stare, atExit, retryPoint } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter, stream } from './rooms.js'
 import { levelSelect, levels, menuKeys, roomShortcut, startRoom } from './levels.js'
+import { bank } from './sounds.js'
 import { startAudio, pauseAudio, resetAudio, setVolume, sound } from './audio.js'
 
 const $ = (s) => document.querySelector(s)
@@ -146,6 +147,7 @@ async function change(n, restart = false, transition = false) {
   installServices(basin, room.services)
   if (n === 13) room.audio = { ...room, blocks: [] }
   resetAudio(n)
+  listener?.listen(p)
   if (started) render()
   else opening()
   document.body.classList.add('ready')
@@ -164,10 +166,78 @@ function travel(n, restart = false) {
   return change(n, restart, true).catch(fail)
 }
 
+// The mixer accepts a context. Route its output through an ear filter
+// while swimming. The sample bank, mixer and death sequence stay intact.
+class ListenerContext extends AudioContext {
+  get destination() {
+    return this.ears ?? super.destination
+  }
+  constructor() {
+    super({ latencyHint: 'interactive' })
+    this.ears = this.createBiquadFilter()
+    this.ears.frequency.value = 20000
+    this.ears.Q.value = 0.5
+    this.ears.connect(super.destination)
+    this.personal = this.createGain()
+    this.personal.connect(this.ears)
+    this.pulse = this.createBiquadFilter()
+    this.pulse.frequency.value = 120
+    this.pulse.connect(this.personal)
+    this.buffers = {}
+    for (const name of ['underwater', bank.splash[0], bank.knock[0]]) {
+      fetch(import.meta.env.BASE_URL + 'audio/' + name + '.m4a')
+        .then((r) => r.arrayBuffer())
+        .then((bytes) => this.decodeAudioData(bytes))
+        .then((buffer) => {
+          this.buffers[name] = buffer
+          if (name === 'underwater') this.wash = this.cue(name, 0, 1, 0, true)
+        })
+        .catch(() => {}) // Continue with the dry mix if decoding is unavailable.
+    }
+  }
+  cue(name, gain, rate, delay = 0, loop = false) {
+    if (!this.buffers[name]) return
+    const voice = this.createBufferSource(),
+      level = this.createGain()
+    voice.buffer = this.buffers[name]
+    voice.loop = loop
+    voice.playbackRate.value = rate
+    level.gain.value = gain
+    voice.connect(level).connect(name === bank.knock[0] ? this.pulse : this.personal)
+    voice.start(this.currentTime + delay)
+    return level.gain
+  }
+  listen(p) {
+    const now = this.currentTime
+    this.personal.gain.value = Number($('#volume').value)
+    if (this.owner !== p) {
+      this.owner = p
+      this.entry = undefined
+      this.next = 0
+    }
+    if (p.swimming && p.entryTime !== this.entry) {
+      this.entry = p.entryTime
+      this.cue(bank.splash[0], Math.min(0.8, p.entrySpeed * 0.11), 0.91)
+    }
+    const depth = p.swimming || p.escape ? p.sea.sample(p.x, p.s) - p.y - 1.65 : -1
+    const wet = Math.min(1, Math.max(0, (depth + 0.04) / 0.09))
+    this.ears.frequency.setTargetAtTime(20000 * Math.pow(0.029, wet), now, 0.043)
+    this.wash?.setTargetAtTime(wet * 0.36, now, 0.08)
+    if (wet > 0.6 && now >= this.next && !p.death) {
+      const panic = Math.max(1 - p.air, p.stare / 6)
+      const level = 0.23 + 0.58 * panic
+      this.cue(bank.knock[0], level, 0.51)
+      this.cue(bank.knock[0], 0.6 * level, 0.42, 0.15)
+      this.next = now + 0.91 - 0.5 * panic
+    }
+  }
+}
+let listener
 function play(reset, target) {
   if (loading || pending) return
   pending = { reset, target }
-  startAudio()
+  listener ??= new ListenerContext()
+  startAudio(listener)
   // A denied request leaves the title and saves intact.
   canvas.requestPointerLock()?.catch(lockDenied)
 }
@@ -222,6 +292,11 @@ document.addEventListener('keydown', (e) => {
     if (target) return active ? travel(target) : play(false, target)
   }
   if (!active) return
+  if (
+    e.code === 'Space' ||
+    (p.swimming && e.ctrlKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code))
+  )
+    e.preventDefault()
   keys.add(e.code)
   if (e.code === 'Space' && !e.repeat) p.buffer = 0.1
   if (e.code === 'Escape') document.exitPointerLock()
@@ -320,6 +395,7 @@ function advance(dt) {
   }
   const rate = render()
   if (!p.ride && !p.death) stare(p, rate, dt, room.n)
+  listener?.listen(p)
   sound(p, room.audio ?? room)
 }
 

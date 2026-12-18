@@ -152,7 +152,8 @@ export function locate(m, sea, p) {
     if (d < 13 && energy > 0.6 + 0.105 * d)
       proposals.push({ x, s, d, score: energy / (1 + 0.34 * d) })
   }
-  if (p.swimming) propose(p.x, p.s, 10)
+  if (p.swimming && (p.y ?? 0) + 1.8 > sea.sample(p.x, p.s))
+    propose(p.x, p.s, 1 + Math.abs(p.vy ?? 0) + Math.hypot(p.vx ?? 0, p.vs ?? 0))
   for (const frame of sea.frames)
     for (let i = 0; i < frame.inputs.length; i += 4) {
       const a = frame.inputs

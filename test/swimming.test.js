@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { route } from './helpers/route.js'
-import { tick, stare } from '../src/game.js'
+import { tick, stare, crest } from '../src/game.js'
 import { setupAccess } from '../src/ladders.js'
 import { grip } from '../src/swimming.js'
 import { waterSource } from '../src/ocean.js'
@@ -52,7 +52,17 @@ for (let n = 1; n <= 12; n++)
       })
       for (let i = 0; i < 75; i++) step(idle)
       assert.ok(p.swimming && p.stare > 0 && !p.death)
-      assert.ok(Math.abs(p.y + 1.65) < 0.4)
+      assert.ok(p.vy < 0 && p.y < -1.3, 'entry carries the swimmer under')
+      for (let i = 0; i < 450; i++) step(idle)
+      // The reference model uses a prescribed breaker in the Wave Pool.
+      const surface = p.sea.sample(p.x, p.s) + (n === 10 ? crest(p.time, p.s) : 0)
+      // On a falling breaker the swimmer can briefly ride above equilibrium.
+      const freeboard = p.y + 1.65 - surface
+      assert.ok(
+        (freeboard > -0.25 && freeboard < (n === 10 ? 0.65 : 0.43)) ||
+          Math.abs(p.y + 1.75 - p.roof) < 1e-6,
+        JSON.stringify({ index, surface, y: p.y, roof: p.roof, vy: p.vy }),
+      )
       for (let i = 0; i < 960 && !p.grounded && !p.death; i++) step(swim)
       assert.ok(
         !p.death && !p.escape && !p.swimming && p.grounded === l.b,

@@ -477,6 +477,31 @@ export function prepareOcean(camera, p, room, clock, quality) {
   if (p.sea) p.sea.captureTop = !daylight.value ? captureTop : null
   return watching
 }
+// The underside reflects rays back into the ocean. Mirror the eye about
+// the local tangent plane, then perturb the reflected ray per wave normal.
+const underside = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType })
+export const returnRay = { value: underside.texture }
+export const returnView = { value: new T.Matrix4() }
+export function reflectBelow(renderer, camera, level, size) {
+  reflectionEye.copy(camera)
+  reflectionEye.position.y = 2 * level - camera.position.y
+  const direction = camera.getWorldDirection(target)
+  direction.y *= -1
+  reflectionEye.up.set(0, 1, 0).applyQuaternion(camera.quaternion)
+  reflectionEye.up.y *= -1
+  reflectionEye.lookAt(direction.add(reflectionEye.position))
+  reflectionEye.updateMatrixWorld()
+  returnView.value.multiplyMatrices(
+    reflectionEye.projectionMatrix,
+    reflectionEye.matrixWorldInverse,
+  )
+  reflectionEye.position.add(lighting.oceanOrigin.value)
+  reflectionEye.far = 2400
+  reflectionEye.updateProjectionMatrix()
+  underside.setSize(Math.ceil(size.x * 0.5), Math.ceil(size.y * 0.5))
+  renderer.setRenderTarget(underside)
+  renderer.render(ocean, reflectionEye)
+}
 export function renderOcean(renderer, camera, size, p, room, quality) {
   const tunnel = room === 4 && p.ride && p.s >= 39
   const time = p.time + p.death

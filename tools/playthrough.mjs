@@ -11,6 +11,7 @@ import { tide } from './tide.mjs'
 import { lock } from './world-lock.mjs'
 import { turns } from './turns.mjs'
 import { surges } from './surges.mjs'
+import { dive } from './dive.mjs'
 import { rescue } from './swim.mjs'
 import { waterline } from './waterline.mjs'
 import { inspect } from './encounters.mjs'
@@ -158,6 +159,7 @@ try {
     WORLD_LOCK: lock,
     TURNS: turns,
     SURGES: surges,
+    DIVE: dive,
     SWIM: rescue,
     WATERLINE: waterline,
     PEEKS: inspect,
@@ -184,6 +186,7 @@ try {
     )
   if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
+  if (review === dive && !rooms.length) rooms.push(1)
   if (review === rescue && !rooms.length) rooms.push(1, 2, 9)
   if ((review === lock || review === tide || review === contrast) && !rooms.length) rooms.push(2)
   if (review === turns && !rooms.length) rooms.push(1, 2, 11)
@@ -225,6 +228,9 @@ try {
       if (c.p === player || c.p.death || c.p.s !== -4) throw Error('Failed respawn')
     })
     await shot('01-respawn')
+    const trip = await page.evaluate(dive, { n: 1, mode: 'check' })
+    console.log('Dive and climb', trip.low, trip.climbed)
+    await page.evaluate(() => window.check.start(1))
   }
   for (const n of rooms.length ? rooms : Array.from({ length: 13 }, (_, i) => i + 1)) {
     const preset = profiles.shift()

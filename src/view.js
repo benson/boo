@@ -1,3 +1,4 @@
+import { entrain, beads, wetLens } from './entrainment.js'
 import { drawFluid } from './particle-view.js'
 import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, field } from './surface.js'
@@ -11,6 +12,9 @@ import {
   prepareOcean,
   drawBreach,
   renderOcean,
+  reflectBelow,
+  returnRay,
+  returnView,
   submerged,
   smoothSampling,
 } from './ocean.js'
@@ -71,6 +75,12 @@ void main(){
 }`
 water.material = poolMaterial(mat)
 scene.add(water)
+// Look straight up through the real opening without recursing into
+// water reflections. One wide capture covers the whole escape cone.
+const above = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType })
+const zenith = new T.PerspectiveCamera(155, 1, 0.025, 150)
+zenith.rotation.x = Math.PI / 2
+const airProject = new T.Matrix4()
 const quad = new T.Mesh(
   new T.PlaneGeometry(2, 2),
   new T.ShaderMaterial({
@@ -85,6 +95,16 @@ const quad = new T.Mesh(
       shadowSteps: uniforms.shadowSteps,
       submerged,
       toneMappingExposure: { value: 0.46 },
+      beads,
+      wetLens,
+      returnRay,
+      returnView,
+      skyView: { value: above.texture },
+      airProject: { value: airProject },
+      airBox: { value: null },
+      probePosition: uniforms.probePosition,
+      ceiling: uniforms.ceiling,
+      breathStress: { value: 0 },
       immersion: { value: 2 },
       sediment,
       roomDepth: { value: refract.depthTexture },
@@ -97,7 +117,13 @@ const quad = new T.Mesh(
     fragmentShader: `
     #include <tonemapping_pars_fragment>
     uniform sampler2D frame,submerged,sediment,roomDepth;
-    uniform float immersion;
+    uniform float immersion,ceiling,breathStress;
+    uniform vec3 probePosition;
+    uniform bool wetLens;
+    uniform sampler2D beads;
+    uniform samplerCube airBox;
+    uniform sampler2D skyView,returnRay;
+    uniform mat4 airProject,returnView;
     uniform float time,fade,sub,white;
     uniform mat4 cameraWorld,unproject;
     ${incident}
@@ -111,6 +137,8 @@ const quad = new T.Mesh(
       vec2 p=gl_FragCoord.xy/size-.5;
       float d=dot(p,p);
       vec2 uv=.5+p*(.989+.023*d);
+      vec4 bead=wetLens?texture2D(beads,uv):vec4(0.);
+      uv+=bead.xy;
       vec3 col=texture2D(frame,uv).rgb;
       col.r=texture2D(frame,uv+p*d*.005).r;
       col.b=texture2D(frame,uv-p*d*.005).b;
@@ -122,31 +150,72 @@ const quad = new T.Mesh(
       // At the stroke trough the near plane can straddle the surface.
       // Keep the same world-space shafts, particles and first opaque hit
       // below the moving interface. Retain ladders through the dip.
-      if(immersion<.08){
+      if(immersion<.22){
         vec3 local=normalize((unproject*vec4(uv*2.-1.,1.,1.)).xyz);
         vec3 dir=mat3(cameraWorld)*local;
-        vec3 lens=cameraWorld[3].xyz+.074*dir;
-        float edge=elevation(basinUV(lens))-lens.y;
-        if(edge>-.012){
+        vec3 origin=cameraWorld[3].xyz;
+        vec3 lens=origin+.13*dir;
+        float level=elevation(basinUV(lens));
+        float edge=level-lens.y;
+        if(edge>-.018){
           vec4 hit=textureLod(submerged,uv,0.);
           float solid=.035/(1.-texture2D(roomDepth,uv).r*.9999)/max(.01,-local.z);
           float path=min(solid,600.-hit.a);
-          float sky=smoothstep(.01,.26,dir.y);
-          path=min(path,max(0.,-immersion)/max(.0001,dir.y)+.01);
-          if(dir.y<=0.)path=min(solid,600.-hit.a);
-          vec3 radiance=solid<600.-hit.a?col:hit.rgb;
-          vec3 sea=throughWater(radiance,path);
-          sea+=scatter(cameraWorld[3].xyz,dir,path,lens.y+edge);
-          sea+=texture2D(sediment,uv).rgb*(1.-sky);
-          col=mix(col,sea,smoothstep(-.012,.012,edge));
+          vec3 radiance=solid<600.-hit.a?texture2D(frame,uv).rgb:hit.rgb;
+          float reach=max(.0,edge)/max(.001,dir.y);
+          if(dir.y>.001 && reach<22.){
+            // Correct the plane intersection against the current field.
+            for(int i=0;i<3;i++){
+              vec3 q=lens+dir*reach;
+              reach=max(0.,reach+(elevation(basinUV(q))-q.y)/dir.y*.78);
+            }
+            if(reach+.13<path){
+              vec3 point=lens+dir*reach;
+              vec2 n=slope(basinUV(point));
+              vec3 normal=normalize(vec3(n.x,1.,n.y));
+              float ci=clamp(dot(dir,normal),.001,1.);
+              float k=1.-seaIOR*seaIOR*(1.-ci*ci);
+              vec3 bounce=reflect(dir,normal);
+              vec4 clip=returnView*vec4(point+6.*bounce,1.);
+              vec2 st=.5+.5*clip.xy/max(.001,clip.w);
+              vec4 echo=texture2D(returnRay,clamp(st,.001,.999));
+              float distanceBack=max(.0,600.-echo.a-reach-.13);
+              vec3 reflected=throughWater(echo.rgb,distanceBack)+scatter(point,bounce,distanceBack,point.y);
+              radiance=reflected;
+              if(k>0.){
+                float ct=sqrt(k);
+                vec3 refracted=refract(dir,-normal,seaIOR);
+                float rs=(seaIOR*ci-ct)/(seaIOR*ci+ct);
+                float rp=(ci-seaIOR*ct)/(ci+seaIOR*ct);
+                vec3 end=mix(vec3(extent.x,0.,-extent.z),vec3(extent.x+extent.y,ceiling,0.),step(vec3(0.),refracted));
+                vec3 span=(end-point)/(refracted+1.e-6);
+                vec3 roof=point+refracted*max(.01,min(span.y,min(span.x,span.z)));
+                vec4 pr=airProject*vec4(roof,1.);
+                vec2 a=.5+.5*pr.xy/max(.001,pr.w);
+                float inside=smoothstep(.0,.08,min(min(a.x,1.-a.x),min(a.y,1.-a.y)));
+                vec3 air=mix(textureCube(airBox,roof-probePosition).rgb,texture2D(skyView,a).rgb,inside);
+                radiance=mix(air,reflected,.5*(rs*rs+rp*rp));
+              }
+              path=reach+.13;
+            }
+          }
+          vec3 sea=throughWater(radiance,path)+scatter(origin,dir,path,level);
+          sea+=texture2D(sediment,uv).rgb;
+          // Adapt to the darker medium as the head sinks. Compress
+          // direct beams first so the escape cone retains detail.
+          float adapt=smoothstep(.03,1.8,-immersion);
+          sea*=mix(1.,7.,adapt)/(1.+adapt*max(sea.g,sea.b)*1.55);
+          col=mix(col,sea,smoothstep(-.018,.018,edge));
         }
       }
+      col=col*(1.-bead.a)+vec3(.58,.89,.98)*bead.z;
       // Roll off broad pools of light, retaining detail in the toe.
       // Retain a linear toe for dark reflected tile and grout. Apply
       // the same display response to the room and its reflection.
       vec3 mapped=ACESFilmicToneMapping(col/(1.+.19*col));
       col=max(min(.20*col,vec3(.035)),mapped);
       col*=1.-d*.52;
+      col*=1.-breathStress*smoothstep(.035,.33,d)*.86;
       // Cover the lens before it passes the underside of the deck. Keep
       // the same moving ocean behind the meniscus all the way down.
       if(sub>0.){
@@ -230,6 +299,7 @@ export function draw(p, room) {
   quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, 0.35, 1.04)
   const immersion = p.swimming || p.escape ? camera.position.y - sea.sample(p.x, p.s) : 2
   quad.material.uniforms.immersion.value = immersion
+  quad.material.uniforms.breathStress.value = T.MathUtils.smoothstep(1 - (p.air ?? 1), 0.74, 1)
   const deep = room === 4 && p.ride && p.s > 41
   const descent = room === 4 && p.ride ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
   uniforms.roomTime.value = p.time
@@ -266,7 +336,19 @@ export function draw(p, room) {
     scene.environment = rt.texture
   }
   water.material.uniforms.enclosure.value = scene.environment
+  quad.material.uniforms.airBox.value = scene.environment
   renderOcean(renderer, camera, size.value, p, room, quality)
+  if (immersion < 0.22 && !dry) {
+    const level = sea.sample(p.x, p.s)
+    reflectBelow(renderer, camera, level, size.value)
+    const px = quality.grid * 3
+    above.setSize(px, px)
+    zenith.position.set(p.x, level + 0.025, -p.s)
+    zenith.updateMatrixWorld()
+    airProject.multiplyMatrices(zenith.projectionMatrix, zenith.matrixWorldInverse)
+    renderer.setRenderTarget(above)
+    renderer.render(scene, zenith)
+  }
   puddles(
     renderer,
     scene,
@@ -301,6 +383,7 @@ export function draw(p, room) {
     camera.matrixWorld.elements[9] > 0.18
       ? exposure(watching)
       : 0
+  entrain(renderer, camera, p, immersion, size.value)
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
   return rate

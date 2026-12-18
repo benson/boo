@@ -47,7 +47,17 @@ export function access(blocks, n, foundations = []) {
 }
 
 export function plunge(p) {
-  p.sea.impact(p.x, p.s, 5)
+  // Feet enter first. Carry the incoming momentum through the interface.
+  const speed = max(0, p.sea.sample(p.x, p.s, p.sea.v) - p.vy)
+  p.entrySpeed = speed
+  p.entryTime = p.time
+  p.entering = true
+  p.air ??= 1
+  p.diving = false
+  // Project vertical momentum of a 75 kg swimmer onto the impact patch.
+  const footprint = 0.47
+  const impulse = (75 * speed) / (1000 * Math.PI * footprint ** 2 * 0.14)
+  p.sea.impact(p.x, p.s, min(10, impulse))
   p.swimming = true
   p.grounded = null
   p.coyote = p.buffer = p.sway = 0
@@ -55,7 +65,6 @@ export function plunge(p) {
   p.swimLimit = max(5.5, 15.5 * (1 - p.stare / 6))
   p.panicRate = (6 - p.stare) / p.swimLimit
   p.stroke = 0
-  p.vy = -max(6, min(11, -p.vy))
   p.hunt ??= { x: p.x, s: p.s, weight: 0 }
 }
 
@@ -77,33 +86,53 @@ function climb(p, dt) {
     p.escape = null
   }
 }
-function exclude(p, b) {
-  const dx = p.x - b.x,
-    ds = p.s - b.s
+function exclude(p, b, underside) {
+  const c0 = cos(b.angle || 0),
+    s0 = sin(b.angle || 0)
+  const dx = (p.x - b.x) * c0 + (p.s - b.s) * s0
+  const ds = (p.s - b.s) * c0 - (p.x - b.x) * s0
   const a = b.w / 2 + 0.25 - abs(dx),
     c = b.l / 2 + 0.25 - abs(ds)
   if (a <= 0 || c <= 0) return
-  if (a < c) p.x += dx < 0 ? -a : a
-  else p.s += ds < 0 ? -c : c
+  if (p.y + 1.75 <= underside) {
+    p.roof = min(p.roof, underside)
+    return
+  }
+  const push = a < c ? Math.sign(dx || 1) * a : Math.sign(ds || 1) * c
+  p.x += push * (a < c ? c0 : -s0)
+  p.s += push * (a < c ? s0 : c0)
 }
 
-export function paddle(p, blocks, n, inputX, inputS, surface, dt) {
+export function paddle(p, blocks, n, inputX, inputS, surface, dt, up = 0) {
   if (p.escape) return climb(p, dt)
   const sea = p.sea
   const { ladders, masonry } = (sea.access ??= access(blocks, n))
   p.swimTime += dt
   p.coyote = p.buffer = 0
-  const move = hypot(inputX, inputS)
+  const depth = surface + sea.sample(p.x, p.s) - p.y - 1.65
+  if (depth > 0.06) p.air = max(0, p.air - dt / 38)
+  else if (depth < -0.025) p.air = min(1, p.air + dt / 4)
+  if (p.air <= 0) p.gasp = true
+  if (p.air > 0.14) p.gasp = false
+  if (p.gasp) up = 1
+  if (up < -0.15 && depth > 0.02) p.diving = true
+  if (depth < 0.02 && up >= 0) p.diving = false
+  const move = hypot(inputX, inputS, up)
   const cycle = p.stroke
   p.stroke += dt * (move ? 0.76 : 0.32)
   const phase = p.stroke * 2 * Math.PI
   const panic = p.stare / 6
-  if (move && Math.floor(p.stroke) !== Math.floor(cycle)) {
+  if (move && depth < 0.28 && Math.floor(p.stroke) !== Math.floor(cycle)) {
     sea.impact(p.x + 0.36 * inputX, p.s + 0.36 * inputS, 1.1)
   }
-  const pull = 2.05 + 0.88 * sin(phase)
-  p.vx += (pull * inputX + sea.sample(p.x, p.s, sea.u) - p.vx) * (1 - exp(-dt * 4.1))
-  p.vs += (pull * inputS + sea.sample(p.x, p.s, sea.w) - p.vs) * (1 - exp(-dt * 4.1))
+  // Stroke impulse, linear resistance and form drag in the local current.
+  const pull = 3.55 * (1 + 0.74 * sin(phase))
+  const coupling = exp(-0.5 * max(0, depth))
+  const ux = p.vx - coupling * sea.sample(p.x, p.s, sea.u)
+  const us = p.vs - coupling * sea.sample(p.x, p.s, sea.w)
+  const resistance = 1.42 + 0.96 * hypot(ux, us)
+  p.vx += dt * (pull * inputX - resistance * ux)
+  p.vs += dt * (pull * inputS - resistance * us)
   p.x += dt * p.vx
   p.s += dt * p.vs
   const d = sea.d
@@ -115,26 +144,36 @@ export function paddle(p, blocks, n, inputX, inputS, surface, dt) {
     p.x = min(d.right - 0.34, max(d.left + 0.34, p.x))
     p.s = min(d.length - 0.45, max(0.45, p.s))
   }
-  for (const b of masonry) exclude(p, b)
+  p.roof = Infinity
+  for (const b of masonry) exclude(p, b, -0.56)
   for (const b of blocks) {
-    if (
-      b.y < -0.1 ||
-      b.y > 1.5 ||
-      b.w < 0.4 ||
-      b.angle ||
-      b.type === 'towel' ||
-      b.type === 'barrier'
-    )
-      continue
-    exclude(p, b)
+    if (b.y < -0.1 || b.y > 1.5 || b.w < 0.4 || b.type === 'towel' || b.type === 'barrier') continue
+    exclude(p, b, b.floating ? -0.21 : b.y - 0.36)
   }
   const level = surface + sea.sample(p.x, p.s)
-  const breath = sin(p.swimTime * (2.4 + panic * 1.6))
-  const target = level - 1.54 + 0.05 * breath - (move ? 0.139 : 0.023) * cos(phase)
-  // Damped flotation, with downward momentum carried through entry.
-  p.vy += dt * (82 * (target - p.y) - 11 * p.vy)
+  // Displaced volume increases until the crown goes under. Passive
+  // return uses full buoyancy. A swimmer actively sculls to trim it.
+  const wet = min(1, max(0, (level - p.y) / 1.8))
+  const relative = p.vy - coupling * max(-1, min(1, sea.sample(p.x, p.s, sea.v)))
+  const buoyancy = 9.81 * ((wet * 1.8) / 1.565 - 1)
+  if (p.entering && ((p.vy >= 0 && wet > 0.86) || p.swimTime > 1.35)) p.entering = false
+  const trim = p.diving && !p.entering && depth > 0.03
+  // Legs first during the fast part of the fall. Spread the arms to
+  // brake as the shoulders submerge, increasing effective drag area.
+  const brake = max(0, min(1, (p.swimTime - 0.53) / 0.21))
+  const damping = p.entering
+    ? 0.75 + 0.37 * abs(relative) + brake * 3.8
+    : 1.65 + 0.82 * abs(relative)
+  const effort = up > 0 ? up * min(1, max(0, (depth + 0.09) * 5)) : up
+  p.vy += dt * ((trim ? 0.32 : buoyancy) + wet * (pull * effort - relative * damping))
   p.y += dt * p.vy
-  p.sway = (move ? 0.24 : 0.06) * sin(phase) + 0.05 * panic * breath
+  if (p.y + 1.75 > p.roof) {
+    p.y = p.roof - 1.75
+    p.vy = min(0, p.vy)
+  }
+  // Do not let a dive put the eye point inside the animated animal.
+  if (depth > 0.25 && p.y + 1.55 < sea.sample(p.x, p.s, sea.bed)) p.death = 0.001
+  p.sway = (move ? 0.1 : 0.015) * sin(phase)
   // Track the last stroke in world space. The animal separates from
   // patrol gradually, then closes the lateral gap before surfacing.
   const h = p.hunt
@@ -142,7 +181,7 @@ export function paddle(p, blocks, n, inputX, inputS, surface, dt) {
   h.x += (p.x - h.x) * ease
   h.s += (p.s - h.s) * ease
   h.weight = min(1, h.weight + dt / (p.swimLimit * 0.83))
-  if (p.swimTime < 0.45) return
+  if (p.swimTime < 0.45 || level - p.y > 2.48 || up < -0.5) return
   for (const l of ladders) {
     const pos = grip(l)
     const dx = p.x - pos.x,
