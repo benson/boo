@@ -1,4 +1,4 @@
-import { metresPerUnit, swim, turnPeriod, follow, detailMask } from '../src/ocean.js'
+import { metresPerUnit, swim, turnPeriod, follow, lidAt, dart } from '../src/ocean.js'
 import { Object3D, Vector3 } from 'three'
 import { MeshoptDecoder } from 'meshoptimizer'
 import { test } from 'node:test'
@@ -101,102 +101,87 @@ const animal = JSON.parse(asset.subarray(20, 20 + asset.readUInt32LE(12)))
 const bounds = animal.meshes.flatMap((m) =>
   m.primitives.map((p) => animal.accessors[p.attributes.POSITION]),
 )
-const jaw = Math.max(...bounds.map((b) => b.max[2]))
-
-test('the shared browser model retains its wet eyes, closed mouth, mantle, arms and kilometre scale', () => {
+const pole = Math.max(...bounds.map((b) => b.max[2]))
+test('room-wide globe, animated margins and kilometre-scale shelf', () => {
   assert.ok(asset.length < 6_000_000)
-  for (const name of [
-    'Hide',
-    'Fold',
-    'Mouth',
-    'Eye',
-    'Iris',
-    'Mantle',
-    'Arm',
-    'Sucker',
-    'Scar',
-    'Shell',
-  ])
-    assert.ok(animal.meshes.find((m) => m.name === name)?.primitives.length)
-  for (const name of ['Eye', 'Iris']) {
-    const material = animal.materials.find((m) => m.name === name)
-    assert.ok(material)
-    assert.ok(!material.emissiveFactor?.some((v) => v > 0))
+  for (const name of ['Eye', 'Lid', 'Strata', 'Vault']) {
+    const mesh = animal.meshes.find((m) => m.name === name)
+    const attrs = mesh.primitives[0].attributes
+    const geo = animal.accessors[attrs.POSITION]
+    if (name === 'Eye') {
+      assert.equal((geo.max[0] - geo.min[0]) * metresPerUnit, 24)
+      assert.equal(geo.max[2], pole)
+      assert.ok(!animal.materials.find((m) => m.name === name).emissiveFactor?.some((v) => v > 0))
+    }
+    if (name === 'Lid') assert.equal(animal.accessors[attrs._RIM].count, geo.count)
+    if (name === 'Strata') assert.ok(geo.max[0] - geo.min[0] > 3500)
+    if (name === 'Vault') assert.ok(geo.min[2] < -1400)
   }
-  assert.ok((jaw - Math.min(...bounds.map((b) => b.min[2]))) * metresPerUnit > 1000)
 })
-
-test('the compressed close model retains the anatomy and adds recessed cup detail', () => {
+test('streamed shelf adds relief while globe and lid keep fixed tessellation', () => {
   const data = readFileSync('public/assets/leviathan-near.glb')
   const near = JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)))
   assert.ok(data.length < 10_000_000)
   assert.ok(near.extensionsRequired.includes('EXT_meshopt_compression'))
   for (const mesh of animal.meshes) {
-    const { name } = mesh
-    const p = near.meshes.find((m) => m.name === name).primitives[0]
-    const { POSITION, NORMAL, _CUP } = p.attributes
+    const p = near.meshes.find((m) => m.name === mesh.name).primitives[0]
+    const { POSITION, NORMAL } = p.attributes
     assert.equal(near.accessors[POSITION].count, near.accessors[NORMAL].count)
-    if (name === 'Sucker' || name === 'Shell')
-      assert.equal(near.accessors[_CUP].count, near.accessors[POSITION].count)
-    if (['Eye', 'Fold', 'Arm', 'Sucker', 'Hide'].includes(name))
-      assert.ok(
-        near.accessors[p.indices].count > 5 * animal.accessors[mesh.primitives[0].indices].count,
-      )
+    const coarse = animal.accessors[mesh.primitives[0].indices].count
+    const fine = near.accessors[p.indices].count
+    if (['Eye', 'Lid'].includes(mesh.name)) assert.equal(fine, coarse)
+    else assert.ok(fine > 5 * coarse)
   }
 })
-
-test('broadside, close eye and shaft views select independent regions with hysteresis', () => {
-  assert.equal(detailMask(new Vector3(25, 6, -4), 3), 0)
-  assert.equal(detailMask(new Vector3(7, 7, 5)), 1)
-  assert.equal(detailMask(new Vector3(0, -21, -24)), 2)
-  assert.equal(detailMask(new Vector3(0, -7, -14)), 3)
-  const edge = new Vector3(14, 0, 0)
-  assert.equal(detailMask(edge, 1), 1)
-  assert.equal(detailMask(edge, 0), 0)
-  edge.set(0, -25, -24)
-  assert.equal(detailMask(edge, 2), 2)
-  assert.equal(detailMask(edge, 0), 0)
+test('lid closes for seconds while a dart settles in under a second', () => {
+  assert.equal(lidAt(8), 0)
+  assert.ok(lidAt(9.4) > 0.5 && lidAt(9.4) < 0.7)
+  assert.equal(lidAt(10.75), 1)
+  assert.ok(lidAt(12.5) > 0.4)
+  assert.equal(lidAt(14.7), 0)
+  assert.ok(dart(5.75) - dart(5.1) < -0.22)
+  assert.ok(Math.abs(dart(8.4)) < 0.004)
 })
-
-test('the animal turns over five minutes and drifts slowly between stares', () => {
+test('the animal turns over nine minutes and drifts slowly between stares', () => {
   const model = new Object3D()
   const eye = new Vector3()
-  swim(model, eye, 0, 0)
-  const initial = model.rotation.y
+  const pose = (time) => swim(model, eye, 1, { time, death: 0, stare: 0 })
+  pose(0)
+  const initial = model.rotation.z
   const rest = model.position.clone()
-  swim(model, eye, 0, 1)
+  pose(1)
   assert.ok(model.position.distanceTo(rest) < 6.5)
-  swim(model, eye, 0, 52)
-  assert.ok(model.position.x > 200)
-  assert.equal(turnPeriod, 300)
-  swim(model, eye, 0, turnPeriod)
-  assert.ok(Math.abs(model.rotation.y - initial - 2 * Math.PI) < 1e-6)
+  pose(52)
+  assert.ok(model.position.x < rest.x - 15)
+  assert.equal(turnPeriod, 540)
+  pose(turnPeriod)
+  assert.ok(Math.abs(model.rotation.z - initial - 2 * Math.PI) < 1e-6)
 })
 
 test('the eye tracks an overhead player only within its turning range', () => {
   const model = new Object3D()
   model.scale.setScalar(metresPerUnit)
-  model.rotation.z = Math.PI / 2
+  model.rotation.x = -Math.PI / 2
   model.updateMatrixWorld()
   assert.equal(follow(model, new Vector3(0, 400, 170)), true)
   assert.equal(follow(model, new Vector3(0, -400, 170)), false)
 })
 
-test('approach is reversible and the leading jaw reaches water level at full stare', async () => {
+test('approach is reversible and the corneal pole reaches water level at full stare', async () => {
   const model = new Object3D()
   model.scale.setScalar(metresPerUnit)
   const eye = new Vector3(90, 2, -17)
   function poseAt(t) {
-    swim(model, eye, t, 3)
+    swim(model, eye, 1, { time: 3, death: 0, stare: t })
     return model.position.clone()
   }
   const rest = poseAt(0)
-  assert.deepEqual(rest, poseAt(2.4))
+  assert.deepEqual(rest, poseAt(1.2))
   const midway = poseAt(4.2)
   assert.ok(rest.y < midway.y && midway.y < poseAt(5.1).y)
   const top = poseAt(6)
   // Find the leading vertex in the actual GLB and check contact after turning.
-  const a = bounds.find((b) => b.max[2] === jaw)
+  const a = bounds.find((b) => b.max[2] === pole)
   const view = animal.bufferViews[a.bufferView]
   const { byteOffset, byteLength, count, byteStride, mode } =
     view.extensions.EXT_meshopt_compression
@@ -215,8 +200,8 @@ test('approach is reversible and the leading jaw reaches water level at full sta
   for (let i = 0; i < points.length; i += 3) if (points[i + 2] > lip.z) lip.fromArray(points, i)
   assert.ok(model.localToWorld(lip).distanceTo(new Vector3(eye.x, 0, eye.z)) < 0.01)
   assert.ok(top.distanceTo(poseAt(5.9)) < 1)
-  assert.ok(rest.distanceTo(poseAt(2.5)) < 1)
-  assert.ok(Math.abs(top.y + jaw * metresPerUnit) < 0.15)
+  assert.ok(rest.distanceTo(poseAt(1.3)) < 1)
+  assert.ok(Math.abs(top.y + pole * metresPerUnit) < 0.15)
   assert.deepEqual(poseAt(4.2), midway)
   assert.deepEqual(poseAt(1), rest)
   assert.equal(model.scale.x, metresPerUnit)

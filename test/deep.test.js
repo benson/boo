@@ -12,7 +12,7 @@ test('Deep End links, menu shortcuts and exposure limits', () => {
     assert.equal(roomShortcut(key, false, 1), n)
     assert.equal(startRoom('?room=' + (i === 4 ? 'end' : '3-' + (i + 1))), n)
     const p = spawn(n)
-    stare(p, 1, (n === 12 ? 1.5 : 2.5) - 0.01, n)
+    stare(p, 1, (n === 12 ? 9 : 11) - 0.01, n)
     assert.equal(p.death, 0)
     stare(p, 1, 0.02, n)
     assert.equal(!!p.death, n !== 13)

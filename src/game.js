@@ -66,8 +66,18 @@ export function gazeRate(samples, watching) {
 export function stare(p, rate, dt, room = 1) {
   // Keep effects and sound on the original six-unit scale.
   if (room === 13) return
-  const limit = room === 12 ? 1.5 : room >= 9 ? 2.5 : room >= 5 ? 4 : 6
-  p.stare = clamp(p.stare + (dt * (rate || -0.25) * 6) / limit, 0, 6)
+  const limit = room === 12 ? 9 : room >= 9 ? 11 : room >= 5 ? 13 : 16
+  const previous = p.stare
+  p.stare = clamp(previous + dt * (rate ? (rate * 6) / limit : -0.25), 0, 6)
+  // Exact critically damped step. A glance away changes the meter at
+  // once, but the shelf and its pressure front carry on before reversing.
+  const omega = 5
+  const error = (p.tide ?? previous) - p.stare
+  const velocity = p.tideVelocity ?? 0
+  const c = velocity + omega * error
+  const decay = Math.exp(-omega * dt)
+  p.tide = p.stare + (error + c * dt) * decay
+  p.tideVelocity = (velocity - omega * c * dt) * decay
   if (p.stare >= 6) p.death = 0.001
 }
 

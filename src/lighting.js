@@ -17,6 +17,9 @@ let lamps, blocks, mounts
 const seconds = { value: 0 },
   movingBank = { value: false }
 export const lighting = {
+  eyeshine: { value: Array.from({ length: 8 }, () => new T.Vector4()) },
+  lampX: { value: Array.from({ length: 8 }, () => new T.Vector3()) },
+  lampY: { value: Array.from({ length: 8 }, () => new T.Vector3()) },
   airStep: { value: 1 },
   volume: { value: flux.texture },
   bounds: { value: new T.Vector3() },
@@ -280,6 +283,18 @@ export function illuminate(renderer, scene, camera, tier, time) {
     o.intensity =
       (0.068 * l.power * dim * T.MathUtils.smoothstep(limit - l.distance, 0, 1.6)) /
       (l.width * l.height)
+  })
+  // Keep reflected rectangles on the cornea in hall space.
+  lighting.eyeshine.value.forEach((light, i) => {
+    const panel = cluster[i]
+    if (!panel) {
+      light.w = 0
+      return
+    }
+    const { x, y, z } = panel.position
+    light.set(x, y, z, panel.intensity)
+    lighting.lampX.value[i].set(panel.width * 0.5, 0, 0).applyQuaternion(panel.quaternion)
+    lighting.lampY.value[i].set(0, panel.height * 0.5, 0).applyQuaternion(panel.quaternion)
   })
   const { y: w, z: l } = lighting.bounds.value
   const res = tier.grid * 0.5,

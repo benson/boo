@@ -40,7 +40,7 @@ test('the gaze probe ignores a faint, filtered sliver at centre', () => {
   assert.equal(gazeRate(samples, true), 1.75)
 })
 
-test('a slow pass waits for the deck, then yields to the jaw without changing scale', () => {
+test('a slow pass waits for the deck, then brings the cornea to the surface without changing scale', () => {
   for (const room of [2, 6, 12]) {
     const { p, blocks, length } = route(room)
     for (let i = 0; i < 240; i++) tick(p, blocks, room, length, new Set(), 1 / 120)
@@ -60,8 +60,8 @@ test('a slow pass waits for the deck, then yields to the jaw without changing sc
     assert.ok(model.quaternion.angleTo(facing) < 0.002)
     p.stare = 6
     assert.equal(passUnder(model, room, p), 0)
-    const jaw = model.localToWorld(new Vector3(0.3996, -0.01679, 6.51776))
-    assert.ok(Math.abs(jaw.y) < 0.01)
+    const pole = model.localToWorld(new Vector3(0, 0, 12))
+    assert.ok(Math.abs(pole.y) < 0.01)
     assert.equal(model.scale.x, metresPerUnit)
     p.stare = 0
     p.crossing -= 1 / 60
@@ -77,7 +77,7 @@ test('each eye pass eases off the trigger and carries through the whole arc', ()
     const last = new Vector3()
     const rotation = model.quaternion.clone()
     let travel = 0
-    for (let i = 0; i <= 40 * 60; i++) {
+    for (let i = 0; i <= 70 * 60; i++) {
       p.crossing = i / 60
       passUnder(model, room, p)
       if (i) {
@@ -89,7 +89,8 @@ test('each eye pass eases off the trigger and carries through the whole arc', ()
       last.copy(model.position)
       rotation.copy(model.quaternion)
     }
-    assert.ok(travel > 140)
+    assert.ok(travel > 105)
+    assert.ok(model.position.y <= -134)
   }
 })
 

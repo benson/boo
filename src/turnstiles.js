@@ -643,10 +643,18 @@ export function poolMaterial(base) {
       vec4 form=obstruction(oceanUV);
       float hit=form.a;
       vec3 ocean=form.rgb*mix(vec3(1.),vec3(.52,.85,.95),smoothstep(24.,150.,hit));
-      vec3 shafts=scatter(wp,rayIn,hit-distance(wp,cameraPosition),false);
+      vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
+      float radial=length(local.xy);
+      float head=1.-smoothstep(9.,18.,length(local.xy*vec2(.91,1.13)));
+      // Black cornea retains contrast long after the porous shelf is lost
+      // in backscatter. Keep the unfiltered metric hit for gaze and shadows.
+      float contrast=max(head,(1.-smoothstep(16.,79.,hit))*(1.-smoothstep(24.,85.,radial)));
+      contrast=max(contrast,.21*(1.-smoothstep(13.,37.,radial)));
+      float pathLimit=mix(599.,hit,contrast);
+      vec3 shafts=scatter(wp,rayIn,pathLimit-distance(wp,cameraPosition),false);
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
       vec3 trans=exp(-path*vec3(1.38,.85,.87));
-      vec3 deep=ocean+.91*shafts;
+      vec3 deep=mix(vec3(.001,.012,.025),ocean,contrast)+.91*shafts;
       if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
       vec3 pool=mix(deep,structure,trans);
       vec4 flow=texture2D(currents,st);
@@ -699,7 +707,7 @@ export function poolMaterial(base) {
       }
       if(hallId>=9){
         pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
-        pool+=vec3(.13,.63,.94)*glow(p)*(.27+.56*smoothstep(125.,360.,hit));
+        pool+=vec3(.13,.63,.94)*glow(p)*(.27+.56*smoothstep(125.,360.,pathLimit));
         if(hallId==10){
           // A broken line of reflected uplight makes the crest legible
           // against a flooded tray, even at a shallow viewing angle.
@@ -728,10 +736,9 @@ export function poolMaterial(base) {
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.
-      vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
-      float head=smoothstep(-8.,-1.,local.z);
+      // Exposure follows the same visibility as the player.
       float visible=(1.-smoothstep(90.,310.,hit))*smoothstep(.18,.52,facing)*(1.-trans.g);
-      float danger=visible*mix(.55,1.,head)*smoothstep(.29,.58,facing);
+      float danger=visible*contrast*mix(.48,1.,head)*smoothstep(.29,.58,facing);
       gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
     }`,
   })

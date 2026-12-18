@@ -278,7 +278,8 @@ async function run({ n, stride }) {
       spent += performance.now() - t
       frames++
     }
-    if (p.death || p.time > 95) throw Error('blocked at ' + [p.x, p.s, p.y, p.time, p.stare])
+    if (p.death || p.time > (n === 2 ? 120 : 95))
+      throw Error('blocked at ' + [p.x, p.s, p.y, p.time, p.stare])
   }
   const walk = (x, s, slow = false) => {
     while (Math.hypot(x - p.x, s - p.s) > 0.04) {
@@ -332,7 +333,7 @@ async function run({ n, stride }) {
           ]) {
             while (p.stare < value) {
               step()
-              if (p.time - start > 10) throw Error('Gaze did not build at ' + p.stare)
+              if (p.time - start > 26) throw Error('Gaze did not build at ' + p.stare)
             }
             take(label)
           }
@@ -424,7 +425,10 @@ async function run({ n, stride }) {
           while (crest(p.time + 1.16, b.s) > 0.1 || crest(p.time + 1.5, b.s) > 0.16) step()
         jump(b.x, b.s)
         if (b.type === 'wash') walk(b.x, b.s + 0.34)
-        if (b.s >= 19 && b.s < 22) take('middle', -0.38, 0)
+        if (b.s >= 19 && b.s < 22) {
+          take('middle', -0.38, 0)
+          if (n === 9) take('mirror', 1.34, 0)
+        }
       }
       jump(0, length - 3.65)
     }
@@ -434,6 +438,8 @@ async function run({ n, stride }) {
       for (const [i, b] of path('board').entries()) {
         jump(b.x, b.s - 1.1)
         walk(b.x, b.s + 1.3)
+        if (i === 0) take('overlook', -1.06, -0.26)
+        if (i === 2) take('below', -1.3, -0.47)
         if (i === 1 || i === 3) {
           if (i === 1) take('ladder', -0.9)
           while (!p.ladder) step(true)
