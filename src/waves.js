@@ -62,6 +62,7 @@ export class Basin {
         )
       }
     this.time = 0
+    this.momentum = 0
     this.count = 0
     this.inputs = new Float32Array(maxSources * 4)
     this.frames = []
@@ -83,7 +84,7 @@ export class Basin {
     this.inputs[k + 2] = 1 / (r * r)
     this.inputs[k + 3] = kick
   }
-  // The lip sweeps hundreds of metres. Project the nearest part of its
+  // Project the nearest part of the broad corneal
   // pressure footprint into the basin, attenuating by 3D stand-off distance.
   displace(front, p) {
     const last = this.last
@@ -93,19 +94,23 @@ export class Basin {
       ds = front.s - p.s
     const rise = (last.depth - front.depth) / dt
     const travel = hypot(front.x - last.x, front.s - last.s) / dt
-    const near = exp(-front.depth / 31 - hypot(dx, ds) / 90)
-    const speedFactor = Math.tanh((rise + 0.21 * travel) / 48)
-    const load = near * (0.22 + speedFactor)
+    const near = exp(-front.depth / 9 - hypot(dx, ds) / 50)
+    // Entrain the column over the width of the globe. Its momentum
+    // outlasts the slowing approach and eases away on retreat.
+    this.momentum +=
+      (Math.tanh((rise + 0.09 * travel) / 11) - this.momentum) * (1 - exp(-dt / 0.84))
+    const speedFactor = this.momentum
+    const load = near * (0.19 + speedFactor)
     if (abs(load) < 0.001) return
-    const scale = 2.75 / (hypot(dx, ds) + 2.75)
+    const scale = 11 / (hypot(dx, ds) + 11)
     const x = p.x + dx * scale,
       s = p.s + ds * scale
     // The wide pressure footprint leads the bow. Two displaced shoulders
     // lift the approach before the local, short-wavelength forcing takes over.
     const swell = Math.sqrt(near) * (1 - near) ** 2 * speedFactor
-    this.impulse(x, s, 3.7, dt * load * 9)
+    this.impulse(x, s, 8.6, dt * load * 7.6)
     if (abs(swell) > 0.004) {
-      const width = 2.6 + 1.4 * (1 - near)
+      const width = 4.1 + 1.9 * (1 - near)
       this.impulse(p.x - 0.85, p.s + 3.9, width, dt * swell * 9.6)
       this.impulse(x + 1.6, s + 1.25, width * 0.75, -dt * swell * 4.2)
       // Narrower, converging bow fronts as the head gains on the swell.
@@ -116,7 +121,7 @@ export class Basin {
     // Breaking bow waves. Short impulses scatter in the direction of travel
     // as the head accelerates. Nothing is driven by a stare-stage animation.
     for (let i = 0; i < 2; i++)
-      if (this.random() < min(1, abs(speedFactor) * near * 3)) {
+      if (this.random() < min(1, abs(speedFactor) * near ** 3 * 1.45)) {
         const a = this.random() * 6.283,
           r = 0.7 + this.random() * 4.2
         this.impulse(

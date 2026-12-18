@@ -27,21 +27,19 @@ The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the 
 
 ## The shared ocean
 
-The browser draws one creature beneath all twelve halls. Its local +Z axis points out through the mouth. At 24 metres per sculpt unit, the mesh spans about 1.4 km. The underwater camera uses the hall's world origin. The decks end at the waterline and the piers fade into open water. Only grazing views reflect the ceiling, so its light banks cannot look like lane markings when looking down. Open water and the slide window sample the same pass, which stores attenuated colour and distance to the hide. Light shafts and suspended particles bend away from that surface and disappear behind it. A breath takes 15 seconds and a turn takes five minutes. Stare moves the head toward the player. Tile caustics, reflections and water colour stay independent of the meter. Watch the thin line rising at the screen edges. It turns coral as the room falls silent. Break eye contact to let it recede.
+One 24 m eye sits in a folded shelf about 4 km across. Sculpt units are metres and local +Z runs through the pupil. The halls use different origins in the same ocean. The camera, overhead shadow pass and water simulation share the shelf's pose. A turn takes nine minutes and a blink takes 6.6 seconds.
 
-To regenerate the normal map, Cycles portraits, browser mesh and scale views, run the following after building Turnstiles. The scale views use its unpacked shell in `art/turnstiles/build/`.
+The dark shape in the distance is the eye. Staring brings it closer and reveals the folds around it. At full exposure the meter takes 16 seconds to fill in Zone 1, 13 in Plant, 11 in Deep End and 9 in High Dive. Partial visibility slows the fill. Direct eye contact accelerates it by 1.75×. When you turn away the meter drains at 0.25 of its six units per second. The mass keeps rising briefly before it sinks.
+
+To regenerate the two browser meshes, run the following from the repository root. The existing hide maps can be rebuilt separately with `python art/turnstiles/dermis.py`. The older `leviathan.py` is for archival renders and its LOD commands would overwrite the new meshes.
 
 ```powershell
-python art/turnstiles/dermis.py
-& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py --
-& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- lod
+& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/strata.py
 node art/turnstiles/arrival.mjs
-& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- near
 node art/turnstiles/pack.mjs creature
-& $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- scale
 ```
 
-Both browser meshes sample the same anatomical sections as the sculpt. Each camera chooses the head and arm detail independently, with a two-unit overlap to prevent repeated switching near the boundary. The close mesh adds recessed suckers, finer folds and eroded shell rims. Both meshes share a triplanar normal map with pigment in its alpha channel. Add `draft` after `--` for low-sample renders in the build directory. Full-size renders go to `art/previews/leviathan/`.
+The eye and lid use the same tessellation at every distance. High and Balanced stream extra relief for the shelf and roots. Low keeps the lighter mesh. See the [eye reveal and encounters](art/previews/creature-v3/). To reproduce the fixed-camera poses, set `VIEW=-1.27,0.14,2,25` and run `node tools/creature-distance.mjs 2`. Set `WORLD_LOCK=1` for `node tools/playthrough.mjs` to check the yaw reprojection of the iris, distant shelf, caustics, shafts and a peeker.
 
 ## Streaming
 
@@ -65,7 +63,7 @@ Select GitHub Actions as the repository's Pages source before deployment. The Pa
 
 Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. The flume leads to CP2 at Filter Gallery. Balance across pipes and leave the yellow grilles promptly. Ride each Pump Hall circuit to the next landing. Cross the benches, lockers and shower dividers in Changing Rooms, then descend the Drain Shaft to the Deep End entrance.
 
-CP3 is at the Mirror Natatorium towel. Follow the suspended square trays directly ahead. In Wave Pool, wait on the high ledges for the eight-second surge to pass. Follow the rim of each dark platform through Light Hall. In High Dive, walk forward between the rails at the ends of boards 05 and 03 to descend the ladders. Stare limits drop from 2.5 seconds to 1.5 seconds in High Dive. Approach the last door in the Dry Room and wait or walk through.
+CP3 is at the Mirror Natatorium towel. Follow the suspended square trays directly ahead. In Wave Pool, wait on the high ledges for the eight-second surge to pass. Follow the rim of each dark platform through Light Hall. In High Dive, walk forward between the rails at the ends of boards 05 and 03 to descend the ladders. Approach the last door in the Dry Room and wait or walk through.
 
 At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning and cross-browser performance checks remain open.
 

@@ -108,13 +108,25 @@ test('only centred creature coverage counts, with extra danger under the eye', (
 
 test('exposure accumulates proportionally, drains only at zero and attacks at six', () => {
   const p = player()
-  stare(p, 1 / 3, 6)
+  stare(p, 1 / 3, 16)
   stare(p, 0, 1)
   assert.equal(p.stare, 1.75)
-  stare(p, 1, 4.2)
+  stare(p, 1, 11.3)
   assert.equal(p.death, 0)
   stare(p, 1, 0.11)
   assert.ok(p.death)
+})
+
+test('the tide carries through a glance away before retreating', () => {
+  const p = player()
+  for (let i = 0; i < 600; i++) stare(p, 1, step)
+  const height = p.tide
+  const meter = p.stare
+  assert.ok(height < meter && height > 1.2)
+  for (let i = 0; i < 18; i++) stare(p, 0, step)
+  assert.ok(p.tide > height && p.stare < meter)
+  for (let i = 0; i < 240; i++) stare(p, 0, step)
+  assert.ok(p.tide < height && p.tideVelocity < 0)
 })
 
 test('ground speed, instant stop, slow walk, coyote jump and buffered landing', () => {

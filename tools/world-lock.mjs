@@ -76,6 +76,22 @@ export function lock() {
   // Check the normal composited picture too, before isolating layers.
   const plain = frame(0)
   const composite = track(plain, frame(0.5), point(w * 0.64, h * 0.52, plain.c), 1)
+  // Track the iris in the normal composite as well as the distant shelf.
+  p.stare = 4.4
+  const near = frame(0)
+  // Project a point on the rotating globe, 4.2 m from the pupil axis.
+  const globe = body
+    .getObjectsByProperty('isMesh', true)
+    .find((o) => o.material.uniforms.ocular.value)
+  const attitude = globe.material.uniforms.pupil.value
+  const landmark = new T.Vector3(3.7, 2, Math.sqrt(144 - 3.7 ** 2 - 2 ** 2))
+  body.localToWorld(landmark.applyQuaternion(attitude))
+  const [ox, oz] = origins[room.n]
+  landmark.sub(new T.Vector3(ox, 0, oz))
+  // The pupil sits near the yaw axis. Turn farther to keep the
+  // displacement above 80 pixels even on the smallest render target.
+  const iris = track(near, frame(0.8), landmark, 1, 32)
+  p.stare = 0
   // Isolate the actual caustic contribution in red, shafts in green,
   // diffuse skin in blue and obstruction depth in alpha.
   body.traverse((o) => {
@@ -134,6 +150,7 @@ export function lock() {
     throw Error('Inconsistent depth on the brow: ' + depthsAtRim)
   const report = {
     composite,
+    iris,
     creature: track(a, b, world, 2, 44),
     caustic: track(a, b, world, 0, 44),
     shaft: track(a, b, new T.Vector3(4, -4, -29), 1),
