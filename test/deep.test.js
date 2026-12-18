@@ -94,7 +94,11 @@ test('Dry Room: walk through or wait by the open door to end safely', () => {
     walk(0, 7)
     assert.ok(p.door > 0)
     while (p.door < 2) step()
-    if (through) walk(0, 8.06)
+    if (through) {
+      walk(0, 8.06)
+      while (p.door < 10.9) step()
+      assert.equal(p.fade, 0)
+    }
     while (p.fade < 2) step()
     assert.equal(p.door >= 30, !through)
     finish()

@@ -12,10 +12,17 @@ const server = await createServer({
       transform(code, id) {
         if (id.endsWith('/src/main.js'))
           return (
-            code +
+            // Keep the real title, loader, checkpoints and transitions. The probe
+            // supplies the simulation clock and capture state without OS events.
+            code.replaceAll('requestAnimationFrame(frame)', 'undefined') +
             `
       import {crest} from './game.js'
-      window.check={change,render,renderer,tick,stare,atExit,crest,get room(){return room},get p(){return p}}
+      window.check={
+        start(target){pending={target};return capture(true)},
+        capture, advance, simulate, render, renderer, stare, atExit, crest,
+        opening(t){title.time=t;opening()},credits(){render(epilogue)},
+        get room(){return room},get p(){return p},get finished(){return finished}
+      }
     `
           )
       },
@@ -40,7 +47,38 @@ try {
   await page.goto(server.resolvedUrls.local[0] + '?room=1')
   await page.waitForFunction(() => !document.querySelector('#play').disabled)
   const rooms = process.argv.slice(2).map(Number)
+  const shot = (name) => page.screenshot({ path: out + '/' + name + '.png' })
+  if (!rooms.length) {
+    await page.evaluate(() => window.check.opening(3))
+    await page.waitForTimeout(1100)
+    await shot('00-title')
+    await page.evaluate(() => window.check.start())
+    await page.evaluate(() => window.check.capture(false))
+    await shot('00-pause')
+    await page.evaluate(async () => {
+      const c = window.check
+      await c.start()
+      const player = c.p
+      const forward = new Set(['KeyW'])
+      while (!player.death && player.time < 6) c.simulate(forward)
+      if (!player.death) throw Error('Missed edge did not trigger death')
+      for (let i = 0; i < 14; i++) c.advance(1 / 60)
+    })
+    await shot('01-plunge')
+    await page.evaluate(() => {
+      for (let i = 0; i < 14; i++) window.check.advance(1 / 60)
+    })
+    await shot('01-under')
+    await page.evaluate(async () => {
+      const c = window.check
+      const player = c.p
+      for (let i = 0; i < 60 && c.p === player; i++) await c.advance(1 / 60)
+      if (c.p === player || c.p.death || c.p.s !== -4) throw Error('Failed respawn')
+    })
+    await shot('01-respawn')
+  }
   for (const n of rooms.length ? rooms : Array.from({ length: 13 }, (_, i) => i + 1)) {
+    if (rooms.length) await page.evaluate((n) => window.check.start(n), n)
     const { shots, ...report } = await page.evaluate(run, {
       n,
       stride: Number(process.env.STRIDE || 2),
@@ -52,6 +90,29 @@ try {
       )
     console.log(n, JSON.stringify(report))
     if (report.gaps?.some((g) => g < 0.45)) throw Error('Insufficient horizontal margin')
+    if (!rooms.length && !report.error) {
+      if (n === 1) {
+        await page.evaluate(() => {
+          window.passage = window.check.advance(0)
+          const fade = document.querySelector('#wash').getAnimations()[0]
+          fade.pause()
+          fade.currentTime = fade.effect.getTiming().duration * 0.5
+        })
+        await shot('01-transfer')
+        await page.evaluate(() => {
+          document.querySelector('#wash').getAnimations()[0].play()
+          return window.passage
+        })
+      } else await page.evaluate(() => window.check.advance(0))
+      if (n === 13) {
+        await page.waitForFunction(
+          () => window.check.finished && !document.querySelector('#credits').hidden,
+        )
+        await page.evaluate(() => window.check.credits())
+        await page.waitForTimeout(2200)
+        await shot('13-credits')
+      }
+    }
     if (errors.length || report.error) throw Error([...errors, report.error].join('\n'))
   }
 } finally {
@@ -60,8 +121,8 @@ try {
 }
 
 async function run({ n, stride }) {
-  const { change, tick, stare, render, renderer, atExit, crest } = window.check
-  await change(n)
+  const { simulate, stare, render, renderer, atExit, crest } = window.check
+  if (window.check.room.n !== n) throw Error('Expected room ' + n)
   const { room, p } = window.check,
     { blocks, length } = room
   const shots = {},
@@ -85,7 +146,7 @@ async function run({ n, stride }) {
     const keys = new Set()
     if (run) keys.add('KeyW')
     if (slow) keys.add('ShiftLeft')
-    tick(p, blocks, n, length, keys, 1 / 120)
+    simulate(keys)
     if (takeoff && !p.grounded && p.vy > 0) launch = takeoff
     if (launch && p.ladder) {
       if (p.ladder.type === 'down') throw Error('Jumped onto a descent')
@@ -289,15 +350,23 @@ async function run({ n, stride }) {
       walk(0, 7)
       while (p.door < 0.64) step()
       take('threshold')
-      while (p.door < 14) step()
-      take('ocean', -0.1)
       walk(0, 8.06)
+      while (p.door < 10.8) step()
+      if (p.fade) throw Error('The ocean reveal ended early')
+      take('ocean', -0.1)
       while (!atExit(p, n, length)) step()
     }
     if (n >= 5 && n <= 12 && n !== 8) walk(0, length + 2.1)
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
     if (!atExit(p, n, length) || gl.getError()) throw Error('exit or GL failure')
-    return { shots, gaps, frames, fps: Math.round((frames * 1000) / spent), peak: +peak.toFixed(2) }
+    return {
+      shots,
+      seconds: +p.time.toFixed(1),
+      gaps,
+      frames,
+      fps: Math.round((frames * 1000) / spent),
+      peak: +peak.toFixed(2),
+    }
   } catch (e) {
     return { shots, error: e.message }
   }

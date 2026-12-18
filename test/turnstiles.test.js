@@ -182,7 +182,7 @@ test('the eye tracks an overhead player only within its turning range', () => {
   assert.equal(follow(model, new Vector3(0, -400, 170)), false)
 })
 
-test('approach is reversible and the leading jaw reaches water level at full stare', () => {
+test('approach is reversible and the leading jaw reaches water level at full stare', async () => {
   const model = new Object3D()
   model.scale.setScalar(metresPerUnit)
   const eye = new Vector3(90, 2, -17)
@@ -198,13 +198,21 @@ test('approach is reversible and the leading jaw reaches water level at full sta
   // Find the leading vertex in the actual GLB and check contact after turning.
   const a = bounds.find((b) => b.max[2] === jaw)
   const view = animal.bufferViews[a.bufferView]
-  const base = 28 + asset.readUInt32LE(12) + (view.byteOffset ?? 0) + (a.byteOffset ?? 0)
+  const { byteOffset, byteLength, count, byteStride, mode } =
+    view.extensions.EXT_meshopt_compression
+  const base = 28 + asset.readUInt32LE(12) + byteOffset
+  const data = new Uint8Array(count * byteStride)
+  await MeshoptDecoder.ready
+  MeshoptDecoder.decodeGltfBuffer(
+    data,
+    count,
+    byteStride,
+    asset.subarray(base, base + byteLength),
+    mode,
+  )
+  const points = new Float32Array(data.buffer)
   const lip = new Vector3()
-  for (let i = 0; i < a.count; i++) {
-    const at = base + i * (view.byteStride ?? 12)
-    if (asset.readFloatLE(at + 8) > lip.z)
-      lip.set(asset.readFloatLE(at), asset.readFloatLE(at + 4), asset.readFloatLE(at + 8))
-  }
+  for (let i = 0; i < points.length; i += 3) if (points[i + 2] > lip.z) lip.fromArray(points, i)
   assert.ok(model.localToWorld(lip).distanceTo(new Vector3(eye.x, 0, eye.z)) < 0.01)
   assert.ok(top.distanceTo(poseAt(5.9)) < 1)
   assert.ok(rest.distanceTo(poseAt(2.5)) < 1)

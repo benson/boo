@@ -68,6 +68,8 @@ const quad = new T.Mesh(
     uniforms: {
       time,
       frame: { value: hdr.texture },
+      submerged,
+      waves: uniforms.waveA,
       toneMappingExposure: { value: 0.9 },
       size,
       white: { value: 0 },
@@ -78,7 +80,7 @@ const quad = new T.Mesh(
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
     #include <tonemapping_pars_fragment>
-    uniform sampler2D frame;
+    uniform sampler2D frame,submerged,waves;
     uniform float time,fade,sub,white,pressure;
     uniform vec2 size;
     void main(){
@@ -109,9 +111,20 @@ const quad = new T.Mesh(
         float intensity=veil*(.4+.28*pulse)+line*exp(-edge*19.);
         col=mix(col,tint,clamp(intensity*smoothstep(0.,.09,pressure),0.,.9));
       }
-      col=mix(col,col*vec3(.04,.33,.4),sub);
+      // Cover the lens before it passes the underside of the deck. Keep
+      // the same moving ocean behind the meniscus all the way down.
+      if(sub>0.){
+        vec2 drift=texture2D(waves,uv*.61-vec2(.04,.31)*time).rg-.5;
+        float edge=sub*1.65-.32-uv.y+.1*sin(uv.x*8.+time*4.)+.27*drift.x;
+        float depth=clamp(edge,0.,1.);
+        vec3 below=textureLod(submerged,uv+.1*drift,2.+2.*depth).rgb;
+        float shaft=texture2D(waves,vec2(uv.x-.12*uv.y,.075*uv.y-time*.04)).g;
+        vec3 water=vec3(.003,.062,.102)*(.15+uv.y)*(.32+shaft*1.55)+below*.62;
+        water+=vec3(.16,.48,.54)*exp(-24.*abs(edge));
+        col=mix(col,water,smoothstep(-.11,.05,edge));
+      }
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
-      gl_FragColor=vec4(mix(col*(1.-fade),vec3(1.),white),1.);
+      gl_FragColor=vec4(mix(mix(col,vec3(.001,.008,.014),fade),vec3(1.),white),1.);
       #include <colorspace_fragment>
     }`,
   }),
@@ -158,9 +171,9 @@ export function draw(p, room) {
   time.value = p.time + p.death
   quad.material.uniforms.pressure.value = p.death ? 0 : p.stare / 6
   attack.value = p.stare >= 6 ? Math.min(p.y + 2.2, p.death * 14) : 0
-  const sub = clamp((p.death - 0.18) * 3, 0, 1)
+  const sub = T.MathUtils.smoothstep(p.death, 0.055, 0.35)
   quad.material.uniforms.sub.value = sub
-  quad.material.uniforms.fade.value = clamp((p.death - 0.55) / 1.35, 0, 1)
+  quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, 0.35, 1.04)
   const deep = room === 4 && p.s > 41
   const descent = room === 4 ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
   uniforms.roomTime.value = p.time
@@ -195,21 +208,23 @@ export function draw(p, room) {
   const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
   puddles(renderer, scene, camera, size.value, !dry && reflect.value && !deep && p.y < 3.5)
   if (room >= 7 && !dry) reflectPanel(renderer, scene, camera, reflect.value)
-  if (!dry && !deep && sub < 0.6) {
+  if (!dry && !deep && sub < 1) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = true
   }
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
-  if (dry || sub >= 0.6) scene.background = submerged.value
+  if (dry || sub >= 1) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
   camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
   camera.layers.disable(1)
   scene.background = skyColor
   const rate =
-    !dry && !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18 ? exposure(watching) : 0
+    !dry && !p.title && !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18
+      ? exposure(watching)
+      : 0
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
   return rate

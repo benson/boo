@@ -27,6 +27,7 @@ export function startRoom(search, rooms = levels) {
 export const menuKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '\\']
 export function roomShortcut(code, playing, current) {
   if (playing) {
+    if (code === 'KeyL') return 'list'
     if (code === 'BracketRight') return (current % levels.length) + 1
     if (code === 'BracketLeft') return current === 1 ? levels.length : current - 1
   } else if (['Digit0', 'Minus', 'Equal', 'Backslash'].includes(code)) {

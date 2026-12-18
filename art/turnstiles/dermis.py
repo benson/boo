@@ -56,4 +56,8 @@ normal = np.stack([*grad, np.full_like(h, 1.16)], axis=2)
 normal /= np.linalg.norm(normal, axis=2, keepdims=True)
 rgba = np.dstack((normal*0.5+0.5, np.clip(pigment, 0, 1)))
 dest = Path(__file__).resolve().parents[2] / "public/assets/dermis.png"
-Image.fromarray(np.uint8(255 * rgba)).save(dest)
+skin = Image.fromarray(np.uint8(255 * rgba))
+skin.save(dest)
+# Filter the channels independently. Alpha is pigment, not coverage.
+small = Image.merge("RGBA", [c.resize((256, 256), Image.Resampling.LANCZOS) for c in skin.split()])
+small.save(dest.with_name("dermis-far.png"))

@@ -6,9 +6,9 @@ A desktop first-person platformer through twelve flooded halls and a dry room. U
 npm install && npm run dev
 ```
 
-Open the printed **/boo/** URL and click Enter Lido for mouse capture. WASD moves, the mouse looks, Space jumps, Shift slows movement and Esc pauses. Walk into ladders to climb and steer with A/D in the slide. Walking onto the towel saves the zone checkpoint locally. Falls retry the current room. Lap Pool and Drain Shaft also remember a halfway landing until you leave the room. New game clears all three saves and chalk tallies.
+Open the printed **/boo/** URL and click the live title screen to start with mouse capture. WASD moves, the mouse looks, Space jumps, Shift slows movement and Esc pauses. Walk into ladders to climb and steer with A/D in the slide. Walking onto the towel saves the zone checkpoint locally. Falls retry the current room. Lap Pool and Drain Shaft also remember a halfway landing until you leave the room. New game clears all three saves and chalk tallies.
 
-Open `/boo/?room=2` to start Plant, `?room=3` for Deep End or `?room=end` for the Dry Room. Full room IDs like `?room=3-3` work too. During play, use `[` and `]` to cycle through rooms. Press L or Esc for the numbered room list.
+Open `/boo/?room=2` to start Plant, `?room=3` for Deep End or `?room=end` for the Dry Room. Full room IDs like `?room=3-3` work too. During play, use `[` and `]` to cycle through rooms. Press L or Esc for the numbered room list. Use 1 through 9, 0, minus, equals or backslash to jump directly from the menu.
 
 ## Rebuild the models
 
@@ -19,7 +19,7 @@ python -m pip install numpy pillow
 python art/lido.py
 ```
 
-Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fast lighting check, run `python art/turnstiles/build.py 3 --preview`. Append `--reuse` if the common maps already exist under `art/turnstiles/build/`. Blender runs in background mode. Full builds write Meshopt GLBs to `public/assets/`. Zone 1 builds also render Cycles previews. To rebuild Plant only, use `python art/lido.py 5 6 7 8`. Deep End and the Dry Room are 9–13. Both zones reuse the Blender kit builders in `art/kit/`. The swimmer is loaded directly from `public/kit/`. See [the kit guide](art/kit/README.md) to rebuild it.
+Append room numbers to rebuild a subset, e.g. `python art/lido.py 2 4`. For a fast lighting check, run `python art/turnstiles/build.py 3 --preview`. Append `--reuse` if the common maps already exist under `art/turnstiles/build/`. Blender runs in background mode. Full builds write Meshopt GLBs to `public/assets/`. After rebuilding the entrance, run `node art/turnstiles/arrival.mjs` for its final mesh precision and WebP pass. Zone 1 builds also render Cycles previews. To rebuild Plant only, use `python art/lido.py 5 6 7 8`. Deep End and the Dry Room are 9–13. Both zones reuse the Blender kit builders in `art/kit/`. The swimmer is loaded directly from `public/kit/`. See [the kit guide](art/kit/README.md) to rebuild it.
 
 The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the architecture into UV1 and the fixtures, signs and flume per corner. Each hall embeds its lightmap, normal and caustic maps, and any moving props. Blender +Y becomes Three.js −Z. Platform dimensions and timings live in the GLB extras.
 
@@ -33,6 +33,7 @@ To regenerate the normal map, Cycles portraits, browser mesh and scale views, ru
 python art/turnstiles/dermis.py
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py --
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- lod
+node art/turnstiles/arrival.mjs
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- near
 node art/turnstiles/pack.mjs creature
 & $env:BLENDER -b --factory-startup --python-exit-code 1 --python art/turnstiles/leviathan.py -- scale
@@ -40,11 +41,17 @@ node art/turnstiles/pack.mjs creature
 
 Both browser meshes sample the same anatomical sections as the sculpt. Each camera chooses the head and arm detail independently, with a two-unit overlap to prevent repeated switching near the boundary. The close mesh adds recessed suckers, finer folds and eroded shell rims. Both meshes share a triplanar normal map with pigment in its alpha channel. Add `draft` after `--` for low-sample renders in the build directory. Full-size renders go to `art/previews/leviathan/`.
 
+## Streaming
+
+The first scene needs the selected hall, the distance model and a small hide map. Once the title renders, the loader fetches the swimmer, the close rig, full skin and one room ahead. A failed speculative room load is retried at its entrance. Production builds include gzip-packed copies of the GLBs for browsers with DecompressionStream. The original GLBs remain available for other browsers and local development.
+
 ## Verification and deployment
 
 `npm test` simulates routes through the exported platforms and checks movement, death and stare timing. `npm run build` produces `dist/`. Use `npm run preview` to check the production build at /boo/.
 
-With Chrome and Playwright installed (locally or on `NODE_PATH`), `node tools/playthrough.mjs` runs all thirteen routes in a headless browser. Pass room numbers to run a subset. It drives simulation state directly at 120 Hz, renders at 60 samples per simulated second and writes 1080p captures to `art/turnstiles/build/review/`. The report includes uncapped render throughput and remaining horizontal jump range in metres. For a normal landing it subtracts the distance to the nearest edge at landing time, without the extra reach of the player's radius. For the tower it measures travel until the next ladder catches.
+With Chrome and Playwright installed (locally or on `NODE_PATH`), run `node tools/startup.mjs` after a build to measure cold navigation to the enabled start prompt at 20 Mbps and 50 ms latency. Set `SHOTS` to a directory to capture loading and the live title.
+
+`node tools/playthrough.mjs` runs continuously from the title through pause, a fall and retry, all thirteen routes and the credits in a headless browser. It supplies the pointer capture state directly and sends no input events. Pass room numbers to run a subset. It drives simulation state directly at 120 Hz, renders at 60 samples per simulated second and writes 1080p captures to `art/turnstiles/build/review/`. The report includes uncapped render throughput and remaining horizontal jump range in metres. For a normal landing it subtracts the distance to the nearest edge at landing time, without the extra reach of the player's radius. For the tower it measures travel until the next ladder catches.
 
 Select GitHub Actions as the repository's Pages source before deployment. The Pages workflow tests, builds and publishes pushes to main for bensonperry.com/boo/. The user site owns the domain.
 
