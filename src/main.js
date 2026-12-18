@@ -1,3 +1,4 @@
+import { installServices } from './services.js'
 import { basinFor, solve } from './buoyancy.js'
 import { FrameBudget, tiers } from './quality.js'
 import { crest, spawn, tick, stare, atExit, retryPoint } from './game.js'
@@ -58,6 +59,7 @@ function opening() {
   const t = title.time
   const water = basinFor(title, 1, room.length, [])
   water.access = room.access
+  installServices(water, room.services)
   water.stream = true
   while (t >= water.time + 1 / 60) solve(title, [], 1, room.length, () => 0)
   title.x = -2.1 + 0.58 * Math.sin(0.091 * t)
@@ -141,6 +143,7 @@ async function change(n, restart = false, transition = false) {
   const basin = basinFor(p, n, room.length, room.blocks)
   basin.stream = true
   basin.access = room.access
+  installServices(basin, room.services)
   if (n === 13) room.audio = { ...room, blocks: [] }
   resetAudio(n)
   if (started) render()

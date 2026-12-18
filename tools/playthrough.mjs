@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { living } from './living.mjs'
 import { ropeRise } from './rope-rise.mjs'
 import { study } from './real-water.mjs'
 import { survey, contrast } from './unify.mjs'
@@ -20,7 +21,10 @@ const server = await createServer({
     {
       name: 'route-probe',
       transform(code, id) {
-        if ((process.env.WORLD_LOCK || process.env.CONTRAST) && id.endsWith('/src/view.js'))
+        if (
+          (process.env.WORLD_LOCK || process.env.CONTRAST || process.env.LIVING) &&
+          id.endsWith('/src/view.js')
+        )
           return code + '\nwindow.probe={T,hdr,water};'
         if (
           (process.env.WORLD_LOCK || process.env.TIDE || process.env.CONTRAST) &&
@@ -119,6 +123,7 @@ try {
     ]),
   )
   const reviews = {
+    LIVING: living,
     ROPE_RISE: ropeRise,
     STUDY: study,
     CONTRAST: contrast,
@@ -133,6 +138,7 @@ try {
   }
   const review = reviews[Object.keys(reviews).find((key) => process.env[key] === '1')]
   const rooms = process.argv.slice(2).map(Number)
+  if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
   if (review === rescue && !rooms.length) rooms.push(1, 2, 9)
   if ((review === lock || review === tide || review === contrast) && !rooms.length) rooms.push(2)

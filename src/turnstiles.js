@@ -176,7 +176,11 @@ function glaze(material, lightMap, corners) {
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
-      reflectedLight.directDiffuse *= .035;`,
+      // Cycles supplies diffuse bounce. Let direct irradiance reach
+      // wet vertical tile from the same fixtures seen in the mirror.
+      vec3 glazedNormal=inverseTransformDirection(normal,viewMatrix);
+      float upright=1.-smoothstep(.15,.72,abs(glazedNormal.y));
+      reflectedLight.directDiffuse *= .035+.56*upright*(1.-smoothstep(1.9,3.,bathPoint.y));`,
         )
         .replace('#include <envmap_physical_pars_fragment>', ibl)
         .replace(
@@ -626,14 +630,16 @@ export function poolMaterial(base) {
       vec2 material=p-flow.zw*vec2(1.,-1.);
       float churn=smoothstep(.012,.65,length(n)+abs(state.y)*.19+.16*length(flow.xy));
       float facing=clamp(dot(eye,N),0.,1.);
-      float fresnel=.0204+.9796*pow(1.-facing,5.);
+      // Exact unpolarized Fresnel, air to fresh water. Keep radiance
+      // linear until after reflection and transmission have been mixed.
+      float ior=1.333;
+      float ct=sqrt(1.-(1.-facing*facing)/(ior*ior));
+      float rs=(facing-ior*ct)/(facing+ior*ct);
+      float rp=(ior*facing-ct)/(ior*facing+ct);
+      float fresnel=.5*(rs*rs+rp*rp);
       vec3 ray=reflect(-eye,N);
       float rough=.68*churn+.26*state.z;
       vec3 reflected=reflectedLight(ray,rough);
-      // Compress reflected light banks at near-normal incidence so
-      // the clear water does not acquire apparent lane stripes.
-      reflected/=1.+reflected*(3.65*smoothstep(.34,.74,facing)*(1.-.72*churn));
-      pool=mix(pool,reflected,fresnel*(1.-rough*.32));
       // Thin, backlit shoulders transmit more blue-green than the troughs.
       float crest=smoothstep(.018,.24,state.x)*smoothstep(.015,.43,length(n)+.24*state.z);
       // Thin refracting ridges on the shoulders of the long swell, before
@@ -648,6 +654,9 @@ export function poolMaterial(base) {
         pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
         pool+=vec3(.13,.63,.94)*glow(p)*(.27+.56*smoothstep(125.,360.,waterPath));
       }
+      // Bank dimming above affects transmitted radiance. The reflected
+      // room already includes its own lights and shadows.
+      pool=mix(pool,reflected,fresnel);
       // Comb material coordinates along the pressure front. Old foam
       // survives only in winding threads, with scattered bubble rims.
       vec2 coord=material*vec2(.34,.64)+.115*n;

@@ -1,3 +1,4 @@
+import { shortWave, serviceTexture } from './air.js'
 import { sweep, film } from './displacement.js'
 import * as T from 'three'
 import { grid, fluidStep, speed, maxSources } from './waves.js'
@@ -34,6 +35,11 @@ const u = {
   first: { value: false },
   waveRoom: { value: false },
   clock: { value: 0 },
+  services: { value: null },
+  activePlant: { value: false },
+  shortState: { value: null },
+  impacts: { value: new Float32Array(16) },
+  impactCount: { value: 0 },
   exchange: { value: null },
   linked: { value: false },
   moving: { value: false },
@@ -50,7 +56,8 @@ uniform vec2 stepSize;
 uniform int count;
 uniform bool first,waveRoom,moving;
 uniform sampler2D sweptBed,exchange;
-uniform bool linked;
+uniform bool linked,activePlant;
+uniform sampler2D services;
 uniform float clock;
 uniform vec4 sources[${maxSources}],volume[2];
 layout(location=1) out vec4 flow;
@@ -100,6 +107,15 @@ void main(){
                face(old.y,h4.z-prev.x,stepSize.y,m.xz,t.xz));
  vec2 neg=vec2(face(texture2D(transport,st-dx).x,prev.x-h4.y,stepSize.x,l.xy,m.xy),
                face(texture2D(transport,st-dy).y,prev.x-h4.w,stepSize.y,b.xz,m.xz));
+ float intake=0.;
+ if(activePlant){
+   vec3 force=texture2D(services,st).rgb;
+   intake=force.z;
+   // Use exactly the same acceleration on either side of a shared
+   // face. Impermeable faces receive no pump or air momentum.
+   pos+=dt*force.xy*(1.-max(m.xx,vec2(r.x,t.x)));
+   neg+=dt*vec2(texture2D(services,st-dx).x,texture2D(services,st-dy).y)*(1.-max(m.xx,vec2(l.x,b.x)));
+ }
  // Optional local-domain coupling. Use one shared impulse per face
  // on both sides, including the reconstructed negative faces.
  vec3 delta=vec3(0.);
@@ -118,7 +134,7 @@ void main(){
  }
  float swept=displaced(volume[0],p)-displaced(volume[1],p);
  float bed=moving?texelFetch(sweptBed,c,0).r:0.;
- float v=-D*div+impulse+m.x*m.w+bed;
+ float v=-D*div+impulse+m.x*m.w+bed+intake;
  if(waveRoom)v+=7.*(paddle(p)-prev.x);
  float mouth=(1.-smoothstep(1.6,2.,abs(p.x)))*max(0.,1.-min(p.y,extent.z-p.y)*.5);
  float loss=exp(-dt*(.23+32.*mouth*mouth));
@@ -143,7 +159,7 @@ void main(){
  float compression=smoothstep(.55,4.,-div);
  float breaking=smoothstep(.34,1.62,abs(v))*(compression+.25*contact);
  float impact=smoothstep(1.4,6.,abs(impulse));
- float foam=texture2D(state,upstream).z*exp(-dt*1.47);
+ float foam=texture2D(state,upstream).z*exp(-dt*(1.47+max(0.,-intake)/.015));
  foam+=dt*(1.-foam)*(12.*breaking+8.*impact);
  float wet=max(h+climb+bump,max(0.,prev.w*exp(-dt*.97)-dt*.012));
  gl_FragColor=vec4(h,v,foam,wet);
@@ -153,9 +169,14 @@ void main(){
 const targets = [0, 1].map(
   () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, count: 3, depthBuffer: false }),
 )
+const fine = [0, 1].map(
+  () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false }),
+)
+const detailPass = pass(u, shortWave)
 const eye = new T.Camera()
 export const field = {
   film,
+  ripples: { value: null },
   heights: { value: null },
   currents: { value: null },
   capillary: { value: null },
@@ -163,18 +184,24 @@ export const field = {
   stepSize: u.stepSize,
 }
 export const sampleField = `
- uniform sampler2D heights, capillary;
+ uniform sampler2D heights, capillary,ripples;
  uniform vec3 extent;
  uniform vec2 stepSize;
  vec2 basinUV(vec3 p){return (vec2(p.x,-p.z)-vec2(extent.x,0.))/extent.yz;}
- float elevation(vec2 uv){
+ float longLevel(vec2 uv){
    vec2 cap=texture2D(capillary,uv).yz;
    return texture2D(heights,uv).r+cap.x+cap.y;
  }
+ float shortLevel(vec2 uv){vec4 h=texture2D(ripples,uv);return h.r+h.a;}
+ float elevation(vec2 uv){return longLevel(uv)+shortLevel(uv);}
  vec2 slope(vec2 st){
    vec2 d=stepSize/extent.yz;
-   return vec2(elevation(st-vec2(d.x,0.))-elevation(st+vec2(d.x,0.)),
-               elevation(st+vec2(0.,d.y))-elevation(st-vec2(0.,d.y)))/(2.*stepSize);
+   vec2 large=vec2(longLevel(st-vec2(d.x,0.))-longLevel(st+vec2(d.x,0.)),
+               longLevel(st+vec2(0.,d.y))-longLevel(st-vec2(0.,d.y)))/(2.*stepSize);
+   vec2 texel=1./vec2(textureSize(ripples,0));
+   vec2 X=vec2(texel.x,0.),Y=vec2(0.,texel.y);
+   return large+vec2(shortLevel(st-X)-shortLevel(st+X),
+                 shortLevel(st+Y)-shortLevel(st-Y))/(2.*texel*extent.yz);
  }
 `
 
@@ -254,6 +281,14 @@ export function surface(renderer, sea, tier) {
     const size = grid(sea.d, resolution)
     const { nx, ns, dx, ds } = size
     raster = section(sea, size)
+    u.services.value?.dispose()
+    u.services.value = sea.services ? serviceTexture(sea, speed ** 2 / 9.81) : null
+    const cell = tier.grid > 400 ? 0.019 : tier.grid > 200 ? 0.026 : 0.038
+    for (const rt of fine)
+      rt.setSize(
+        sea.services ? Math.ceil((right - left) / cell) : 1,
+        sea.services ? Math.min(3000, Math.ceil(length / cell)) : 1,
+      )
     u.mask.value?.dispose()
     u.mask.value = new T.DataTexture(raster.data, nx, ns)
     u.extent.value.set(left, right - left, length)
@@ -267,6 +302,8 @@ export function surface(renderer, sea, tier) {
     const color = renderer.getClearColor(new T.Color()),
       alpha = renderer.getClearAlpha()
     renderer.setClearColor(0, 0)
+    renderer.setRenderTarget(fine[0])
+    renderer.clear()
     renderer.setRenderTarget(targets[0])
     renderer.clear()
     renderer.setClearColor(color, alpha)
@@ -274,6 +311,7 @@ export function surface(renderer, sea, tier) {
   if (sea.frames.length) {
     sweep(renderer, sea, targets[0], u.stepSize.value)
     u.moving.value = !!film.value
+    u.activePlant.value = !!sea.services && !sea.isolated
     raster.update(sea.frames.length)
     u.mask.value.needsUpdate = true
     for (const frame of sea.frames) {
@@ -307,10 +345,24 @@ export function surface(renderer, sea, tier) {
         renderer.render(quad, eye)
         targets.reverse()
       }
+      if (u.activePlant.value) {
+        u.shortState.value = fine[0].texture
+        u.transport.value = targets[0].textures[1]
+        u.impactCount.value = Math.min(4, frame.impacts.length)
+        frame.impacts
+          .slice(0, 4)
+          .forEach(({ x, s, vy, r }, i) =>
+            u.impacts.value.set([x, s, (vy * vy * 4 * Math.PI * r * r * r) / 3, 0], 4 * i),
+          )
+        renderer.setRenderTarget(fine[1])
+        renderer.render(detailPass, eye)
+        fine.reverse()
+      }
     }
     feedback(renderer, sea)
     sea.frames.length = 0
   }
+  field.ripples.value = fine[0].texture
   field.heights.value = targets[0].texture
   field.currents.value = targets[0].textures[1]
   field.capillary.value = targets[0].textures[2]

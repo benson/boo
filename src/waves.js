@@ -76,6 +76,7 @@ export class Basin {
     this.frames = []
     this.bursts = []
     this.drops = []
+    this.impacts = []
     this.burstId = 0
     this.seed = 137 + n
     this.cool = new Map()
@@ -135,9 +136,11 @@ export class Basin {
   step(tide = () => 0) {
     this.time += dt
     if (this.drops.length) this.rain(tide)
+    if (!this.isolated) this.services?.step()
     if (this.stream) {
       if (this.frames.length >= 12) this.frames.shift()
       this.frames.push({
+        impacts: this.impacts.splice(0),
         inputs: this.inputs.slice(0, 4 * this.count),
         volumes: this.volumes.slice(),
         time: this.time,
