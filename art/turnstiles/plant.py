@@ -3,6 +3,7 @@
 import sys
 from math import cos, pi, sin
 
+from halls import portal
 from lido_kit import (
     area,
     box,
@@ -19,13 +20,15 @@ from lido_kit import (
     room,
     scene,
     solid,
+    suspend,
     wall,
 )
-from halls import portal
 
 sys.path.insert(0, str(here.parent / "kit"))
+import carriers  # noqa: F401 - registers the open-water fittings
 import pieces
 import plant_parts
+import rigging
 import studio
 
 D = (-1, 1)
@@ -84,8 +87,8 @@ def gallery(height, bays, title, accent):
     sign(0, 0.23, 3.7, title, pi)
     sign(0, length - 0.23, 3.7, "TRANSFER   /   2-" + str(room - 3))
     for d in D:
-        wall(d * 8.9, length / 2, (height - 2) / 2, 0.34, length, height + 2, "Terrazzo")
-        wall(d * 8.7, length / 2, 0.67, 0.15, length, 3.44)
+        wall(d * 8.9, length / 2, height / 2, 0.34, length, height, "Terrazzo")
+        wall(d * 8.7, length / 2, 1.2, 0.15, length, 2.4)
         box(d * 8.58, length / 2, 2.18, 0.11, length, 0.24, accent)
         for j, m in enumerate(("Petrol", "Steel", accent)):
             x = d * (3.03 + j * 0.46)
@@ -96,9 +99,9 @@ def gallery(height, bays, title, accent):
                 rod((x, y, z), (x, y + 0.09, z), 0.19, "Steel")
         for k in range(bays):
             y = (k + 0.5) * length / bays
-            wall(d * 8.25, y, (height - 1) / 2, 0.71, 0.73, height + 1, "Terrazzo")
+            wall(d * 8.25, y, height / 2, 0.78, 0.73, height, "Terrazzo")
             box(d * 8.24, y, 2.18, 0.75, 0.77, 0.24, accent)
-            label(d * 7.88, y, 1.7, f"{k+1:02}", 0.32, "Petrol", -d * pi / 2)
+            label(d * 7.88, y, 1.7, f"{k + 1:02}", 0.32, "Petrol", -d * pi / 2)
             if k % 2 == 0:
                 kit(49, d * 8.28, y + 1.72, 2.74, -d * pi / 2)
             box(d * 8.58, y + 1.6, 0.33, 0.11, 1.32, 0.12, "Blue")
@@ -136,32 +139,52 @@ def filter_route():
     for d in D:
         for j in range(6):
             y = 4 + j * 6
-            kit(53, 4.91 * d, y, 0.14, -d * pi * 0.36)
-            wall(4.91 * d, y, -0.49, 2.68, 2.62, 1.26, "Terrazzo")
+            kit(53, 4.91 * d, y, 0.36, -d * pi * 0.36)
+            wall(6.18 * d, y, 0.267, 5.25, 2.62, 0.19, "Terrazzo")
+            for k in D:
+                rigging.span(box, 6.18 * d, y + k * 0.87, 0.12, 5.25)
+                rod((3.71 * d, y + k * 0.87, 0.14), (3.71 * d, y + k * 0.87, 4.85), 0.035, "Steel")
             rod((4.91 * d, y, 3.49), (4.91 * d, y, 4.85), 0.17, "Petrol")
             rod((4.91 * d, y, 3.84), (3 * d, y, 3.84), 0.14, "Petrol")
-    kit(45, -1.52, 10, -2.76, 0.4)
+    kit(45, -4.1, 8.91, 0.33, 0.4)
+    box(-6.3, 8.91, 0.237, 4.72, 0.56, 0.196, "Petrol")
     marker("sfx_underwater_pa", -1.52, 10, -0.19)
     area((-1.52, 9, 0.12), 24, 1, 0.5, (0.3, 1, 0.82))
-    kit(31, 0, 0, -0.557, batch="Grille")
+    kit(63, 0, 0, -0.158, batch="Grille")
     for j, (x, num) in enumerate([(0, 15), (0.91, 14), (-0.38, 18), (-0.92, 15)]):
         y = 6 + j * 8
-        top = {15: 0.95, 14: 1.044, 18: 0.64}[num]
-        kit(num, x, y, 0.53 - top, pi / 2)
+        if num == 15:
+            kit(61, x, y, 0.15, pi / 2)
+            base = 0.15
+        else:
+            base = 0.18
+            kit(num, x, y, base, pi / 2, scale=(1, 1, 0.35 / (1.044 if num == 14 else 0.647)))
+        suspend(x, y, 0.68, 4.25, base, 4.85)
         collider(x, y, 0.53, 0.53 if num == 18 else 0.29, 3.72, "beam")
         if j != 3:
+            # The yellow grate releases from four fixed breakaway catches.
+            for side in D:
+                for end in D:
+                    a, b = x + side * 0.89, y + 4 + end * 0.79
+                    rod((a, b, 0.35), (a, b, 4.85), 0.023, "Steel")
+                    box(a, b, 4.8, 0.21, 0.21, 0.11, "Steel")
+                    box(a - side * 0.035, b, 0.447, 0.082, 0.12, 0.12, "Petrol")
+                    rod((a, b, 0.439), (a - side * 0.09, b, 0.439), 0.024, "Chrome", 8)
             collider(x, y + 4, 0.53, 1.72, 1.98, "grille")
 
 
 def pumps():
     gallery(9.4, 6, "2-2   /   CIRCULATION", "Iris")
-    kit(pieces.floatpad, 0, 1.46, -0.645, batch="Pad")
+    kit(62, 0, 1.46, -0.645, batch="Pad")
     kit(plant_parts.wheel, 0, 1.16, -1.57, batch="Wheel")
     for i, y in enumerate((9, 19, 29)):
         d = (-1) ** i
         kit(lambda: plant_parts.pump(0, True), 5.38 * d, y, 0.42, scale=(1.74,) * 3)
         marker("flywheel", 5.38 * d, y - 1.16 * 1.74, 0.42 + 1.57 * 1.74)
-        wall(d * 5.38, y, -0.35, 4.98, 4.65, 1.56, "Terrazzo")
+        wall(d * 5.86, y, 0.32, 5.98, 4.65, 0.21, "Terrazzo")
+        for k in D:
+            rigging.span(box, 5.86 * d, y + 1.71 * k, 0.15, 5.98)
+            rod((2.99 * d, y + k * 1.71, 0.14), (2.99 * d, y + k * 1.71, 9.4), 0.048, "Steel")
         for j in range(3):
             x = d * (4.03 + j * 1.26)
             pipe(
@@ -181,29 +204,30 @@ def pumps():
             for z in (4, 6.5, 7.5):
                 a = y + (1 if z == 4 else 2.9)
                 rod((x, a, z), (x, a, z + 0.15), 0.366, "Steel", 24)
-        kit(15, -5.2 * d, y, 0.13, pi / 2, scale=(1.52,) * 3)
-        box(-5.2 * d, y, 0.16, 1.19, 6.8, 0.39, "Steel")
+        kit(15, -5.2 * d, y, 0.36, pi / 2, scale=(1.52,) * 3)
+        box(-5.2 * d, y, 0.28, 1.19, 6.8, 0.17, "Steel")
+        suspend(-5.2 * d, y, 1.19, 6.8, 0.195, 9.4)
         kit(46, -5.2 * d, y - 2, 0.38)
         sign(5.38 * d, y - 2.39, 0.92, "PUMP   /   0" + str(i + 1), w=2.8)
         area((d * 4, y - 3.1, 5.32), 380, 3, 1, (1, 0.78, 0.63))
         collider(0, y, 0.44, 1.56, 1.07, "pad")["phase"] = i * 1.4
-        for j in range(20):
-            a = pi * j / 10
-            x, s = 2.12 * sin(a), y - 3.1 * cos(a)
-            kit(lambda: studio.box(0, 0, 0, 0.31, 0.06, 0.05, "mint"), x, s, 0.013, a)
         if i != 2:
+            suspend(0, y + 5, 1.92, 1.84, 0.2, 9.4)
             deck(0, y + 5, 1.92, 1.84)
 
 
 def changing():
     gallery(5.26, 7, "2-3   /   CHANGING", "Pink")
-    kit(11, 0, 0, -1.235, batch="Bank")
+    kit(lambda: pieces.lockers(4, 0.68), 0, 0, -0.735, batch="Bank")
     for d in D:
         for j in range(6):
             y = 5 + j * 6
-            kit(11, 5 * d, y, -0.22, -d * pi / 2, scale=(1.32, 1, 1.36))
-            kit(10, 4 * d, y, -0.11, pi / 2)
-            wall(5.5 * d, y, 0.57, 0.32, 3.52, 2.72)
+            kit(11, 5 * d, y, 0.35, -d * pi / 2, scale=(1.32, 1, 1.36))
+            kit(10, 4 * d, y, 0.35, pi / 2)
+            wall(6.18 * d, y, 0.25, 5.28, 3.58, 0.2, "Lane")
+            for k in D:
+                rigging.span(box, 6.18 * d, y + k * 1.24, 0.106, 5.28, 0.1)
+            wall(5.5 * d, y, 1.12, 0.32, 3.52, 1.64)
             box(5.5 * d, y, 1.91, 0.4, 3.55, 0.13, "Pink")
             if j % 2 == 0:
                 marker("mirror", d * 5.18, y, 2.98, yaw=-d * pi / 2, dark=d == 1 and j == 2)
@@ -213,12 +237,20 @@ def changing():
     for i, x in enumerate((-0.32, 0.27, 1.1, 0.48, -0.64, -1.22, -0.4, 0.35, 0)):
         y = 7 + 3.39 * i
         if i % 3 == 0:
-            kit(10, x, y, -0.036)
+            kit(10, x, y, 0.178, scale=(1, 1, 0.61))
+            suspend(x, y, 2.38, 0.58, 0.178, 5.26)
             collider(x, y, 0.512, 2.38, 0.54, "bench")
         elif i % 3 == 1:
+            # A longitudinal pivot through the locker roof. Put both
+            # bearings just below foot level on separate cross straps.
+            for d in D:
+                s = y + d * 0.425
+                rigging.sling(box, rod, x, s, 2.53, 1.105, 5.26)
+                rod((x, y + d * 0.28, 1.128), (x, s + d * 0.045, 1.128), 0.049, "Steel")
             collider(x, y, 1.17, 1.98, 0.61, "bank")
         else:
-            kit(57, x, y, -0.21)
+            kit(57, x, y, 0.19, scale=(1, 1, 1.18 / 1.58))
+            suspend(x, y, 2.24, 0.6, 0.19, 5.26)
             collider(x, y, 1.37, 2.22, 0.56, "partition")
 
 
@@ -232,25 +264,27 @@ def shaft():
         top = 12.1 - 0.58 * i
         opening = i in (9, 10, 11)
         if i:
-            kit(lambda: plant_parts.sector(0, opening), x, y, top - 1.515, a + pi)
+            base = top - 1.515
+            glass = 6.85 - base if opening else None
+            kit(lambda g=glass, b=base: plant_parts.sector(0, g, max(0, -b)), x, y, base, a + pi)
             b = collider(13.44 * u, 16 + 13.44 * v, top, 2.13, 3.12, "ledge")
             b["angle"] = a
             if i % 3 == 1 and not opening:
                 marker("mirror", 14.57 * u, 16 + 14.57 * v, top + 1.8, yaw=a + pi, dark=False)
             if i % 2 == 0 and not opening:
-                label(x - 0.16 * u, y - 0.16 * v, top + 0.95, f"{20-i:02}", 0.49, "Petrol", a + pi)
+                label(x - 0.16 * u, y - 0.16 * v, top + 0.95, f"{20 - i:02}", 0.49, "Petrol", a + pi)
         # Concrete outside the modular lining. Leave one broad ocean aperture.
         lo, hi = top - 1.52, top + 1.62
-        spans = [(-2, lo), (hi, 17)]
+        spans = [(0, lo), (hi, 17)]
         if opening:
-            spans = [(-2, 3.7), (10, 17)]
+            spans = [(0, 3.7), (10, 17)]
             kit(lambda: studio.box(0, 0, 0, 4.84, 0.06, 6.3, "coal"), x, y, 6.85, a, batch="Glass")
         if i == 0:
             spans = [(3.65, 11.77), (15.26, 17)]
         for z0, z1 in spans:
             if z1 > z0:
                 kit(
-                    lambda: studio.box(0, 0, 0, 4.88, 0.36, z1 - z0, "slab"),
+                    lambda h=z1 - z0: studio.box(0, 0, 0, 4.88, 0.36, h, "slab"),
                     x + 0.18 * u,
                     y + 0.18 * v,
                     (z0 + z1) / 2,
@@ -261,7 +295,8 @@ def shaft():
             # Narrow service risers flank the panels and disappear into the concrete.
             for d in D:
                 rx, ry = 14.8 * u + 1.97 * d * cos(a), 16 + 14.8 * v + 1.97 * d * sin(a)
-                rod((rx, ry, -1.4), (rx, ry, 17), 0.064, "Petrol", 12)
+                rod((rx, ry, 0.21), (rx, ry, 17), 0.064, "Petrol", 12)
+                box(rx, ry, 0.23, 0.49, 0.49, 0.13, "Steel")
                 for z in (1, 5, 9, 13):
                     rod((rx, ry, z), (rx, ry, z + 0.11), 0.11, "Steel")
         if i % 2 == 0:

@@ -1,7 +1,22 @@
 """Plant extensions to the Lido catalogue."""
 
 from pieces import badge, motor
-from studio import TAU, D, ball, box, cos, hoop, loft, pi, piece, place, post, rod, sin, tube
+from studio import (
+    TAU,
+    D,
+    ball,
+    box,
+    cos,
+    hoop,
+    loft,
+    pi,
+    piece,
+    place,
+    post,
+    rod,
+    sin,
+    tube,
+)
 
 
 @piece(
@@ -53,15 +68,15 @@ def tank(t):
     "Drain shaft sector",
     "One twentieth of a 30 m bore. Step down onto the pink nosing of the next cantilever.",
 )
-def sector(t, opening=False):
+def sector(t, glass_center=None, sill=0):
     # Local origin on the bore wall. Axis 15 m in front.
     for z, h, r, m in [
-        (0, 3.12, 15, "tile"),
-        (0.15, 0.095, 14.95, "teal"),
+        (sill, 3.12 - sill, 15, "tile"),
+        (sill + 0.15, 0.095, 14.95, "teal"),
         (2.72, 0.17, 14.95, "iris"),
         (3.02, 0.1, 14.9, "steel"),
     ]:
-        if opening:
+        if glass_center is not None:
             break
         loft(
             [
@@ -77,7 +92,16 @@ def sector(t, opening=False):
     box(0, -1.49, 1.47, 2.13, 3.12, 0.09, "tile")
     box(0, -3.04, 1.45, 2.14, 0.11, 0.13, "pink")
     for d in D:
-        rod((d * 0.8, 0, 0.2), (d * 0.8, -2.52, 1.22), 0.059, "steel")
+        # Across the glass the bracket feet land on full-height mullions.
+        x = d * 0.8
+        if glass_center is not None:
+            box(x, -0.08, glass_center, 0.124, 0.18, 6.54, "navy")
+        z = sill + 0.2
+        box(x, -0.108, z, 0.24, 0.125, 0.35, "steel")
+        for h in [z - 0.105, z + 0.105]:
+            rod((x, -0.162, h), (x, -0.19, h), 0.034, "chrome", 6)
+        box(x, -2.46, 1.154, 0.205, 0.35, 0.083, "navy")
+        rod((x, -0.144, z), (x, -2.52, 1.22), 0.059, "steel")
         box(d * 0.99, -1.5, 1.51, 0.083, 3, 0.018, "pink")
         box(d * 0.66, -3.06, 1.32, 0.48, 0.04, 0.062, "ice")
 
@@ -162,9 +186,7 @@ def wheel():
     rod((0, -1.31, 1.57), (0, -1, 1.57), 0.226, "steel", 32)
 
 
-@piece(
-    57, "Rinse partition", "Use the tiled divider between the tilting locker banks as a stable landing."
-)
+@piece(57, "Rinse partition", "Use the tiled divider between the tilting locker banks as a stable landing.")
 def rinse(t):
     box(0, 0, 0.79, 2.22, 0.56, 1.58, "tile")
     box(0, 0, 1.49, 2.24, 0.58, 0.082, "iris")

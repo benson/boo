@@ -7,10 +7,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bpy
-import numpy as np
+import carriers  # noqa: F401
 import deep_parts  # noqa: F401
-import plant_parts  # noqa: F401
+import numpy as np
 import pieces  # noqa: F401
+import plant_parts  # noqa: F401
 import studio as s
 
 out = s.ROOT / "renders"
@@ -109,7 +110,9 @@ def build(num):
             "number": num,
             "slug": slug,
             "name": name,
-            "category": groups[sum(num > i for i in (12, 20, 33, 41))],
+            "category": "Suspension and floats"
+            if num >= 60
+            else groups[sum(num > i for i in (12, 20, 33, 41))],
             "size": size,
             "role": role,
             "moves": moves,

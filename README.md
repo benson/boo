@@ -57,13 +57,15 @@ With Chrome and Playwright installed (locally or on `NODE_PATH`), run `node tool
 
 Set `LAPTOP=1` for a 1280×720 viewport with 4× CPU throttling. This keeps the host GPU. Use `QUALITY=high`, `balanced` or `low` to test a manual setting. Set `PEEKS=1` for a separate review of each room's details, including the approach, retreat and empty view at the six special sightings and one waterline sighting. The review fixes the random delays and checks the actual visibility and turn gates.
 
+Set `WATERLINE=1` on the same playthrough command for one hall view per room, a low angle in each flooded hall and an extra ring close-up. Set `SHOTS=art/previews/no-piers` to refresh the [waterline previews](art/previews/no-piers/). The kit gallery includes the drop rods, pipe saddle, twin pontoon and release grate as pieces 60–63.
+
 Select GitHub Actions as the repository's Pages source before deployment. The Pages workflow tests, builds and publishes pushes to main for bensonperry.com/boo/. The user site owns the domain.
 
 ## Scope
 
 Zone 1 runs from Turnstiles through Lap Pool and Kiddie Fountains to the Slide Tower descent. The flume leads to CP2 at Filter Gallery. Balance across pipes and leave the yellow grilles promptly. Ride each Pump Hall circuit to the next landing. Cross the benches, lockers and shower dividers in Changing Rooms, then descend the Drain Shaft to the Deep End entrance.
 
-CP3 is at the Mirror Natatorium towel. Follow the pillars directly ahead. In Wave Pool, wait on the high ledges for the eight-second surge to pass. Follow the rim of each dark platform through Light Hall. In High Dive, walk forward between the rails at the ends of boards 05 and 03 to descend the ladders. Stare limits drop from 2.5 seconds to 1.5 seconds in High Dive. Approach the last door in the Dry Room and wait or walk through.
+CP3 is at the Mirror Natatorium towel. Follow the suspended square trays directly ahead. In Wave Pool, wait on the high ledges for the eight-second surge to pass. Follow the rim of each dark platform through Light Hall. In High Dive, walk forward between the rails at the ends of boards 05 and 03 to descend the ladders. Stare limits drop from 2.5 seconds to 1.5 seconds in High Dive. Approach the last door in the Dry Room and wait or walk through.
 
 At 4 m/s, a level jump reaches 1.25 m above takeoff and covers 4.1 m before edge allowances. Human difficulty tuning and cross-browser performance checks remain open.
 

@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { waterline } from './waterline.mjs'
 import { inspect } from './encounters.mjs'
 import { createServer } from 'vite'
 import { createRequire } from 'node:module'
@@ -70,7 +71,8 @@ try {
       window.check.renderer.domElement.width,
     ]),
   )
-  const review = process.env.PEEKS === '1'
+  const review =
+    process.env.WATERLINE === '1' ? waterline : process.env.PEEKS === '1' ? inspect : null
   const rooms = process.argv.slice(2).map(Number)
   if (review && !rooms.length) rooms.push(...Array.from({ length: 13 }, (_, i) => i + 1))
   const shot = (name) => page.screenshot({ path: out + '/' + name + '.png' })
@@ -105,7 +107,7 @@ try {
   }
   for (const n of rooms.length ? rooms : Array.from({ length: 13 }, (_, i) => i + 1)) {
     if (rooms.length) await page.evaluate((n) => window.check.start(n), n)
-    const { shots, ...report } = await page.evaluate(review ? inspect : run, {
+    const { shots, ...report } = await page.evaluate(review ?? run, {
       n,
       stride: Number(process.env.STRIDE || 2),
     })
