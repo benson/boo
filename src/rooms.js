@@ -86,12 +86,25 @@ function marks(deaths) {
   tally.material.map.needsUpdate = true
 }
 
+// The exported metre contains six identical bobbins in two colourways.
+// Extract one per material once. Keep five instanced draws for 1,440 floats.
 function makeRopes(source, hall, count) {
   const meshes = []
   if (!count) return meshes
   source.traverse((o) => {
     if (!o.isMesh) return
-    const m = new T.InstancedMesh(o.geometry, o.material, count * 8)
+    const g = o.geometry.clone(),
+      pos = g.attributes.position
+    const wire = o.material.name === 'Petrol'
+    const side = pos.getZ(0) > 0 ? 1 : -1
+    if (!wire) {
+      const indices = Array.from(g.index?.array ?? Array.from({ length: pos.count }, (_, i) => i))
+      g.setIndex(indices.filter((i) => side * pos.getZ(i) > 1 / 3))
+      g.translate(0, 0, (-side * 5) / 12)
+    }
+    const m = new T.InstancedMesh(g, o.material, count * (wire ? 49 : 24))
+    m.userData.side = wire ? 0 : side
+    m.count = 0
     m.frustumCulled = false
     hall.add(m)
     meshes.push(m)
@@ -214,21 +227,34 @@ const transform = new T.Object3D()
 export function pose(room, p) {
   const { hall } = room
   if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
-  let index = 0
+  for (const m of hall.userData.ropes) m.count = 0
   room.trays.forEach((b, i) => {
     uniforms.shift.value[i + 1].set(b.x - b.x0, b.y - b.top, b.s0 - b.s)
     uniforms.lean.value[i + 1].set(b.roll, b.tilt, 1 / (uniforms.ceiling.value - b.top))
   })
   for (const b of room.blocks) {
     if (b.type === 'rope') {
-      for (let i = 0; i < 8; i++) {
-        const s = b.s - 3.5 + i
-        const sag = b.drop * clamp(1 - Math.abs(s - p.s) / 3, 0, 1)
-        transform.position.set(b.x, b.y + b.drop - 0.18 - sag - b.tilt * (s - b.s), -s)
-        transform.rotation.x = (clamp(s - p.s, -1, 1) * b.drop) / 3
+      if (!b.floats) continue
+      let a = { x: b.x0, s: b.s0 - 4, y: 0.17 }
+      for (let i = 0; i <= b.floats.length; i++) {
+        const f = b.floats[i] ?? { x: b.x0, s: b.s0 + 4, y: 0.17 }
+        const x = f.x - a.x,
+          y = f.y - a.y,
+          s = f.s - a.s
+        transform.position.set(a.x + x / 2, a.y + y / 2, -a.s - s / 2)
+        transform.rotation.set(Math.atan2(y, Math.hypot(x, s)), -Math.atan2(x, s), 0, 'YXZ')
+        transform.scale.z = Math.hypot(x, y, s)
         transform.updateMatrix()
-        for (const m of hall.userData.ropes) m.setMatrixAt(index, transform.matrix)
-        index++
+        for (const m of hall.userData.ropes)
+          if (!m.userData.side) m.setMatrixAt(m.count++, transform.matrix)
+        a = f
+        if (i === b.floats.length) break
+        transform.scale.z = 1
+        transform.position.set(f.x, f.y, -f.s)
+        transform.rotation.set(f.tilt, f.yaw, 0, 'YXZ')
+        transform.updateMatrix()
+        for (const m of hall.userData.ropes)
+          if (m.userData.side === (i % 6 < 3 ? 1 : -1)) m.setMatrixAt(m.count++, transform.matrix)
       }
     } else if (b.model && !b.floating) {
       b.model.position.set(b.x, b.y, -b.s)
@@ -241,7 +267,7 @@ export function pose(room, p) {
   }
   for (const m of hall.userData.ropes) {
     m.instanceMatrix.needsUpdate = true
-    m.computeBoundingSphere()
+    // These span the full room and are never frustum culled.
   }
   room.trim()
   room.rails()

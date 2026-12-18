@@ -18,7 +18,9 @@ ${incident}
 ${transport}
 uniform vec3 oceanOrigin,lampX[8],lampY[8];
 uniform vec4 eyeshine[8];
-uniform bool depthOnly,ocular,lid,vault,daylight;
+uniform vec3 bathSize;
+uniform sampler2D filmMap,freeSurface;
+uniform bool sectionOnly,exposed,depthOnly,ocular,lid,vault,daylight;
 uniform float reveal,clock;
 uniform sampler2D dermis;
 varying vec3 world,N,objectPoint,localView;
@@ -111,9 +113,13 @@ vec3 iris(vec3 p, out float polish, out vec3 polishNormal){
  return base;
 }
 void main(){
+ if(sectionOnly){gl_FragColor=vec4(world.y+300.,0.,0.,1.);return;}
  if(depthOnly){gl_FragColor=vec4(-world.y/600.,0.,0.,1.);return;}
  vec3 v=normalize(cameraPosition-world),p=objectPoint;
  vec3 hall=world-oceanOrigin;
+ vec2 cell=(vec2(hall.x,-hall.z)-vec2(bathSize.x,0.))/bathSize.yz;
+ if(exposed && (any(lessThan(cell,vec2(0.)))||any(greaterThan(cell,vec2(1.)))||
+    world.y<texture2D(freeSurface,cell).r))discard;
  float d=length(cameraPosition-world);
  vec4 light=incidentAt(hall);
  float beam=light.r/(.28+light.r);
@@ -171,6 +177,17 @@ void main(){
  vec3 irradiance=transmission(-hall.y);
  float diffuse=.14+.26*beam+angle*(.23+.85*beam+.43*caustic);
  vec3 film=irradiance*(albedo*diffuse+vec3(.6,.74,.77)*spec);
+ if(exposed){
+   vec2 px=1./vec2(textureSize(filmMap,0));
+   float sheet=texture2D(filmMap,cell).g;
+   vec2 grad=vec2(texture2D(filmMap,cell+vec2(px.x,0.)).g-texture2D(filmMap,cell-vec2(px.x,0.)).g,
+                  texture2D(filmMap,cell+vec2(0.,px.y)).g-texture2D(filmMap,cell-vec2(0.,px.y)).g);
+   vec3 wet=normalize(mix(normal,n,.72)-vec3(grad.x,0.,-grad.y)*.29);
+   float gleam=glints(hall,reflect(-v,wet),.035);
+   float edge=pow(1.-abs(dot(wet,v)),4.);
+   film+=min(1.,sheet)*vec3(.51,.74,.79)*(.6*gleam+.33*edge+.19*length(grad));
+   gl_FragColor=vec4(film,.02);return;
+ }
  // Store outgoing radiance before attenuation back to the surface.
  gl_FragColor=vec4(film,max(1.,600.-d));
 }`

@@ -98,6 +98,7 @@ export function study({ n, mode }) {
     view(-0.29, 15.8, 1.16, 1.57, -0.41)
     render()
     const ticks = [8, 22, 34, 44, 59, 76]
+    sea.isolated = true
     // Isolate a single impulse. No animal, fountains or other inputs.
     sea.impulse(-2.72, 15.8, 0.42, 6)
     for (let i = 1; i <= 300; i++) {

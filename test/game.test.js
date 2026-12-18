@@ -25,7 +25,8 @@ function route(n) {
     while (p.s < to - 0.001) {
       if (!p.ride) p.yaw = -Math.atan2(x - p.x, Math.max(0.35, to - p.s))
       tick(p, blocks, n, length, keys, step)
-      if (p.death || p.time - start > 12) assert.fail(JSON.stringify({ to, x, p }))
+      if (p.death || p.time - start > 12)
+        assert.fail(JSON.stringify({ to, x, s: p.s, y: p.y, swimming: p.swimming }))
     }
   }
   return { p, move, length }
@@ -41,14 +42,12 @@ test('Lap Pool – ten ropes and nine transfers', () => {
   move(3.8, -0.36)
   for (let i = 0; i < 10; i++) {
     const x = i % 2 ? 0.36 : -0.36
-    move(9.37 + 10 * i, x, false, true)
+    move(9.37 + 10 * i, x)
     move(13.65 + 10 * i, i === 9 ? 0 : -x, true)
   }
   move(length + 2)
 })
-test('idle floats stay calm then roll as the head approaches', () => {
-  // Lap Pool crossing. The pressure now stays at the authored lane,
-  // even with the observer at the far end of the pool.
+test('ropes and rafts ride the actual readback current and slope independently of stare', () => {
   const p = player(11)
   const rope = platform({ type: 'rope', w: 0.15, l: 8, top: 0.32 }, 0, 38)
   const raft = platform({ type: 'raft', w: 1.8, l: 2, top: 0.33 }, 0, 44)
@@ -65,10 +64,13 @@ test('idle floats stay calm then roll as the head approaches', () => {
   let drift = 0,
     tilt = 0
   for (let i = 0; i < 720; i++) {
-    p.stare = i / 120
+    p.sea.stream = true
+    p.sea.u.fill(0.42)
+    for (let j = 0; j < p.sea.h.length; j++)
+      p.sea.h[j] = 0.01 * ((j % p.sea.nx) * p.sea.dx + p.sea.d.left)
     sample()
     drift = Math.max(drift, Math.hypot(rope.x, rope.s - rope.s0))
-    tilt = Math.max(tilt, Math.abs(raft.tilt))
+    tilt = Math.max(tilt, Math.abs(raft.roll))
   }
   assert.ok(drift > 0.01 && tilt > 0.001, JSON.stringify({ drift, tilt }))
 })

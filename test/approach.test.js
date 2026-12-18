@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, stare, gazeRate, advancePatrol } from '../src/game.js'
 import { waterSource, expression } from '../src/ocean.js'
-import { Basin } from '../src/waves.js'
 
 test('a sustained look takes 15–20 seconds in every flooded hall, even with eye contact', () => {
   for (let n = 1; n <= 12; n++)
@@ -68,10 +67,7 @@ test('walk away from a rising eye without dragging the body or the pressure fron
     const still = spawn(n),
       walking = spawn(n)
     still.s = walking.s = 5
-    const basin = new Basin(n, 108)
-    let last,
-      atTurn,
-      loaded = false
+    let last, atTurn
     for (let i = 0; i < 30 * 60; i++) {
       for (const p of [still, walking]) {
         p.time += 1 / 60
@@ -86,15 +82,6 @@ test('walk away from a rising eye without dragging the body or the pressure fron
       if (i === 12 * 60) atTurn = point
       if (i === 14 * 60) assert.ok(walking.x - (point.x - atTurn.x) > 7.8)
       last = point
-      basin.count = 0
-      basin.displace(point)
-      // The displaced volume must sit directly over the world-space pole.
-      if (basin.volumes[3]) {
-        loaded = true
-        assert.ok(Math.abs(basin.volumes[0] - fixed.x) < 1e-5)
-        assert.ok(Math.abs(basin.volumes[1] - fixed.s) < 1e-5)
-      }
     }
-    assert.ok(loaded)
   }
 })

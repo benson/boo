@@ -5,7 +5,7 @@ import { transport } from './hide.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
 import * as T from 'three'
-import { renderOcean, submerged, smoothSampling } from './ocean.js'
+import { prepareOcean, drawBreach, renderOcean, submerged, smoothSampling } from './ocean.js'
 import { poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { reflectPanel } from './panels.js'
@@ -80,7 +80,6 @@ const quad = new T.Mesh(
       roomDepth: { value: refract.depthTexture },
       size,
       white: { value: 0 },
-      pressure: { value: 0 },
       fade: { value: 0 },
       sub: { value: 0 },
     },
@@ -89,7 +88,7 @@ const quad = new T.Mesh(
     #include <tonemapping_pars_fragment>
     uniform sampler2D frame,submerged,sediment,roomDepth;
     uniform float immersion;
-    uniform float time,fade,sub,white,pressure;
+    uniform float time,fade,sub,white;
     uniform mat4 cameraWorld,unproject;
     ${incident}
     ${sampleField}
@@ -215,7 +214,7 @@ function exposure(watching) {
 
 export function draw(p, room) {
   time.value = p.time + p.death
-  quad.material.uniforms.pressure.value = p.death ? 0 : p.stare / 6
+  const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
   surface(renderer, sea, quality)
   if (water.geometry.userData.grid !== quality.grid) {
@@ -262,7 +261,7 @@ export function draw(p, room) {
     scene.environment = rt.texture
   }
   water.material.uniforms.enclosure.value = scene.environment
-  const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock, quality)
+  renderOcean(renderer, camera, size.value, p, room, quality)
   puddles(
     renderer,
     scene,
@@ -282,6 +281,7 @@ export function draw(p, room) {
   renderer.setRenderTarget(hdr)
   camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
+  if (!dry && !deep && !sub && immersion > 0) drawBreach(renderer, camera)
   if (!dry && !deep && sub < 1) spray(renderer, camera, hdr, sea)
   camera.layers.disable(1)
   scene.background = skyColor

@@ -1,3 +1,4 @@
+import { clearance, planSize, deckContact } from './displacement.js'
 import { field, sampleField } from './surface.js'
 import { renderSediment } from './sediment.js'
 import { lighting } from './lighting.js'
@@ -103,6 +104,27 @@ const shadow = new T.WebGLRenderTarget(1, 1, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const hideDepth = { value: shadow.texture }
+const sectionOnly = { value: false },
+  exposed = { value: false }
+const plan = new T.OrthographicCamera(-1, 1, 1, 0, 0.1, 340)
+plan.rotation.x = -Math.PI / 2
+// Orthographic x,s coordinates coincide with the staggered fluid grid.
+// Use the same vertex program (including lid morphs) as the colour pass.
+function captureTop(renderer, rt, domain) {
+  const { left, right, length } = domain
+  Object.assign(plan, { left, right, top: length })
+  plan.position.copy(lighting.oceanOrigin.value)
+  plan.position.y = 40
+  plan.updateProjectionMatrix()
+  const alpha = renderer.getClearAlpha()
+  renderer.getClearColor(clear)
+  renderer.setClearColor(0, 0)
+  renderer.setRenderTarget(rt)
+  sectionOnly.value = true
+  drawAnimal(renderer, plan)
+  sectionOnly.value = false
+  renderer.setClearColor(clear, alpha)
+}
 const depthOnly = { value: false }
 export const submerged = { value: hit.texture }
 export const smoothSampling = `
@@ -220,6 +242,13 @@ export async function loadCreature(loader, clock) {
           clock,
           ...lighting,
           depthOnly,
+          sectionOnly,
+          exposed,
+          clearance,
+          planSize,
+          bathSize: field.extent,
+          filmMap: field.film,
+          freeSurface: field.heights,
           blink,
           lid: { value: name === 'Lid' },
           vault: { value: name === 'Vault' },
@@ -230,6 +259,8 @@ export async function loadCreature(loader, clock) {
           dermis,
         },
         vertexShader: `
+      uniform vec3 planSize,oceanOrigin;
+      uniform sampler2D clearance;
       uniform float clock,blink;
       uniform bool ocular,lid,vault;
       uniform vec4 pupil;
@@ -268,6 +299,14 @@ export async function loadCreature(loader, clock) {
         objectPoint=position;
         N=normalize(mat3(modelMatrix)*axis);
         world=(modelMatrix*vec4(p,1.)).xyz;
+        if(world.y>-.9 && modelMatrix[3].y<0. && planSize.y>0.){
+          vec2 st=((world.xz-oceanOrigin.xz)*vec2(1.,-1.)-vec2(planSize.x,0.))/planSize.yz;
+          if(all(greaterThanEqual(st,vec2(0.)))&&all(lessThanEqual(st,vec2(1.)))){
+             float stop=texture2D(clearance,st).r;
+             float strain=max(0.,.32-abs(stop-world.y));
+             world.y=min(world.y,stop)-strain*strain/1.28;
+          }
+        }
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
         fragmentShader: hideShader,
@@ -298,11 +337,11 @@ export function rise(stare) {
   return 1 - (1 - u) ** 1.42
 }
 // Every camera and the pressure solver share the same rigid transform.
-// The corneal pole reaches y=0 at contact. Local +Z is vertical.
+// The final metre of lift breaches the free surface. Local +Z is vertical.
 function anchor(model, stare, phase, x, s, depth) {
   const a = rise(stare)
   model.rotation.set(-Math.PI / 2, 0, 0.16 + (phase * 2 * Math.PI) / turnPeriod, 'YXZ')
-  model.position.set(x, -12 - depth * (1 - a), -s)
+  model.position.set(x, -12 - depth * (1 - a) + 1.35 * smooth(stare, 4.55, 6), -s)
 }
 // Release the tracking lag over the final sixth of the meter so that
 // physical contact coincides with the attack on every difficulty.
@@ -317,7 +356,7 @@ export function passUnder(model, n, p) {
   const stare = approach(p)
   const free = 1 - rise(stare)
   const lift = 1 - smooth(u < 0 ? -u * 2.45 : u, 0.19, 1.45)
-  const lane = n === 2 ? 42 : n === 6 ? 21 : 28
+  const lane = n === 2 ? 37 : n === 6 ? 21 : 28
   const drift = Math.tanh(u)
   const offset = (n === 6 ? -1 : 1) * (4 + 8 * drift)
   anchor(model, stare, t, x + offset, lane - z + 6 * drift, 18 + 105 * (1 - lift))
@@ -375,7 +414,7 @@ export function waterSource(p, n, out) {
   out.depth = Math.max(0, -sampleBody.position.y - 12)
   return out
 }
-export function renderOcean(renderer, camera, size, p, room, clock, quality) {
+export function prepareOcean(camera, p, room, clock, quality) {
   // Room clocks restart at each entrance. Keep the swimming phase continuous.
   const time = p.time + p.death
   const delta = Math.max(0, time - previous)
@@ -413,6 +452,14 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   const watching = follow(body, eye.position, delta, eyeTime, motion)
   // The water shader uses the local hall coordinate system.
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
+  if (!daylight.value) deckContact(p.sea)
+  else planSize.value.setScalar(0)
+  if (p.sea) p.sea.captureTop = !daylight.value && body.position.y > -115 ? captureTop : null
+  return watching
+}
+export function renderOcean(renderer, camera, size, p, room, quality) {
+  const tunnel = room === 4 && p.ride && p.s >= 39
+  const time = p.time + p.death
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)
   if (daylight.value) {
@@ -465,5 +512,17 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
     drawAnimal(renderer, sideEye)
   }
   renderer.setClearColor(clear, alpha)
-  return watching
+}
+// Depth test the emergent skin against the decks and free surface in
+// the main HDR target. Underwater refraction ends at this contact.
+export function drawBreach(renderer, camera) {
+  if (body.position.y < -14 || !field.film.value) return
+  eye.copy(camera)
+  eye.position.add(lighting.oceanOrigin.value)
+  const auto = renderer.autoClear
+  renderer.autoClear = false
+  exposed.value = true
+  drawAnimal(renderer, eye)
+  exposed.value = false
+  renderer.autoClear = auto
 }

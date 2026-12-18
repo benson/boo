@@ -1,9 +1,9 @@
 import { Basin, dt } from './waves.js'
-import { waterSource } from './ocean.js'
+import { stepCable, rigCable, strike } from './cable.js'
 
 const { min, max, abs, hypot } = Math
 const bound = (v, d) => max(-d, min(v, d))
-const masses = { rope: 82, noodle: 14, raft: 140, ring: 88, pad: 425 }
+const masses = { noodle: 14, raft: 140, ring: 88, pad: 425 }
 const roofs = [0, 3.88, 4.56, 6.24, 16.6, 4.85, 9.4, 5.26, 17, 6.45, 8.2, 4.85, 17.6]
 export function suspended(b, n) {
   return (
@@ -15,7 +15,10 @@ export function suspended(b, n) {
 // includes the maximum tilt at the edge of the player's contact footprint.
 export function travelLimit(b, n) {
   if (suspended(b, n)) return [0.092, 0.044]
-  if (b.floating || b.type === 'pad') return b.type === 'rope' ? [0.06, 0.058] : [0.089, 0.11]
+  // Cable contact is sampled locally. Reserve the entire normal draft
+  // through to the swim transition for route planning.
+  if (b.type === 'rope') return [0.32, 0.32]
+  if (b.floating || b.type === 'pad') return [0.089, 0.11]
   return [0, 0]
 }
 export function basinFor(p, n, length, blocks) {
@@ -23,7 +26,11 @@ export function basinFor(p, n, length, blocks) {
     const sea = new Basin(n, length)
     Object.defineProperty(p, 'sea', { value: sea })
     sea.bodies = blocks.filter((b) => suspended(b, n) || masses[b.type])
-    sea.edges = blocks.filter((b) => b.top < 1.55 && b.type !== 'barrier' && b.type !== 'towel')
+    sea.cables = blocks.filter((b) => b.type === 'rope')
+    for (const b of sea.cables) rigCable(b)
+    sea.edges = blocks.filter(
+      (b) => !b.floats && b.top < 1.55 && b.type !== 'barrier' && b.type !== 'towel',
+    )
     for (const b of sea.bodies) {
       const mass = masses[b.type] || 420
       const [travel, heave] = travelLimit(b, n)
@@ -125,8 +132,8 @@ function body(b, p, sea, tide) {
       roll += x * lift
       pitch -= s * lift
       const pressure = bound(h + 0.14 * v, 1) * (r.hung ? 7 : 3)
-      dragX -= i * pressure
-      dragS -= j * pressure
+      dragX += sea.sample(wx, ws, sea.u) * 0.56 - i * pressure
+      dragS += sea.sample(wx, ws, sea.w) * 0.56 - j * pressure
     }
   const dx = bound(p.x - b.x, w),
     ds = bound(p.s - b.s, l)
@@ -214,7 +221,7 @@ const flat = () => 0
 export function solve(p, blocks, n, length, tide) {
   const sea = basinFor(p, n, length, blocks)
   if (p.time + p.death < sea.time + dt - 1e-6) return
-  sea.displace(waterSource(p, n, {}), p)
+  sea.displace(p)
   if (sea.stream) tide = flat
   if (n === 3) {
     for (const x of [-4.35, 4.35])
@@ -243,6 +250,7 @@ export function solve(p, blocks, n, length, tide) {
       }
   sea.step(tide)
   contacts(sea)
+  for (const b of sea.cables) stepCable(b, p, sea)
   for (const b of sea.bodies) {
     if (b.type === 'pad') {
       b.rig.lastX = b.x
@@ -256,6 +264,7 @@ export function solve(p, blocks, n, length, tide) {
 export function land(p, b, v) {
   const sea = p.sea
   if (!sea || v < 1) return
+  if (b.floats) return strike(b, p, v)
   const energy = min(1, v / 5)
   if (b.rig) {
     const r = b.rig
