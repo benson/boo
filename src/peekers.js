@@ -1,9 +1,10 @@
 import { Vector3, MathUtils } from 'three'
+import { specials } from './afterhours.js'
 import { crest } from './game.js'
 import { levels } from './levels.js'
 
 // Waterline gaps beside piers, a divider, shower arches and the low shaft ledges.
-// Each pair is [x, route distance]. One shared cap alternates between spots.
+// Each pair is [x, route distance]. One-off sightings share the cooldown.
 const spots = [
   [],
   [
@@ -77,6 +78,8 @@ function report(n, index, time, angle, duration) {
 
 // History belongs to the hall, so a retry can't bypass its shared cooldown.
 export function encounters(n, random = Math.random, history = { remaining: 0, previous: -1 }) {
+  const sites = spots[n].map(([x, s]) => ['Water', x, s, 0.08, 0])
+  if (specials[n]) sites.push(specials[n])
   return {
     n,
     random,
@@ -84,9 +87,11 @@ export function encounters(n, random = Math.random, history = { remaining: 0, pr
     last: 0,
     active: null,
     direction: new Vector3(),
-    sites: spots[n].map(([x, s], index) => ({
+    sites: sites.map(([pose, x, s, y, yaw = 0], index) => ({
+      pose,
+      yaw,
       index,
-      point: new Vector3(x, 0.08, -s),
+      point: new Vector3(x, y, -s),
       delay: 0.09 + random() * 0.36,
       age: 0,
     })),
@@ -108,6 +113,7 @@ export function peek(state, camera, time, blocked = false) {
   } else if (state.active || history.remaining === 0) {
     for (const site of state.sites) {
       if (state.active ? site !== state.active : site.index === history.previous) continue
+      if (!state.active && site.pose !== 'Water' && history.special) continue
       projected.copy(site.point).project(camera)
       ray.subVectors(site.point, camera.position)
       const distance = ray.length()
@@ -116,7 +122,13 @@ export function peek(state, camera, time, blocked = false) {
       const closing = MathUtils.radToDeg(state.direction.angleTo(ray)) - angle
       const turning = dt > 0 && state.direction.lengthSq() > 0 && closing > 40 * dt + 1e-6
       const x = Math.abs(projected.x)
+      // A reverse angle would expose the back of a partial figure.
+      const front =
+        site.pose === 'Water' ||
+        (camera.position.z - site.point.z > 1.25 &&
+          Math.abs(camera.position.x - site.point.x) < 3.3)
       const visible =
+        front &&
         distance > 2.5 &&
         distance < 9 &&
         x > 0.4 &&
@@ -132,6 +144,7 @@ export function peek(state, camera, time, blocked = false) {
         site.age = 0
         state.active = site
         history.previous = site.index
+        if (site.pose !== 'Water') history.special = true
         history.remaining = duration + (debug ? 10 : 45 + random() * 75)
         if (debug) report(state.n, site.index, time, angle, duration)
       }
@@ -155,14 +168,42 @@ export function peek(state, camera, time, blocked = false) {
 }
 
 export function showPeeker(room, camera, p) {
-  const head = room.head
+  for (const figure of Object.values(room.figures)) figure.visible = false
   if (room.n === 10) {
     for (const site of room.encounters.sites) site.point.y = 0.08 + crest(p.time, -site.point.z)
   }
   const site = peek(room.encounters, camera, p.time, p.stare > 0 || p.death || p.ride)
-  head.visible = !!site && site.amount > 0
-  if (!head.visible) return
-  head.position.copy(site.point)
-  head.position.y -= 0.35
-  head.material.opacity = 0.24 * site.amount
+  if (!site?.amount) return
+  const { pose, point, amount, yaw } = site
+  const model = room.figures[pose] ?? room.figures.Bather
+  model.visible = true
+  model.position.copy(point)
+  model.rotation.set(0, yaw, 0)
+  const out = 1 - amount
+  let opacity = 0.5
+  if (pose === 'Water') {
+    model.position.y -= 0.195 + 0.24 * out
+    model.rotation.y = Math.atan2(camera.position.x - point.x, camera.position.z - point.z)
+    model.rotation.z = Math.sign(point.x) * (0.18 + 0.11 * amount)
+    opacity = 0.47
+  } else if (pose === 'Grip') {
+    model.position.y -= out * 0.105
+    model.position.z -= out * 0.08
+    opacity = 0.82
+  } else if (pose === 'Shins') {
+    opacity = 0.71
+    model.position.z -= out * 0.15
+  } else {
+    // The head pivots at the collar. At the jamb only a slice can clear the edge.
+    const jamb = pose === 'Jamb'
+    model.position.x += out * 0.14 + (jamb ? 0.086 : 0)
+    model.rotation.z = (jamb ? 0.35 : -0.23) * amount
+    opacity = jamb ? 0.45 : 0.74
+  }
+  model.traverse((o) => {
+    if (!o.isMesh || !o.material.colorWrite) return
+    if (pose === 'Screen') o.material.color.setHex(0x1c3742)
+    else if (pose === 'Water' || pose === 'Jamb') o.material.color.copy(o.material.emissive)
+    o.material.opacity = opacity * amount
+  })
 }

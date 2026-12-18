@@ -1,4 +1,5 @@
 import { model } from './assets.js'
+import { dress, figures, screens } from './afterhours.js'
 import * as T from 'three'
 import { loadCreature } from './ocean.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
@@ -14,27 +15,19 @@ import { levels } from './levels.js'
 const cache = new Map(),
   loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 const animal = loadCreature(loader, uniforms.focus, uniforms.clock, uniforms.waveA)
-function loadSwimmer() {
-  return loader
-    .loadAsync(import.meta.env.BASE_URL + 'kit/55-late-swimmer.glb')
-    .then(({ scene: head }) => {
-      // Only the top of the cap breaks the water. Blend it with the actual
-      // water behind it and keep it out of the reflection and refraction passes.
-      let crown
-      head.traverse((o) => {
-        if (o.material?.name === 'snow') crown = o
-      })
-      crown.removeFromParent()
-      crown.material = new T.MeshLambertMaterial({
-        color: 0x719490,
-        transparent: true,
-        depthWrite: false,
-      })
-      crown.scale.setScalar(0.8)
-      crown.layers.set(1)
-      crown.visible = false
-      return crown
-    })
+let details
+function furnish(room) {
+  if (!details) return
+  for (const screen of screens(room.n))
+    room.blocks.push(platform(screen, screen.x, screen.s, room.n))
+  const hall = room.hall
+  if (!hall.userData.figures) {
+    dress(hall, room.n, details)
+    hall.userData.figures = figures(details)
+    hall.add(...Object.values(hall.userData.figures))
+  }
+  room.figures = hall.userData.figures
+  for (const figure of Object.values(room.figures)) figure.visible = false
 }
 function load(n, priority) {
   if (!cache.has(n)) {
@@ -44,15 +37,15 @@ function load(n, priority) {
   }
   return cache.get(n)
 }
-let refinements, swimmer
+let refinements, dressing
 export function stream(n) {
   // Bound lookahead to one room. A failed speculative request is
   // retried in the foreground at the threshold.
   if (n < levels.length) load(n + 1, 'low').catch(() => {})
-  swimmer ??= loadSwimmer()
-    .then((head) => {
-      current.head = head
-      current.hall.add(head)
+  dressing ??= model(loader, 'afterhours.glb', 'low')
+    .then(({ scene }) => {
+      details = scene
+      furnish(current)
     })
     .catch(console.warn)
   refinements ??= animal.then((start) => start()).catch(console.warn)
@@ -106,7 +99,6 @@ function makeRopes(source, hall, count) {
 let current
 export async function enter(n, deaths) {
   const [hall] = await Promise.all([load(n, 'high'), animal])
-  const head = current?.head
   const { templates } = activateBath(hall, n)
   if (current) scene.remove(current.hall)
   if (!hall.userData.ready) {
@@ -131,10 +123,7 @@ export async function enter(n, deaths) {
         hall.add(b.model)
       }
   }
-  if (head) {
-    head.visible = false
-    hall.add(head)
-  }
+
   if (n === 1 || n === 5 || n === 9) {
     tally.position.copy(hall.getObjectByName('chalk').position)
     hall.add(tally)
@@ -150,12 +139,12 @@ export async function enter(n, deaths) {
   scene.add(hall)
   current = {
     n,
-    head,
     encounters: encounters(n, Math.random, hall.userData.peekHistory),
     hall,
     length: hall.getObjectByName('room').userData.length,
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
+  furnish(current)
   hall.userData.peekHistory = current.encounters.history
   current.trim = fitLandings(hall, n, current.blocks)
   for (const b of current.blocks) if (b.type === 'pad') machinery(b, { time: 0, stare: 0 }, 0)
@@ -207,7 +196,7 @@ export function pose(room, p) {
   )
   camera.rotation.set(p.pitch, p.yaw, (-p.sway * Math.PI) / 15, 'YXZ')
   camera.updateMatrixWorld()
-  if (room.head && !p.title) showPeeker(room, camera, p)
+  if (room.figures && !p.title) showPeeker(room, camera, p)
   for (const wheel of hall.userData.wheels) wheel.rotation.z = pumpClock(p.time) * 0.72
   hall.updateMatrixWorld()
 }

@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { inspect } from './encounters.mjs'
 import { createServer } from 'vite'
 import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -14,7 +15,10 @@ const server = await createServer({
           return (
             // Keep the real title, loader, checkpoints and transitions. The probe
             // supplies the simulation clock and capture state without OS events.
-            code.replaceAll('requestAnimationFrame(frame)', 'undefined') +
+            code.replaceAll(
+              'requestAnimationFrame(frame)',
+              '(!started && requestAnimationFrame(frame))',
+            ) +
             `
       import {crest} from './game.js'
       window.check={
@@ -38,7 +42,18 @@ const browser = await chromium.launch({
   args: ['--enable-gpu', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
+  const laptop = process.env.LAPTOP === '1'
+  const viewport = laptop ? { width: 1280, height: 720 } : { width: 1920, height: 1080 }
+  const page = await browser.newPage({ viewport })
+  if (laptop) {
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  }
+  if (process.env.QUALITY)
+    await page.addInitScript(
+      (tier) => localStorage.setItem('boo.quality', tier),
+      process.env.QUALITY,
+    )
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('console', (m) => {
@@ -46,7 +61,18 @@ try {
   })
   await page.goto(server.resolvedUrls.local[0] + '?room=1')
   await page.waitForFunction(() => !document.querySelector('#play').disabled)
+  await page.waitForFunction(() => window.check.room.figures)
+  if (laptop) await page.waitForTimeout(2800)
+  console.log(
+    'Profile',
+    await page.evaluate(() => [
+      document.querySelector('#quality').selectedOptions[0].textContent,
+      window.check.renderer.domElement.width,
+    ]),
+  )
+  const review = process.env.PEEKS === '1'
   const rooms = process.argv.slice(2).map(Number)
+  if (review && !rooms.length) rooms.push(...Array.from({ length: 13 }, (_, i) => i + 1))
   const shot = (name) => page.screenshot({ path: out + '/' + name + '.png' })
   if (!rooms.length) {
     await page.evaluate(() => window.check.opening(3))
@@ -79,13 +105,13 @@ try {
   }
   for (const n of rooms.length ? rooms : Array.from({ length: 13 }, (_, i) => i + 1)) {
     if (rooms.length) await page.evaluate((n) => window.check.start(n), n)
-    const { shots, ...report } = await page.evaluate(run, {
+    const { shots, ...report } = await page.evaluate(review ? inspect : run, {
       n,
       stride: Number(process.env.STRIDE || 2),
     })
     for (const [name, data] of Object.entries(shots))
       writeFileSync(
-        out + '/' + String(n).padStart(2, '0') + '-' + name + '.png',
+        out + '/' + String(n).padStart(2, '0') + '-' + name + (review ? '.webp' : '.png'),
         Buffer.from(data.split(',')[1], 'base64'),
       )
     console.log(n, JSON.stringify(report))
