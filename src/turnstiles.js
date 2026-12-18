@@ -1,4 +1,6 @@
 import { lighting, incident } from './lighting.js'
+import { transport } from './hide.js'
+import { sediment } from './sediment.js'
 import { foamMap } from './foam.js'
 import { field, sampleField } from './surface.js'
 import * as T from 'three'
@@ -275,6 +277,19 @@ function glaze(material, lightMap, corners) {
         outgoingLight+=vec3(.37,.56,.58)*(glisten+.58*streak*film)*(.25+.75*bead.y);
 
       }
+      // The plaster and the dark Deep End roof share materials with
+      // the walls. Preserve their baked gradients but drop the wet BRDF,
+      // normal detail and glaze on overhead faces, including vestibules.
+      if(bathPoint.y>3. && totalEmissiveRadiance.g<.1 && metalnessFactor<.45){
+        vec3 faceNormal=normalize(cross(dFdx(bathPoint),dFdy(bathPoint)));
+        if(faceNormal.y<-.97 && (bathPoint.y>ceiling-.48 || bathPoint.z>0. || bathPoint.z < -poolLength)){
+          vec3 plaster=reflectedLight.indirectDiffuse;
+          #ifdef CORNER_BAKE
+            plaster+=diffuseColor.rgb*bounce;
+          #endif
+          outgoingLight=mix(vec3(.14,.16,.16),plaster,.34)*bank(-bathPoint.z);
+        }
+      }
       outgoingLight+=haze(bathPoint);
       #include <opaque_fragment>`,
         )
@@ -282,14 +297,10 @@ function glaze(material, lightMap, corners) {
   return m
 }
 
-// Integrate shafts and drifting particles only as far as the first obstruction.
+// Integrate only to the first opaque obstruction.
 const column = `
 uniform sampler2D hideDepth;
-vec3 hash3(vec3 p) {
-  p=fract(p*vec3(.1031,.103,.0973));
-  p+=dot(p,p.yxz+33.33);
-  return fract((p.xxy+p.yxx)*p.zyx);
-}
+${transport}
 ${smoothSampling}
 // Store distance subtracted from 600 m. Clear texels (alpha 1) then
 // recede into the deep when filtered instead of producing a near halo.
@@ -308,10 +319,6 @@ vec4 obstruction(vec2 uv){
 // All light and particle coordinates are in hall metres.
 vec3 scatter(vec3 origin,vec3 ray,float hit,bool windowView){
   vec3 sum=vec3(0.);
-  // The first opaque surface also cuts off multiply scattered light
-  // returning from the deep. Use metric path length, never screen radius.
-  float endDepth=-(origin.y+ray.y*hit);
-  float openSea=max(smoothstep(400.,550.,hit),smoothstep(100.,355.,endDepth));
   float farT=min(290.,max(.01,hit));
   int steps=shadowSteps;
   for(int i=0;i<steps;i++){
@@ -322,8 +329,7 @@ vec3 scatter(vec3 origin,vec3 ray,float hit,bool windowView){
     vec4 light=incidentAt(v);
     float beam=light.a/(.41+light.a);
     float depth=max(0.,-v.y);
-    vec3 trans=exp(-vec3(.031,.016,.013)*t);
-    float loss=exp(-depth*.012);
+    vec3 trans=transmission(t+depth);
     // A beam can pass behind the animal even when this viewing ray
     // misses it. Look up the upper surface along the shaft in hall space.
     vec2 q=vec2(v.x,-v.z-bounds.z*.5)/384.+.5;
@@ -335,25 +341,11 @@ vec3 scatter(vec3 origin,vec3 ray,float hit,bool windowView){
     }
     float shade=smoothstep(top-3.,top+3.,depth)*
       (1.-smoothstep(.46,.5,max(abs(q.x-.5),abs(q.y-.5))));
-    float penumbra=1.-.84*smoothstep(.1,.94,t/max(.1,hit));
-    float intensity=(.001+.0102*beam*loss)*(1.-.94*shade)*mix(.25,1.,openSea)*penumbra;
-    sum+=trans*intensity*dt;
-  }
-  // Intersect a stack of horizontal layers at fixed world depths. Motes
-  // have a world position even if the lens rotates or moves sideways.
-  if(!windowView && ray.y<-.05){
-    for(int i=0;i<14;i++){
-      float depth=1.+float(i)*(.78+.26*float(i));
-      float t=(-depth-origin.y)/ray.y;
-      if(t>hit||t>105.) break;
-      vec3 v=origin+t*ray;
-      vec2 q=v.xz*(1.6/(1.+.24*depth))+.016*clock;
-      vec3 seed=hash3(vec3(floor(q),float(i)));
-      float r=length(fract(q)-(.13+.74*seed.xy+.055*sin(seed.yx*6.+clock*.22)));
-      float size=.008+.00043*t;
-      float dotMask=(1.-smoothstep(.18*size,size,r))*step(.47,seed.z);
-      if(dotMask>0.)sum+=dotMask*exp(-t*.032)*(.15+.98*min(1.,incidentAt(v).r));
-    }
+    // Scattered fill loses the downstream half of its neighbourhood
+    // at an opaque boundary. Its reach is measured along the wet ray.
+    float fill=1.-.49*exp(-.035*(hit-t));
+    float intensity=(.00065+.0066*beam)*(1.-.94*shade);
+    sum+=trans*intensity*fill*dt;
   }
   return sum*(windowView?vec3(.084,.48,.74):vec3(.19,.98,1.21));
 }`
@@ -379,13 +371,14 @@ function observationWindow(shaft) {
           vec2 glass=ripple(pane.xy+pane.z*.26);
           vec4 animal=texture2D(submerged,uv+glass*.038);
           float empty=1.-smoothstep(1.,2.,animal.a);
+          float path=600.-animal.a;
           vec4 field=incidentAt(pane);
           float fall=exp(-max(0.,-pane.y)*.078);
           vec3 volume=mix(vec3(.001,.015,.033),vec3(.024,.193,.223),fall);
           volume*=.62+min(1.,field.a);
           float rear=smoothstep(40.,71.,-pane.z);
           vec3 murk=vec3(.001,.014,.029);
-          vec3 sea=mix(animal.rgb,volume,empty);
+          vec3 sea=mix(throughWater(animal.rgb,path),volume,empty);
           if(!plant)sea=mix(sea,murk,.11+.54*rear+.19*(1.-fall));
           sea+=volume*(1.-empty)*(.027+.051*fall);
           float rib=abs(fract(-pane.z*.25)-.5);
@@ -397,12 +390,12 @@ function observationWindow(shaft) {
             sea+=vec3(.019,.089,.092)*shafts*(.18+empty);
             sea+=vec3(.065,.11,.12)*pow(max(0.,1.-abs(dot(ray,vec3(0.,0.,1.)))),5.);
           }
-          gl_FragColor=vec4(sea+scatter(cameraPosition,ray,52.+empty*105.,true)*(plant?.54:.24),1.);
+          gl_FragColor=vec4(sea+scatter(cameraPosition,ray,path,true)*(plant?.54:.24),1.);
           return;
         }
         vec4 form=obstruction(uv);
         float hit=form.a;
-        vec3 abyss=form.rgb*vec3(.51,.79,.82);
+        vec3 abyss=throughWater(form.rgb,max(0.,hit-distance(cameraPosition,pane)));
         abyss+=scatter(cameraPosition,ray,hit,true);
 
         float ring=abs(fract(-pane.z*.25)-.5);
@@ -547,13 +540,13 @@ export function activateBath(hall, n) {
 
 export function poolMaterial(base) {
   return new T.ShaderMaterial({
-    uniforms: { ...base.uniforms, ...uniforms, toSculpt, foamTex: { value: foamMap() } },
+    uniforms: { ...base.uniforms, ...uniforms, toSculpt, sediment, foamTex: { value: foamMap() } },
     vertexShader: base.vertexShader,
     fragmentShader:
       projection +
       column +
       `
-    uniform sampler2D tDiffuse,viewTex,depthTex,currents,foamTex;
+    uniform sampler2D tDiffuse,viewTex,depthTex,currents,foamTex,sediment;
     uniform mat4 lens;
     uniform bool reflectOn;
     uniform samplerCube enclosure;
@@ -642,24 +635,13 @@ export function poolMaterial(base) {
       oceanUV=.5+.5*projected.xy/max(.001,projected.w);
       vec4 form=obstruction(oceanUV);
       float hit=form.a;
-      vec3 ocean=form.rgb*mix(vec3(1.),vec3(.52,.85,.95),smoothstep(24.,150.,hit));
-      vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
-      float radial=length(local.xy);
-      // Scattering through the broken folds softens the far outline.
-      float remote=smoothstep(30.,80.,hit);
-      // Break up the distant outline without distorting the iris.
-      vec2 fold=local.xy+remote*smoothstep(4.,13.,radial)*(vec2(3.4*sin(.32*local.y),2.2*sin(.27*local.x))+
-        4.2*(texture2D(focus,local.xy*.024).rg-.5));
-      float head=1.-smoothstep(9.-1.5*remote,18.+7.*remote,length(fold*vec2(.85,1.09)));
-      // Black cornea retains contrast long after the porous shelf is lost
-      // in backscatter. Keep the unfiltered metric hit for gaze and shadows.
-      float contrast=max(head,(1.-smoothstep(16.,79.,hit))*(1.-smoothstep(24.,85.,radial)));
-      contrast=max(contrast,.21*(1.-smoothstep(13.,37.,radial)));
-      float pathLimit=mix(599.,hit,contrast);
-      vec3 shafts=scatter(wp,rayIn,pathLimit-distance(wp,cameraPosition),false);
+      float waterPath=max(0.,hit-distance(wp,cameraPosition));
+      vec3 ocean=throughWater(form.rgb,waterPath);
+      vec3 shafts=scatter(wp,rayIn,waterPath,false);
+      float motes=texture2D(sediment,oceanUV).r;
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
       vec3 trans=exp(-path*vec3(1.38,.85,.87));
-      vec3 deep=mix(vec3(.001,.012,.025),ocean,contrast)+.91*shafts;
+      vec3 deep=ocean+shafts+vec3(.36,.89,1.)*motes;
       if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
       vec3 pool=mix(deep,structure,trans);
       vec4 flow=texture2D(currents,st);
@@ -712,7 +694,7 @@ export function poolMaterial(base) {
       }
       if(hallId>=9){
         pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
-        pool+=vec3(.13,.63,.94)*glow(p)*(.27+.56*smoothstep(125.,360.,pathLimit));
+        pool+=vec3(.13,.63,.94)*glow(p)*(.27+.56*smoothstep(125.,360.,waterPath));
         if(hallId==10){
           // A broken line of reflected uplight makes the crest legible
           // against a flooded tray, even at a shallow viewing angle.
@@ -741,9 +723,11 @@ export function poolMaterial(base) {
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.
-      // Exposure follows the same visibility as the player.
-      float visible=(1.-smoothstep(90.,310.,hit))*smoothstep(.18,.52,facing)*(1.-trans.g);
-      float danger=visible*contrast*mix(.48,1.,head)*smoothstep(.29,.58,facing);
+      // Recognition is gameplay-only. Never use the head weight in RGB.
+      vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
+      float head=1.-smoothstep(9.,20.,length(local.xy));
+      float visible=(1.-smoothstep(80.,145.,waterPath))*smoothstep(.18,.52,facing)*(1.-trans.g);
+      float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
       gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
     }`,
   })

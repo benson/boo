@@ -1,3 +1,4 @@
+import { renderSediment } from './sediment.js'
 import { lighting } from './lighting.js'
 import { asset, model } from './assets.js'
 import * as T from 'three'
@@ -140,10 +141,8 @@ const side = new T.WebGLRenderTarget(768, 432, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const aperture = { value: side.texture }
-const panorama = { value: false }
 const reveal = { value: 0 },
   blink = { value: 0 }
-const rakingLight = { value: false }
 // In the last doorway the very same ocean is seen from above, in daylight.
 const daylight = { value: false }
 const reflectionEye = new T.PerspectiveCamera()
@@ -225,8 +224,6 @@ export async function loadCreature(loader, focus, clock, swell) {
           blink,
           lid: { value: name === 'Lid' },
           vault: { value: name === 'Vault' },
-          rakingLight,
-          panorama,
           reveal,
           daylight,
           pupil: { value: pupil },
@@ -441,33 +438,19 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
   renderer.setRenderTarget(hit)
-  if (tunnel) {
-    panorama.value = true
-    reveal.value = 1
-  }
+  if (tunnel) reveal.value = 1
   drawAnimal(renderer, eye)
-  panorama.value = false
-  if (room === 8 || (room === 9 && quality.mirrors)) {
-    const width = room === 8 ? Math.round(1600 * quality.scale) : 768
+  if (!tunnel && !daylight.value) renderSediment(renderer, camera, hit, time)
+  if (room === 8) {
+    const width = Math.round(1600 * quality.scale)
     side.setSize(width, Math.round((width * 9) / 16))
-    if (room === 9) {
-      // Frame the upper lid in the reflected water.
-      sideEye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-      sideEye.position.set(-10, 5, 32).applyMatrix4(body.matrixWorld)
-      sideEye.lookAt(body.position)
-    } else {
-      // The shaft glazing cuts across one socket at close range.
-      const sweep = 7 * Math.sin(0.095 * time)
-      sideEye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-      sideEye.position.set(-6 + sweep, 1, 33).applyMatrix4(body.matrixWorld)
-      sideEye.lookAt(target.set(-7 + 0.45 * sweep, -3, 6).applyMatrix4(body.matrixWorld))
-    }
+    // The shaft glazing cuts across one socket at close range.
+    const sweep = 7 * Math.sin(0.095 * time)
+    sideEye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
+    sideEye.position.set(-6 + sweep, 1, 33).applyMatrix4(body.matrixWorld)
+    sideEye.lookAt(target.set(-7 + 0.45 * sweep, -3, 6).applyMatrix4(body.matrixWorld))
     renderer.setRenderTarget(side)
-    panorama.value = room === 8
-    rakingLight.value = true
     drawAnimal(renderer, sideEye)
-    rakingLight.value = false
-    panorama.value = false
   }
   renderer.setClearColor(clear, alpha)
   return watching

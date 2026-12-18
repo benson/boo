@@ -8,7 +8,7 @@ export async function tide({ n }) {
     levels = []
   const screen = renderer.domElement
   Object.assign(p, { phase: 0, x: 1.85, s: 35, pitch: -1.41, yaw: 0, crossing: 0 })
-  const frames = [0, 4, 7, 9, 10, 11, 12, 13, 14, 14.8, 15.4, 16, 17, 18]
+  const frames = [0, 4, 7, 9, 10, 11, 12, 13, 14, 14.8, 15, 15.4, 16, 17, 18]
   // Keep the same crop for each column so the lid travel, the gaze
   // shift and the changing scale can be compared against the ropes.
   const blink = document.createElement('canvas')
