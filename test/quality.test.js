@@ -24,7 +24,7 @@ test('sustained misses turn down shadow sampling, live passes and resolution in 
   for (const key of ['scale', 'reflection', 'samples', 'shadows', 'ocean']) {
     assert.ok(low[key] < balanced[key] && balanced[key] < high[key])
   }
-  assert.equal(low.reflection, 0)
+  assert.ok(low.reflection > 0, 'even Low should mirror the room')
   const slow = new FrameBudget()
   for (let i = 0; i < 96; i++) slow.sample(42)
   assert.equal(slow.tier, 'low')

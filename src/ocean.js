@@ -296,6 +296,10 @@ export async function loadCreature(loader, clock) {
             p.xy+=smoothstep(30.,260.,drop)*vec2(24.*sin(.083*clock-.013*drop),15.*cos(.072*clock+p.x*.013-.008*drop));
           }
         }
+        // A travelling thoracic expansion moves the actual submerged
+        // envelope. The same swept-volume pass transports its pressure.
+        float breath=.47*sin(.37*clock-.036*length(p.xy));
+        p.z+=breath*smoothstep(16.,42.,-modelMatrix[3].y);
         objectPoint=position;
         N=normalize(mat3(modelMatrix)*axis);
         world=(modelMatrix*vec4(p,1.)).xyz;
@@ -454,7 +458,7 @@ export function prepareOcean(camera, p, room, clock, quality) {
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   if (!daylight.value) deckContact(p.sea)
   else planSize.value.setScalar(0)
-  if (p.sea) p.sea.captureTop = !daylight.value && body.position.y > -115 ? captureTop : null
+  if (p.sea) p.sea.captureTop = !daylight.value ? captureTop : null
   return watching
 }
 export function renderOcean(renderer, camera, size, p, room, quality) {

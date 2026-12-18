@@ -137,7 +137,10 @@ const quad = new T.Mesh(
         }
       }
       // Roll off broad pools of light, retaining detail in the toe.
-      col=ACESFilmicToneMapping(col/(1.+.19*col));
+      // Retain a linear toe for dark reflected tile and grout. Apply
+      // the same display response to the room and its reflection.
+      vec3 mapped=ACESFilmicToneMapping(col/(1.+.19*col));
+      col=max(min(.20*col,vec3(.035)),mapped);
       col*=1.-d*.52;
       // Cover the lens before it passes the underside of the deck. Keep
       // the same moving ocean behind the meniscus all the way down.

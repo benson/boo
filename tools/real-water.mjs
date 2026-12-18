@@ -34,6 +34,7 @@ export function study({ n, mode }) {
   }
   Object.assign(p, { time: 0, phase: 0 })
   if (mode === 'pillar') {
+    sea.isolated = true
     render()
     const s = 10.673
     sea.impulse(-5.95, s, 0.28, 3)
@@ -53,6 +54,7 @@ export function study({ n, mode }) {
     if (through > 1e-5 || behind < 0.001 || early > behind * 0.3)
       throw Error('Pillar transmission ' + JSON.stringify(samples))
   } else if (n === 1 && mode !== 'movie' && mode !== 'rise') {
+    sea.isolated = true
     view(-5.52, 26.1, 0.38, 1.18, -0.19)
     for (let tick = 0; tick < 16; tick++) {
       sea.step()

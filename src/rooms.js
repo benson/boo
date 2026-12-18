@@ -1,3 +1,4 @@
+import { mountServices, showDrops } from './services.js'
 import { mountLadders } from './ladders.js'
 import { fixtures } from './lighting.js'
 import { suspended } from './buoyancy.js'
@@ -161,6 +162,7 @@ export async function enter(n, deaths) {
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
   current.rails = mountLadders(current)
+  mountServices(current, uniforms.ceiling.value)
   current.trays = current.blocks.filter((b) => suspended(b, n))
   fixtures(hall, n, current.blocks, current.trays)
   bindTrays(hall, current.trays)
@@ -269,6 +271,7 @@ export function pose(room, p) {
     m.instanceMatrix.needsUpdate = true
     // These span the full room and are never frustum culled.
   }
+  showDrops(room, p.sea)
   room.trim()
   room.rails()
   camera.position.set(
