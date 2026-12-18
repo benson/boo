@@ -70,6 +70,42 @@ test('replaying the same pressure, fountain and impact inputs gives identical fi
   assert.ok(Math.max(...a.h) > 0.15)
 })
 
+test('falling spray returns once and excites secondary ripples only on contact', () => {
+  const sea = new Basin(11, 25)
+  sea.splash(0, 10, 0.08, 3)
+  for (let i = 0; i < 20; i++) sea.step()
+  assert.equal(Math.max(...sea.h), 0)
+  const launched = sea.drops.length
+  assert.ok(launched > 0)
+  for (let i = 0; i < 31; i++) sea.step()
+  assert.ok(sea.drops.length < launched && Math.min(...sea.h) < -0.0005)
+  for (let i = 0; i < 30; i++) sea.step()
+  assert.equal(sea.drops.length, 0)
+  assert.equal(sea.bursts.length, 1)
+})
+test('a long pressure front precedes breaking chop on the Turnstiles approach', () => {
+  const p = player(3.55)
+  p.phase = 0
+  const stages = []
+  for (let i = 0; i < 360; i++) {
+    p.stare = i / 60
+    step(p, [])
+    if ([0, 264, 303, 332, 359].includes(i)) {
+      const { h, nx, dx } = p.sea
+      let slope = 0
+      for (let j = 1; j < h.length; j++)
+        if (j % nx) slope = Math.max(slope, Math.abs(h[j] - h[j - 1]) / dx)
+      stages.push({ height: Math.max(...h), slope })
+    }
+  }
+  const [idle, ripple, swell, heave, chop] = stages
+  assert.ok(idle.height < 0.001 && ripple.height > 0.05 && swell.height > ripple.height)
+  assert.ok(
+    swell.slope > ripple.slope && heave.slope > swell.slope && chop.slope > swell.slope,
+    JSON.stringify(stages),
+  )
+})
+
 function load(n) {
   const file = readFileSync('public/assets/room' + n + '.glb')
   const { nodes } = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)))

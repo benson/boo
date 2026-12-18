@@ -66,6 +66,8 @@ export class Basin {
     this.inputs = new Float32Array(maxSources * 4)
     this.frames = []
     this.bursts = []
+    this.drops = []
+    this.burstId = 0
     this.seed = 137 + n
     this.cool = new Map()
   }
@@ -98,7 +100,19 @@ export class Basin {
     const scale = 2.75 / (hypot(dx, ds) + 2.75)
     const x = p.x + dx * scale,
       s = p.s + ds * scale
+    // The wide pressure footprint leads the bow. Two displaced shoulders
+    // lift the approach before the local, short-wavelength forcing takes over.
+    const swell = Math.sqrt(near) * (1 - near) ** 2 * speedFactor
     this.impulse(x, s, 3.7, dt * load * 9)
+    if (abs(swell) > 0.004) {
+      const width = 2.6 + 1.4 * (1 - near)
+      this.impulse(p.x - 0.85, p.s + 3.9, width, dt * swell * 9.6)
+      this.impulse(x + 1.6, s + 1.25, width * 0.75, -dt * swell * 4.2)
+      // Narrower, converging bow fronts as the head gains on the swell.
+      const arm = 1.65 + 3.5 * (1 - Math.sqrt(near))
+      for (const side of [-1, 1])
+        this.impulse(p.x + side * arm, p.s + 3.1, width * 0.5, dt * swell * 6.5)
+    }
     // Breaking bow waves. Short impulses scatter in the direction of travel
     // as the head accelerates. Nothing is driven by a stare-stage animation.
     for (let i = 0; i < 2; i++)
@@ -126,8 +140,29 @@ export class Basin {
       b * ((1 - a) * field[k + this.nx] + a * field[k + this.nx + 1])
     )
   }
-  step() {
+  // Each fan of GPU droplets follows a few representative trajectories.
+  // Re-enter against the moving surface on the way down, independently
+  // of render cadence. Small impulses get the remaining source slots.
+  rain(tide) {
+    let live = 0
+    for (const drop of this.drops) {
+      const t = this.time - drop.time
+      if (t > 1.25) continue
+      const r = 0.064 + t * drop.spread
+      const x = drop.x + r * drop.dx,
+        s = drop.s + r * drop.ds
+      const y = drop.h + t * (drop.speed - 4.905 * t)
+      const fall = 9.81 * t - drop.speed
+      if (fall > 0 && y <= this.sample(x, s) + tide(this.time, s)) {
+        if (x >= this.d.left && x <= this.d.right && s >= 0 && s <= this.d.length)
+          this.impulse(x, s, 0.155, -min(0.48, fall * 0.105))
+      } else this.drops[live++] = drop
+    }
+    this.drops.length = live
+  }
+  step(tide = () => 0) {
     this.time += dt
+    if (this.drops.length) this.rain(tide)
     if (this.stream) {
       if (this.frames.length >= 12) this.frames.shift()
       this.frames.push(this.inputs.slice(0, 4 * this.count))
@@ -165,7 +200,19 @@ export class Basin {
     if (this.cool.size > 256)
       for (const [k, t] of this.cool) if (t <= this.time) this.cool.delete(k)
     this.cool.set(key, this.time + 0.16)
-    this.bursts.push({ x, s, h, strength: min(4, strength), nx, ns, time: this.time })
+    const fan = []
+    const power = min(1, strength * 0.38)
+    const id = ++this.burstId
+    for (let i = 0; i < 9; i++) {
+      const u = (i + ((id * 0.618) % 1)) / 9
+      const a = nx || ns ? Math.atan2(ns, nx) + (u - 0.5) * 1.28 : 2 * Math.PI * u
+      const speed = (1.28 + 3.85 * power) * (0.49 + 0.45 * ((i * 0.382 + id * 0.231) % 1))
+      const spread = (0.58 + 1.89 * power) * (0.25 + 0.75 * ((i * 0.719 + id * 0.143) % 1))
+      const drop = { x, s, h, dx: Math.cos(a), ds: Math.sin(a), time: this.time, speed, spread }
+      this.drops.push(drop)
+      fan.push(drop)
+    }
+    this.bursts.push({ x, s, h, strength: min(4, strength), nx, ns, time: this.time, fan })
     if (this.bursts.length > 64) this.bursts.shift()
   }
   impact(x, s, k) {

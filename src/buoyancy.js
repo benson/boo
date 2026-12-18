@@ -234,7 +234,7 @@ export function solve(p, blocks, n, length, tide) {
         const z = tide(p.time, b.s)
         if (z > b.y) sea.impulse(b.x, b.s - b.l * 0.5, 0.46, (z - tide(p.time - dt, b.s)) * 4)
       }
-  sea.step()
+  sea.step(tide)
   contacts(sea)
   for (const b of sea.bodies) {
     if (b.type === 'pad') {

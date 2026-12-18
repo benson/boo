@@ -1,4 +1,4 @@
-import { surface, sampleField } from './surface.js'
+import { surface, sampleField, breaker } from './surface.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
 import * as T from 'three'
@@ -19,7 +19,7 @@ sun.position.set(4, 9, -3)
 const sky = new T.HemisphereLight(0xfff9ec, 0x8adad6, 0.48)
 scene.add(sun, sky)
 const time = { value: 0 }
-const spray = installSpray(scene)
+const spray = installSpray()
 const titleSurface = new Basin(1, 32)
 const hdr = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 })
 const environments = new Map()
@@ -33,6 +33,9 @@ const water = new Reflector(new T.PlaneGeometry(18, 110, 150, 408), {
   multisample: 0,
   clipBias: 0.001,
 })
+const planar = water.getRenderTarget().texture
+planar.generateMipmaps = true
+planar.minFilter = T.LinearMipmapLinearFilter
 water.rotation.x = -Math.PI / 2
 const mirror = water.onBeforeRender
 water.onBeforeRender = function (...args) {
@@ -42,26 +45,20 @@ const mat = water.material
 Object.assign(mat.uniforms, {
   size,
   reflectOn: reflect,
+  lens: { value: camera.projectionMatrix },
   viewTex: { value: refract.texture },
   depthTex: { value: refract.depthTexture },
 })
 mat.vertexShader =
   sampleField +
+  breaker +
   `
-uniform mat4 textureMatrix;
 uniform float roomTime;
 uniform int hallId;
-varying vec4 proj;
 varying vec3 wp;
 void main(){
-  proj=textureMatrix*vec4(position,1.);
   wp=(modelMatrix*vec4(position,1.)).xyz;
-  if(hallId==10){
-    float s=-wp.z;
-    float amp=.5+.28*clamp((s-33.)/5.,0.,1.);
-    float envelope=clamp((s-3.)/3.,0.,1.)*clamp((43.-s)/3.,0.,1.);
-    wp.y+=amp*envelope*pow(max(0.,cos((roomTime+s/8.)*.78539816)),4.);
-  }
+  if(hallId==10)wp.y+=wavePool(roomTime,-wp.z);
   wp.y+=texture2D(heights,basinUV(wp)).r;
   gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
 }`
@@ -112,9 +109,9 @@ const quad = new T.Mesh(
         float edge=.5-abs(p.x);
         float waterline=fill+.009*sin(58.*edge+time*2.)+.004*pulse;
         float line=exp(-abs(h-waterline)*135.);
-        float veil=(1.-smoothstep(waterline-.08,waterline+.04,h))*exp(-edge*38.);
-        vec3 tint=mix(vec3(.33,.92,.91),vec3(1.,.37,.23),smoothstep(.58,.89,pressure));
-        float intensity=veil*(.4+.28*pulse)+line*exp(-edge*19.);
+        float veil=(1.-smoothstep(waterline-.08,waterline+.04,h))*exp(-edge*68.);
+        vec3 tint=mix(vec3(.33,.92,.91),vec3(.90,.52,.34),smoothstep(.58,.89,pressure));
+        float intensity=veil*(.14+.075*pulse)+.56*line*exp(-edge*30.);
         col=mix(col,tint,clamp(intensity*smoothstep(0.,.09,pressure),0.,.9));
       }
       // Cover the lens before it passes the underside of the deck. Keep
@@ -189,7 +186,6 @@ export function draw(p, room) {
   quad.material.uniforms.pressure.value = p.death ? 0 : p.stare / 6
   const sea = p.sea ?? titleSurface
   surface(renderer, sea, quality)
-  spray(sea, size.value.y)
   const sub = T.MathUtils.smoothstep(p.death, 0.055, 0.35)
   quad.material.uniforms.sub.value = sub
   quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, 0.35, 1.04)
@@ -244,6 +240,7 @@ export function draw(p, room) {
   renderer.setRenderTarget(hdr)
   camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
+  if (!dry && !deep && sub < 1) spray(renderer, camera, hdr, sea)
   camera.layers.disable(1)
   scene.background = skyColor
   const rate =
