@@ -1,3 +1,4 @@
+import { sweep, film } from './displacement.js'
 import * as T from 'three'
 import { grid, fluidStep, speed, maxSources } from './waves.js'
 import { section } from './boundaries.js'
@@ -33,7 +34,11 @@ const u = {
   first: { value: false },
   waveRoom: { value: false },
   clock: { value: 0 },
-  volume: { value: Array.from({ length: 4 }, () => new T.Vector4()) },
+  exchange: { value: null },
+  linked: { value: false },
+  moving: { value: false },
+  sweptBed: film,
+  volume: { value: Array.from({ length: 2 }, () => new T.Vector4()) },
 }
 const quad = pass(
   u,
@@ -43,9 +48,11 @@ uniform sampler2D state,transport,detail,mask;
 uniform vec3 extent;
 uniform vec2 stepSize;
 uniform int count;
-uniform bool first,waveRoom;
+uniform bool first,waveRoom,moving;
+uniform sampler2D sweptBed,exchange;
+uniform bool linked;
 uniform float clock;
-uniform vec4 sources[${maxSources}],volume[4];
+uniform vec4 sources[${maxSources}],volume[2];
 layout(location=1) out vec4 flow;
 layout(location=2) out vec4 aux;
 const float dt=${fluidStep},g=9.81,D=${(speed * speed) / 9.81};
@@ -93,6 +100,14 @@ void main(){
                face(old.y,h4.z-prev.x,stepSize.y,m.xz,t.xz));
  vec2 neg=vec2(face(texture2D(transport,st-dx).x,prev.x-h4.y,stepSize.x,l.xy,m.xy),
                face(texture2D(transport,st-dy).y,prev.x-h4.w,stepSize.y,b.xz,m.xz));
+ // Optional local-domain coupling. Use one shared impulse per face
+ // on both sides, including the reconstructed negative faces.
+ vec3 delta=vec3(0.);
+ if(linked){
+   delta=texelFetch(exchange,c,0).rgb;
+   pos+=delta.yz;
+   neg+=vec2(texture2D(exchange,st-dx).g,texture2D(exchange,st-dy).b);
+ }
  vec2 speed=.5*(pos+neg);
  float div=dot(pos-neg,1./stepSize);
  float impulse=last.x*exp(-dt*6.);
@@ -101,12 +116,13 @@ void main(){
    vec2 d=p-q.xy;float a=dot(d,d)*q.z;
    if(a<8.)impulse+=q.w*(1.-a)*exp(-a);
  }
- float swept=displaced(volume[0],p)-displaced(volume[1],p)+displaced(volume[2],p)-displaced(volume[3],p);
- float v=-D*div+impulse+m.x*m.w;
+ float swept=displaced(volume[0],p)-displaced(volume[1],p);
+ float bed=moving?texelFetch(sweptBed,c,0).r:0.;
+ float v=-D*div+impulse+m.x*m.w+bed;
  if(waveRoom)v+=7.*(paddle(p)-prev.x);
  float mouth=(1.-smoothstep(1.6,2.,abs(p.x)))*max(0.,1.-min(p.y,extent.z-p.y)*.5);
  float loss=exp(-dt*(.23+32.*mouth*mouth));
- float h=clamp((prev.x+dt*v+.5*swept)*loss,-.49,.93);
+ float h=clamp((prev.x+dt*v+.5*swept+delta.x)*loss,-.49,.93);
  v=(h-prev.x)/dt;
  vec2 upstream=st-dt*speed/extent.yz;
  flow=vec4(pos*loss,(texture2D(transport,upstream).zw+dt*speed)*exp(-dt*.65));
@@ -139,6 +155,7 @@ const targets = [0, 1].map(
 )
 const eye = new T.Camera()
 export const field = {
+  film,
   heights: { value: null },
   currents: { value: null },
   capillary: { value: null },
@@ -169,14 +186,20 @@ const gather = pass(
   u,
   `
 varying vec2 st;
-uniform sampler2D state,mask;
+uniform sampler2D state,mask,transport,sweptBed;
+uniform bool moving;
 uniform vec2 spacing;
 void main(){
+ vec2 point=vec2(st.x,fract(st.y*2.));
+ if(st.y>.5){
+   vec2 flow=texture2D(transport,point-.5/vec2(textureSize(state,0))).xy;
+   gl_FragColor=vec4(flow,moving?texture2D(sweptBed,point).b:-300.,0.);return;
+ }
  vec2 sum=vec2(0.);
  vec2 unit=1./vec2(textureSize(state,0));
  float peak=0.,angle=0.;
  for(int j=0;j<4;j++)for(int i=0;i<4;i++){
-   vec2 uv=st+(vec2(i,j)-1.5)*spacing*.25;
+   vec2 uv=point+(vec2(i,j)-1.5)*spacing*.25;
    vec4 q=texture2D(state,uv);
    sum+=q.xy;
    if(q.y>max(.34,peak)){
@@ -196,12 +219,16 @@ u.spacing = { value: new T.Vector2() }
 let current, resolution, raster, buffer
 function feedback(renderer, sea) {
   u.state.value = targets[0].texture
+  u.transport.value = targets[0].textures[1]
   renderer.setRenderTarget(samples)
   renderer.render(gather, eye)
-  renderer.readRenderTargetPixels(samples, 0, 0, sea.nx, sea.ns, buffer)
+  renderer.readRenderTargetPixels(samples, 0, 0, sea.nx, sea.ns * 2, buffer)
   const half = T.DataUtils.fromHalfFloat
   for (let i = 0; i < sea.h.length; i++) {
     sea.h[i] = half(buffer[4 * i])
+    sea.bed[i] = half(buffer[4 * (sea.h.length + i) + 2])
+    sea.u[i] = half(buffer[4 * (sea.h.length + i)])
+    sea.w[i] = half(buffer[4 * (sea.h.length + i) + 1])
     sea.v[i] = half(buffer[4 * i + 1])
     const peak = half(buffer[4 * i + 2])
     if (peak > 0.42) {
@@ -233,8 +260,8 @@ export function surface(renderer, sea, tier) {
     u.stepSize.value.set(dx, ds)
     u.waveRoom.value = sea.n === 10
     u.spacing.value.set(1 / sea.nx, 1 / sea.ns)
-    samples.setSize(sea.nx, sea.ns)
-    buffer = new Uint16Array(sea.h.length * 4)
+    samples.setSize(sea.nx, sea.ns * 2)
+    buffer = new Uint16Array(sea.h.length * 8)
     renderer.setRenderTarget(null)
     for (const rt of targets) rt.setSize(nx, ns)
     const color = renderer.getClearColor(new T.Color()),
@@ -245,18 +272,37 @@ export function surface(renderer, sea, tier) {
     renderer.setClearColor(color, alpha)
   }
   if (sea.frames.length) {
+    sweep(renderer, sea, targets[0], u.stepSize.value)
+    u.moving.value = !!film.value
     raster.update(sea.frames.length)
     u.mask.value.needsUpdate = true
     for (const frame of sea.frames) {
       u.clock.value = frame.time
       u.count.value = frame.inputs.length / 4
       u.sources.value.set(frame.inputs)
-      for (let i = 0; i < 4; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
+      for (let i = 0; i < 2; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
       for (const first of [true, false]) {
         u.first.value = first
         u.state.value = targets[0].texture
         u.transport.value = targets[0].textures[1]
         u.detail.value = targets[0].textures[2]
+        // A zone consumes the previous immutable height and staggered
+        // velocities. Return an aligned, zero-padded texture of integrated
+        // [volume/area, east du, south du] in metres and m/s for this step.
+        // Exchange is optional and synchronous in this WebGL backend.
+        u.exchange.value =
+          sea.exchange?.({
+            height: u.state.value,
+            faces: u.transport.value,
+            mask: u.mask.value,
+            bed: film.value,
+            dt: fluidStep,
+            time: frame.time - (first ? fluidStep : 0),
+            domain: sea.d,
+            spacing: u.stepSize.value,
+            depth: speed ** 2 / 9.81,
+          }) ?? null
+        u.linked.value = !!u.exchange.value
         renderer.setRenderTarget(targets[1])
         renderer.render(quad, eye)
         targets.reverse()

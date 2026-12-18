@@ -53,13 +53,14 @@ test('suspended deck is unaffected until a crest reaches its keel', () => {
   for (let i = 0; i < 5; i++) step(p, [tray])
   assert.ok(tray.y > 0.5 && tray.x < 0 && tray.roll > 0)
 })
-test('replaying the same pressure, fountain and impact inputs gives identical fields', () => {
+test('replaying the same fountain and impact inputs gives identical fields', () => {
   function replay() {
     const p = player(23)
     for (let i = 0; i < 180; i++) {
       p.stare = i / 30
       if (i === 144) p.sea.impact(1, 22, 4)
       step(p, [], 3, 47)
+      if (i === 150) assert.ok(p.sea.sample(1, 22) < -0.15)
     }
     return p.sea
   }
@@ -67,7 +68,7 @@ test('replaying the same pressure, fountain and impact inputs gives identical fi
     b = replay()
   assert.deepEqual(a.h, b.h)
   assert.deepEqual(a.bursts, b.bursts)
-  assert.ok(Math.max(...a.h) > 0.15)
+  assert.ok(Math.max(...a.h) > 0.04)
 })
 
 test('falling spray returns once and excites secondary ripples only on contact', () => {
@@ -83,30 +84,15 @@ test('falling spray returns once and excites secondary ripples only on contact',
   assert.equal(sea.drops.length, 0)
   assert.equal(sea.bursts.length, 1)
 })
-test('a long pressure front precedes breaking chop on the Turnstiles approach', () => {
+test('stare alone cannot create pressure without moving geometry', () => {
   const p = player(3.55)
-  p.phase = 0
-  // Use the actual 18 second approach. A reflected crest can cancel
-  // another at a single instant, so compare peak slopes over windows.
-  const stages = Array.from({ length: 3 }, () => ({ height: 0, slope: 0 }))
   for (let i = 0; i < 1080; i++) {
     p.stare = i / 180
     step(p, [])
-    const { h, dx, nx } = p.sea
-    const phase = stages[i < 360 ? 0 : i < 660 ? 1 : 2]
-    for (let j = 0; j < h.length; j++) {
-      phase.height = Math.max(phase.height, h[j])
-      if (j % nx) phase.slope = Math.max(phase.slope, Math.abs(h[j] - h[j - 1]) / dx)
-    }
   }
-  const [idle, ripple, heave] = stages
-  assert.ok(
-    idle.height < 0.03 && ripple.height > 0.05 && heave.height > 2 * ripple.height,
-    JSON.stringify(stages),
-  )
-  assert.ok(heave.slope > ripple.slope && ripple.slope > idle.slope, JSON.stringify(stages))
+  assert.ok(p.sea.h.every((h) => h === 0))
+  assert.equal(p.sea.burstId, 0)
 })
-
 function load(n) {
   const file = readFileSync('public/assets/room' + n + '.glb')
   const { nodes } = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)))
@@ -157,12 +143,7 @@ for (let n = 1; n <= 12; n++)
         if ((n === 4 && b.type === 'tile') || b.type === 'stage') continue // ladder dismounts
         const [dx, dy] = travelLimit(a, n),
           [ex, ey] = travelLimit(b, n)
-        const rise =
-          (['seat', 'ladder'].includes(b.type) ? b.base : b.top) -
-          a.top +
-          dy +
-          ey +
-          (a.type === 'rope' ? 0.2 : 0)
+        const rise = (['seat', 'ladder'].includes(b.type) ? b.base : b.top) - a.top + dy + ey
         // The pads transfer at the near and far extremes of the orbit.
         const pump = a.type === 'pad' || b.type === 'pad' ? 3.1 : 0
         const span =

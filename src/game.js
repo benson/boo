@@ -1,3 +1,4 @@
+import { footing, radius as floatRadius } from './cable.js'
 import { paddle, plunge } from './swimming.js'
 import { solve, land } from './buoyancy.js'
 
@@ -134,6 +135,10 @@ export function platform(data, x, s, room) {
 
 // Closest point on a rectangular footprint or annulus to the capsule axis.
 function overlaps(b, x, s) {
+  if (b.floats)
+    return (
+      hypot(max(0, abs(footing(b, s, 'x') - x) - 0.096), max(0, abs(b.s - s) - b.l / 2)) <= radius
+    )
   const a = b.angle || 0
   const dx = abs((b.x - x) * cos(a) + (b.s - s) * sin(a))
   const ds = abs((b.s - s) * cos(a) - (b.x - x) * sin(a))
@@ -145,6 +150,7 @@ function overlaps(b, x, s) {
 }
 
 function height(b, p) {
+  if (b.floats) return footing(b, p.s, 'y') + floatRadius
   return b.y + Math.tan(b.roll) * (p.x - b.x) - Math.tan(b.tilt) * (p.s - b.s)
 }
 
@@ -154,10 +160,7 @@ export function wake(time) {
 
 function updateFloat(b, p, dt) {
   const on = p.grounded === b
-  if (b.type === 'rope') {
-    b.drop = clamp(b.drop + (on ? 1 : -1) * dt, 0, 0.2)
-    return
-  }
+  if (b.type === 'rope') return
   if (on) {
     b.age += dt
     b.away = 0
@@ -219,7 +222,7 @@ function balance(p, b, side, moving, slow, dt) {
   }
   if (!moving || slow) p.sway *= Math.exp(-(slow ? 4 : 1.3) * dt)
   const direction = sign(p.sway) || sign(sin(b.s)) || 1
-  if (moving) p.sway += (direction * (slow ? 0.12 : 0.57) + side * 2.8) * dt
+  if (moving) p.sway += (direction * (slow ? 0.12 : b.floats ? 0.32 : 0.57) + side * 2.8) * dt
   p.sway = clamp(p.sway, -1, 1)
   p.x += p.sway * 0.18 * dt
   if (abs(p.sway) >= 1) {
@@ -388,11 +391,14 @@ export function tick(p, blocks, room, length, keys, dt) {
     if (!overlaps(b, p.x, p.s)) continue
     if (b.type === 'down') continue
     const h = height(b, p)
+    // A rising or tilted float can sweep through a falling foot between
+    // ticks. Compare the previous contact pair in its own coordinates.
+    const prior = b.floats ? footing(b, oldS, b.stepped === p.time ? 'oldY' : 'y') + floatRadius : h
     if (
       h > top &&
       (p.grounded === b ||
         (p.grounded && (b.type === 'towel' || b.type === 'beam') && abs(before - h) < 0.04) ||
-        (before >= h - 0.001 && p.y <= h && p.vy <= 0))
+        (before >= prior - 0.001 && p.y <= h && p.vy <= 0))
     ) {
       support = b
       top = h
@@ -416,7 +422,7 @@ export function tick(p, blocks, room, length, keys, dt) {
   p.grounded = support
   if (
     room !== 13 &&
-    (p.y <= -0.05 ||
+    ((support?.floats ? p.y < p.sea.sample(p.x, p.s) : p.y <= -0.05) ||
       (room === 10 && p.y <= (p.sea.stream ? p.sea.sample(p.x, p.s) : crest(p.time, p.s))))
   )
     plunge(p)

@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { ropeRise } from './rope-rise.mjs'
 import { study } from './real-water.mjs'
 import { survey, contrast } from './unify.mjs'
 import { tide } from './tide.mjs'
@@ -38,11 +39,11 @@ const server = await createServer({
             ) +
             `
       import {field} from './surface.js'
-      import {DataUtils} from 'three'
+      import {DataUtils,DataTexture,FloatType,RGBAFormat} from 'three'
       import {camera} from './view.js'
       import {advancePatrol} from './game.js'
       import {grip} from './swimming.js'
-      window.check={grip,camera,advancePatrol,
+      window.check={field,DataUtils,DataTexture,FloatType,RGBAFormat,grip,camera,advancePatrol,
         energy(){
           const rt=field.heights.value.renderTarget
           const pixels=new Uint16Array(4*rt.width*rt.height)
@@ -98,6 +99,7 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('console', (m) => {
+    if (m.type() === 'warning' && m.text().includes('INVALID')) errors.push(m.text())
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
   await page.goto(server.resolvedUrls.local[0] + '?room=1')
@@ -117,6 +119,7 @@ try {
     ]),
   )
   const reviews = {
+    ROPE_RISE: ropeRise,
     STUDY: study,
     CONTRAST: contrast,
     UNIFY: survey,
@@ -333,7 +336,8 @@ async function run({ n, stride }) {
       while (!p.grounded) step()
       p.buffer = 0.1
     }
-    while (p.s < s - 0.001) {
+    // Do not spend the waypoint tolerance on the exit trigger.
+    while (p.s < s - (s >= length ? 0 : 0.001)) {
       if (!p.ride) p.yaw = -Math.atan2(x - p.x, Math.max(0.35, s - p.s))
       step(true, slow)
     }
@@ -353,7 +357,7 @@ async function run({ n, stride }) {
       take('lanes')
       for (let i = 0; i < 10; i++) {
         const x = i % 2 ? 0.36 : -0.36
-        go(9.37 + 10 * i, x, false, true)
+        go(9.37 + 10 * i, x)
         if (i === 2) take('crossing', -0.93, 0)
         go(13.65 + 10 * i, i === 9 ? 0 : -x, true)
         if (i === 2) {
@@ -497,7 +501,9 @@ async function run({ n, stride }) {
     }
     if (n >= 5 && n <= 12 && n !== 8) walk(0, length + 2.1)
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
-    if (!atExit(p, n, length) || gl.getError()) throw Error('exit or GL failure')
+    const error = gl.getError()
+    if (!atExit(p, n, length) || error)
+      throw Error('exit or GL failure ' + [p.s, p.y, length, error])
     return {
       shots,
       seconds: +p.time.toFixed(1),

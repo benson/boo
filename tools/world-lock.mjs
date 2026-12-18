@@ -92,7 +92,7 @@ export function lock() {
   landmark.sub(new T.Vector3(ox, 0, oz))
   // The pupil sits near the yaw axis. Turn farther to keep the
   // displacement above 80 pixels even on the smallest render target.
-  const iris = track(near, frame(0.8), landmark, 1, 32)
+  const iris = track(near, frame(1.35), landmark, 1, 32)
   Object.assign(p, { stare: 0, s: 25, x: 0.4, pitch: -1 })
   // Isolate the actual caustic contribution in red, shafts in green,
   // diffuse skin in blue and obstruction depth in alpha.

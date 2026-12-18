@@ -102,8 +102,8 @@ export function paddle(p, blocks, n, inputX, inputS, surface, dt) {
     sea.impact(p.x + 0.36 * inputX, p.s + 0.36 * inputS, 1.1)
   }
   const pull = 2.05 + 0.88 * sin(phase)
-  p.vx += (pull * inputX - p.vx) * (1 - exp(-dt * 4.1))
-  p.vs += (pull * inputS - p.vs) * (1 - exp(-dt * 4.1))
+  p.vx += (pull * inputX + sea.sample(p.x, p.s, sea.u) - p.vx) * (1 - exp(-dt * 4.1))
+  p.vs += (pull * inputS + sea.sample(p.x, p.s, sea.w) - p.vs) * (1 - exp(-dt * 4.1))
   p.x += dt * p.vx
   p.s += dt * p.vs
   const d = sea.d

@@ -168,7 +168,7 @@ test('the eye tracks an overhead player only within its turning range', () => {
   assert.equal(follow(model, new Vector3(0, -400, 170)), false)
 })
 
-test('approach is reversible and the corneal pole reaches water level at full stare', async () => {
+test('approach is reversible and the unconstrained corneal pole breaches at full stare', async () => {
   const model = new Object3D()
   model.scale.setScalar(metresPerUnit)
   function poseAt(t) {
@@ -198,10 +198,10 @@ test('approach is reversible and the corneal pole reaches water level at full st
   const points = new Float32Array(data.buffer)
   const lip = new Vector3()
   for (let i = 0; i < points.length; i += 3) if (points[i + 2] > lip.z) lip.fromArray(points, i)
-  assert.ok(model.localToWorld(lip).distanceTo(new Vector3(rest.x, 0, rest.z)) < 0.01)
+  assert.ok(model.localToWorld(lip).distanceTo(new Vector3(rest.x, 1.35, rest.z)) < 0.01)
   assert.ok(top.distanceTo(poseAt(5.9)) < 1)
   assert.ok(rest.distanceTo(poseAt(0.55)) < 1)
-  assert.ok(Math.abs(top.y + pole * metresPerUnit) < 0.15)
+  assert.ok(Math.abs(top.y + pole * metresPerUnit - 1.35) < 0.15)
   assert.deepEqual(poseAt(4.2), midway)
   assert.deepEqual(poseAt(0.4), rest)
   assert.equal(model.scale.x, metresPerUnit)

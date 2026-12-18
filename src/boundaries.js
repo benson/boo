@@ -66,6 +66,24 @@ export function section(sea, grid) {
           )
         }
       }
+      for (const b of sea.cables ?? [])
+        for (const f of b.floats) {
+          // Fractional obstruction below the waterplane. The vertical
+          // piston vanishes when fully submerged (constant volume).
+          const d = (f.level ?? 0) - f.y
+          const contact = Math.sqrt(Math.max(0, 1 - (d / 0.173) ** 2))
+          if (f.wet > 0)
+            stamp(
+              f.x,
+              f.s,
+              0.192,
+              1 / 6,
+              Math.min(0.6, 0.1 + 0.065 * f.wet),
+              f.vx,
+              0,
+              -f.vy * contact * 2,
+            )
+        }
       for (const b of sea.bodies ?? []) {
         const { x, s, w, l, type, rig: r } = b
         const old = history.get(b) ?? b
@@ -81,11 +99,6 @@ export function section(sea, grid) {
           stamp(x, s, w, l, 0.44, vx, vs, vz)
         } else if (type === 'pad') {
           for (const side of [-0.514, 0.514]) stamp(x + side, s, 0.4, 1.04, 0.57, vx, vs, vz)
-        } else if (type === 'rope') {
-          for (let i = 0; i < 8; i++) {
-            const offset = i - 3.5
-            stamp(x, s + offset, 0.15, 0.98, 0.36, vx, vs, vz - r.pitch * offset)
-          }
         } else {
           const ring = type === 'ring'
           stamp(

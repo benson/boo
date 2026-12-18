@@ -41,6 +41,9 @@ export class Basin {
     Object.assign(this, { nx, ns, dx, ds })
     const N = nx * ns
     this.h = new Float32Array(N)
+    this.bed = new Float32Array(N).fill(-300)
+    this.u = new Float32Array(N)
+    this.w = new Float32Array(N)
     this.v = new Float32Array(N)
     this.forcing = new Float32Array(N)
     this.sponge = new Float32Array(N)
@@ -66,10 +69,8 @@ export class Basin {
           4 * k,
         )
       }
-    this.volumes = new Float32Array(16)
-    this.noise = new Float32Array(12)
+    this.volumes = new Float32Array(8)
     this.time = 0
-    this.momentum = 0
     this.count = 0
     this.inputs = new Float32Array(maxSources * 4)
     this.frames = []
@@ -91,47 +92,12 @@ export class Basin {
     this.inputs[k + 2] = 1 / (r * r)
     this.inputs[k + 3] = kick
   }
-  // A submerged dome entrains a column above it. Integrate the change
-  // in displaced volume, including lateral transport. Depth attenuates
-  // a potential-flow disturbance of wavenumber k by exp(-k * depth).
-  displace(front, p = {}) {
-    const { x, s, depth } = front,
-      volume = this.volumes
+  displace(p) {
+    const volume = this.volumes
     volume.copyWithin(4, 0, 4)
-    volume.copyWithin(12, 8, 12)
-    const reach = exp(-depth / 10)
-    const last = this.last ?? front
-    const speed = hypot(x - last.x, s - last.s, depth - last.depth) / dt
-    this.momentum += (Math.min(speed, 8) - this.momentum) * dt * 2
-    const radius = 5.8 + Math.min(5, depth * 0.14)
-    volume.set([x, s, 1 / (radius * radius), 1.04 * reach], 0)
-    if (!this.last) volume.copyWithin(4, 0, 4)
-    this.last = front
     const immersed = p.swimming || p.escape ? Math.min(1, Math.max(0, -p.y / 1.35)) : 0
     // Elliptic torso approximated by a Gaussian column of ~75 litres.
-    volume.set([p.x ?? 0, p.s ?? 0, 10, 0.24 * immersed], 8)
-    // Filtered, seeded pressure fluctuations at several scales across
-    // the moving back. Correlation time scales with eddy length.
-    const energy =
-      (0.095 + 0.06 * Math.min(1, this.momentum) + reach * this.momentum * 1.25) /
-      (1 + depth * 0.011)
-    // Near the crown, turbulent pressure scales as the dynamic head
-    // (rho v^2/2). Smaller eddies contribute only near the interface.
-    const wake = 0.5 * reach * reach * this.momentum ** 2
-    for (let i = 0; i < this.noise.length; i++) {
-      const width = 0.43 * 1.52 ** (i % 6)
-      const drag = (dt * 2.45) / width
-      this.noise[i] += (this.random() - 0.5) * Math.sqrt(24 * drag) - drag * this.noise[i]
-      const a = i * 2.4
-      const arm = i < 6 ? 5 : 2.65
-      const pressure = energy + (wake * 3.2) / width
-      this.impulse(
-        x + Math.cos(a) * arm,
-        s + Math.sin(a) * arm,
-        width,
-        dt * pressure * this.noise[i],
-      )
-    }
+    volume.set([p.x ?? 0, p.s ?? 0, 10, 0.24 * immersed], 0)
   }
   sample(x, s, field = this.h) {
     const u = max(0, min(this.nx - 1.001, (x - this.d.left) / this.dx - 0.5))
@@ -191,17 +157,16 @@ export class Basin {
           forcing[j * nx + i] += inputs[l + 3] * (1 - d) * exp(-d)
         }
     }
-    // The reference solve uses the same swept-volume source.
-    const V = this.volumes
-    for (let a = 0; a < 16; a += 8) {
-      if (!V[a + 3] && !V[a + 7]) continue
+    // Only the swimmer has a CPU source. The creature needs the live mesh pass.
+    const [x0, s0, k0, h0, x1, s1, k1, h1] = this.volumes
+    if (h0 || h1) {
       for (let j = 0; j < ns; j++)
         for (let i = 0; i < nx; i++) {
           const x = this.d.left + (i + 0.5) * dx,
             s = (j + 0.5) * ds
           h[j * nx + i] +=
-            V[a + 3] * exp(-V[a + 2] * ((x - V[a]) ** 2 + (s - V[a + 1]) ** 2)) -
-            V[a + 7] * exp(-V[a + 6] * ((x - V[a + 4]) ** 2 + (s - V[a + 5]) ** 2))
+            h0 * exp(-k0 * ((x - x0) ** 2 + (s - s0) ** 2)) -
+            h1 * exp(-k1 * ((x - x1) ** 2 + (s - s1) ** 2))
         }
     }
     this.count = 0

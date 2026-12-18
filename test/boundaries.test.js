@@ -30,7 +30,10 @@ for (const [tier, quality] of Object.entries(tiers))
     assert.ok(at(1.64, 8) > 0)
     assert.ok(at(-1, 6) > 0 && at(-1, 6) < 255)
     assert.equal(at(-1, 6, 1), 128)
-    rope.x += 0.025
+    for (const f of rope.floats) {
+      f.x += 0.025
+      f.vx = 1.5
+    }
     raft.y -= 0.012
     raster.update()
     assert.ok(at(-0.975, 6, 1) > 128)
@@ -43,13 +46,13 @@ test('streamed steps leave the last GPU readback intact, queue swept volumes and
   sea.h[50] = 0.33
   const p = { swimming: true, x: 3, s: 7, y: -1.4 }
   for (let i = 0; i < 240; i++) {
-    sea.displace({ x: i * 0.005, s: 4, depth: 52 - i * 0.05 }, p)
+    sea.displace(p)
     p.s += 0.02
     sea.step()
   }
   const v = sea.frames.at(-1).volumes
-  assert.ok(v[0] > v[4] && v[3] > v[7] && v[9] > v[13])
-  assert.ok(Math.abs((Math.PI * v[11]) / v[10] - 0.075) < 0.001)
+  assert.ok(v[1] > v[5] && v[3] === v[7])
+  assert.ok(Math.abs((Math.PI * v[3]) / v[2] - 0.075) < 0.001)
   assert.equal(sea.h[50], Math.fround(0.33))
   assert.equal(sea.bursts.length, 0)
   assert.equal(sea.drops.length, 0)

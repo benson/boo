@@ -40,7 +40,7 @@ test('the gaze probe ignores a faint, filtered sliver at centre', () => {
   assert.equal(gazeRate(samples, true), 1.06)
 })
 
-test('a slow pass waits for the deck, then brings the cornea to the surface without changing scale', () => {
+test('a slow pass waits for the deck, then brings the cornea through the surface without changing scale', () => {
   for (const room of [2, 6, 12]) {
     const { p, blocks, length } = route(room)
     for (let i = 0; i < 240; i++) tick(p, blocks, room, length, new Set(), 1 / 120)
@@ -61,7 +61,7 @@ test('a slow pass waits for the deck, then brings the cornea to the surface with
     p.stare = 6
     assert.equal(passUnder(model, room, p), 0)
     const pole = model.localToWorld(new Vector3(0, 0, 12))
-    assert.ok(Math.abs(pole.y) < 0.01)
+    assert.ok(Math.abs(pole.y - 1.35) < 0.01)
     assert.equal(model.scale.x, metresPerUnit)
     p.stare = 0
     p.crossing -= 1 / 60
