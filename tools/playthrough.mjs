@@ -25,11 +25,11 @@ const server = await createServer({
       import {field} from './surface.js'
       import {DataUtils} from 'three'
       window.check={
-        profile(s){
+        profile(s,channel=0,attachment=0){
           const rt=field.heights.value.renderTarget
           const row=new Uint16Array(4*rt.width)
-          renderer.readRenderTargetPixels(rt,0,Math.floor(s*rt.height/room.length),rt.width,1,row)
-          return Array.from({length:rt.width/2},(_,i)=>DataUtils.fromHalfFloat(row[i*4]))
+          renderer.readRenderTargetPixels(rt,0,Math.floor(s*rt.height/room.length),rt.width,1,row,0,attachment)
+          return Array.from({length:rt.width/2},(_,i)=>DataUtils.fromHalfFloat(row[i*4+channel]))
         },
         waterStep(){p.time+=1/60; solve(p,room.blocks,room.n,room.length,()=>0)},
         start(target){pending={target};return capture(true)},

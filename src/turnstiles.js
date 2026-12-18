@@ -1,3 +1,4 @@
+import { foamMap } from './foam.js'
 import { field, sampleField } from './surface.js'
 import * as T from 'three'
 import { submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
@@ -285,14 +286,17 @@ function glaze(material, lightMap, corners) {
         vec2 uvWater=basinUV(bathPoint);
         vec4 waterState=texture2D(heights, uvWater);
         vec2 normalWater=slope(uvWater);
-        float stain=waterState.w;
-        vec2 trail=vec2(dot(bathPoint.xz,vec2(1.,.93))*5.,bathPoint.y*.23+roomTime*.046);
-        float rivulet=texture2D(waveB,trail).x;
-        float tide=stain*(.81+rivulet*.59);
-        float damp=1.-smoothstep(tide,tide+.032,bathPoint.y);
-        float drip=smoothstep(.55,.65,rivulet)*damp;
-        outgoingLight*=1.-.28*damp;
-        outgoingLight+=vec3(.16,.31,.33)*(drip+.48*damp*abs(normalWater.x));
+        float runup=waterState.w;
+        float along=dot(bathPoint.xz,vec2(1.,.93));
+        vec2 trail=vec2(along*1.4,bathPoint.y*.24+roomTime*.16);
+        vec2 bead=texture2D(waveB,trail).rg;
+        float front=runup*(.91+.2*bead.x)+.014*(bead.y-.5);
+        float depth=front-bathPoint.y;
+        float film=smoothstep(-.012,.008,depth)*smoothstep(.002,.044,runup);
+        float glisten=exp(-abs(depth)*124.)*smoothstep(.035,.2,runup);
+        float streak=smoothstep(.55,.72,bead.x+.09*bead.y);
+        outgoingLight*=1.-film*(.18+.19*streak);
+        outgoingLight+=vec3(.37,.56,.58)*(glisten+.58*streak*film)*(.25+.75*bead.y);
         float caustic=texture2D(focus,.21*bathPoint.xz+normalWater*.25).r;
         outgoingLight+=vec3(.14,.33,.36)*caustic*min(1.,length(normalWater)*3.);
       }
@@ -567,22 +571,68 @@ export function activateBath(hall, n) {
 
 export function poolMaterial(base) {
   return new T.ShaderMaterial({
-    uniforms: { ...base.uniforms, ...uniforms, toSculpt },
+    uniforms: { ...base.uniforms, ...uniforms, toSculpt, foamTex: { value: foamMap() } },
     vertexShader: base.vertexShader,
     fragmentShader:
       projection +
       column +
       `
-    uniform sampler2D tDiffuse,viewTex,depthTex;
+    uniform sampler2D tDiffuse,viewTex,depthTex,currents,foamTex;
+    uniform mat4 lens;
     uniform bool reflectOn;
     uniform mat4 toSculpt;
     uniform int toyCount;
     uniform float lines[30];
     uniform vec4 toys[6];
     uniform vec2 size;
-    varying vec4 proj;
     varying vec3 wp;
     float linearZ(float d){return .035/(1.-d*.9999);}
+    float border(vec2 uv){
+      vec2 d=min(uv,1.-uv);
+      return smoothstep(.0,.055,min(d.x,d.y));
+    }
+    // Approximate the reflected point on the enclosure, then project
+    // it into the reflected camera. Never smear a clamped border texel.
+    vec3 reflectedLight(vec3 ray,float rough){
+      vec3 environment=plant?vec3(.11,.16,.14):vec3(.15,.23,.25);
+      if(!reflectOn)return environment;
+      vec3 end=mix(vec3(extent.x,0.,-extent.z),vec3(extent.x+extent.y,ceiling,0.),step(vec3(0.),ray));
+      vec3 dist=(end-wp)/(ray+1.e-6);
+      float reach=min(min(dist.x,dist.z),ray.y>0.?dist.y:60.);
+      vec3 hit=wp+ray*clamp(reach,.1,60.);
+      vec4 clip=lens*viewMatrix*vec4(hit.x,-hit.y,hit.z,1.);
+      vec2 planar=.5+vec2(-.5,.5)*clip.xy/max(.01,clip.w);
+      vec3 color=mix(environment,textureLod(tDiffuse,planar,rough*3.65).rgb,border(planar));
+      // Nearby decks and railings can lie well in front of that box.
+      // Ray march only where the disturbed surface can see those hits.
+      if(rough>.065 && ray.y>.02){
+        vec3 start=(viewMatrix*vec4(wp,1.)).xyz;
+        vec3 dir=mat3(viewMatrix)*ray;
+        float t=.09, front=0.;
+        for(int i=0;i<10;i++){
+          vec3 pos=start+dir*t;
+          vec4 q=lens*vec4(pos,1.);
+          vec2 pt=q.xy*.5/max(.001,q.w)+.5;
+          float fade=border(pt);
+          if(q.w<=.035 || fade<=0.)break;
+          float delta=q.w-linearZ(texture2D(depthTex,pt).r);
+          if(delta>=0.){
+            if(i>0 && delta<.1+.34*t){
+              float interp=clamp(front/(front-delta-.0001),0.,1.);
+              vec3 approx=start+dir*mix((t-.064)/1.44,t,interp);
+              vec4 a=lens*vec4(approx,1.);
+              vec2 uv=.5+.5*a.xy/a.w;
+              float weight=1.-smoothstep(.06,.25+.12*t,abs(a.w-linearZ(texture2D(depthTex,uv).r)));
+              color=mix(color,texture2D(viewTex,uv).rgb,fade*weight*(1.-.4*rough));
+            }
+            break;
+          }
+          front=delta;
+          t=t*1.44+.064;
+        }
+      }
+      return color;
+    }
     void main(){
       vec3 eye=normalize(cameraPosition-wp);
       vec2 p=wp.xz;
@@ -595,7 +645,7 @@ export function poolMaterial(base) {
         float phase=(roomTime-wp.z/8.)*.78539816;
         n.y-=.3927*(wp.y-state.x)*sin(phase)/max(.1,cos(phase));
       }
-      vec2 offset=clamp(n,vec2(-.85),vec2(.85))*.058*sqrt(abs(eye.y));
+      vec2 offset=clamp((mat3(viewMatrix)*vec3(n.x,0.,n.y)).xy,vec2(-.85),vec2(.85))*.058*sqrt(abs(eye.y));
       float surface=linearZ(gl_FragCoord.z);
       float depth=linearZ(texture2D(depthTex,uv+offset).r)-surface;
       if(depth<0.){
@@ -613,15 +663,30 @@ export function poolMaterial(base) {
       vec3 deep=ocean+.91*shafts;
       if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
       vec3 pool=mix(deep,structure,trans);
-      // The ceiling banks look like lane markings in a downward view.
-      // Keep the mirror at grazing angles, with clear transmission below.
-      float facing=clamp(dot(eye,normalize(vec3(n.x,1.,n.y))),0.,1.);
-      float mirror=(1.-smoothstep(.19,.53,facing))*pow(1.-facing,3.1);
-      mirror=max(mirror,min(.48,dot(n,n)*.38));
-      if(mirror>0.){
-        vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.055).rgb : vec3(.24,.47,.49);
-        pool=mix(pool,reflected,mirror);
-      }
+      vec4 flow=texture2D(currents,st);
+      vec2 material=p-flow.zw*vec2(1.,-1.);
+      float churn=smoothstep(.012,.65,length(n)+abs(state.y)*.19+.16*length(flow.xy));
+      // Fine capillary normals interrupt the reflected bands on steep faces.
+      vec2 fine=texture2D(waveB,material*.64).rg-.5;
+      vec3 N=normalize(vec3(n.x,1.,n.y)+vec3(fine.x,0.,fine.y)*(.34*churn));
+      float facing=clamp(dot(eye,N),0.,1.);
+      float fresnel=.0204+.9796*pow(1.-facing,5.);
+      vec3 ray=reflect(-eye,N);
+      float rough=.68*churn+.26*state.z;
+      vec3 reflected=reflectedLight(ray,rough);
+      // Compress reflected light banks at near-normal incidence so
+      // the clear water does not acquire apparent lane stripes.
+      reflected/=1.+reflected*(3.65*smoothstep(.34,.74,facing)*(1.-.72*churn));
+      pool=mix(pool,reflected,fresnel*(1.-rough*.32));
+      // Thin, backlit shoulders transmit more blue-green than the troughs.
+      float crest=smoothstep(.018,.24,state.x)*smoothstep(.015,.43,length(n)+.24*state.z);
+      // Thin refracting ridges on the shoulders of the long swell, before
+      // there is enough compression for aeration.
+      float shoulder=smoothstep(.018,.145,length(n))*(1.-smoothstep(.16,.48,length(n)));
+      float lensing=clamp(.5+dot(n,vec2(-2.,3.5)),.0,1.);
+      float lit=smoothstep(.015,.15,state.x)*shoulder*lensing;
+      pool+=vec3(.018,.109,.12)*lit*(.6+.55*fine.x);
+      pool+=vec3(.012,.144,.135)*crest*(.28+.72*(1.-facing));
       // A thin broken meniscus hugs the actual draft. The divider runs
       // repeat every ten metres, with a two metre opening at the joists.
       float edge=1.;
@@ -656,16 +721,23 @@ export function poolMaterial(base) {
           pool+=vec3(.062,.26,.38)*wp.y*wp.y+vec3(.15,.48,.48)*crest*(.12+.82*lens);
         }
       }
-      vec3 N=normalize(vec3(n.x,1.,n.y));
-      float glint=pow(max(0.,dot(N,normalize(eye+vec3(.24,.91,-.32)))),90.);
-      float churn=clamp(length(n)*1.75+abs(state.y)*.09,0.,1.);
-      vec2 filmUV=p*.19+.012*n;
-      vec2 eddy=texture2D(waveA,filmUV+clock*.013).rg-.5;
-      vec2 spume=texture2D(waveB,p*.83+eddy*.12+n*.014).rg;
-      float lace=smoothstep(.44,.65,spume.x+.69*eddy.y);
-      float bubbles=smoothstep(.03,1.,state.z)*(.06+.55*lace+.27*smoothstep(.55,.67,spume.y));
-      pool+=churn*(vec3(.83,1.,1.)*glint*2.+vec3(.014,.044,.049)*lace);
-      pool=mix(pool,vec3(.66,.91,.96),min(.94,bubbles));
+      // Comb material coordinates along the pressure front. Old foam
+      // survives only in winding threads, with scattered bubble rims.
+      vec2 coord=material*vec2(.34,.64)+.115*n+fine*.02;
+      coord+=vec2(flow.y,flow.x)*.12;
+      vec4 lace=texture2D(foamTex,coord);
+      vec4 grains=texture2D(foamTex,material*1.24+lace.ra*.027);
+      float marble=abs(fract(2.2*lace.r+.37*grains.a+1.85*state.z)-.5);
+      float aeration=max(state.z,(1.-smoothstep(.01,.13,edge))*churn);
+      float thread=1.-smoothstep(.006,.028+.093*aeration,marble);
+      float fringe=smoothstep(.44,.83,lace.a+.36*grains.r+.16*aeration);
+      float bubbles=grains.g*.75+lace.g*.42;
+      float white=smoothstep(.025,.41,aeration)*fringe*(thread*.89+bubbles*.73);
+      float trail=1.-smoothstep(.0,.041,abs(fract(1.7*aeration+.61*lace.a+.21*grains.r+.36*flow.y)-.5));
+      white+=trail*fringe*smoothstep(.045,.18,aeration)*.42;
+      float fresh=smoothstep(.68,1.,aeration)*smoothstep(.21,.8,abs(state.y));
+      white+=.78*fresh*smoothstep(.31,.71,lace.r+grains.b*.29);
+      pool=mix(pool,vec3(.83,1.08,1.11)*(.7+.47*grains.b),min(.96,white));
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.

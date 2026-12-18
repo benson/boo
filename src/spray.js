@@ -1,22 +1,29 @@
 import * as T from 'three'
+import { field, sampleField, breaker } from './surface.js'
 
 // Each impact launches one expanding, perforated curtain and a fan of
 // ballistic droplets. The GPU evaluates their trajectories at display time.
 const capacity = 64,
-  drops = 108
+  groupSize = 12,
+  drops = groupSize * 9
 const events = new Float32Array(capacity * 8)
 const clock = { value: 0 }
-const last = { value: 0 }
+const resolution = { value: new T.Vector2() }
+const backdrop = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
+const fans = new T.BufferAttribute(new Float32Array(capacity * drops * 4), 4).setUsage(
+  T.DynamicDrawUsage,
+)
 const common = `
  uniform float seconds;
  attribute vec4 launch;
  attribute vec4 impulse;
+ varying vec3 point;
  varying float alpha;
  varying vec2 v;
  float rand(float n){return fract(sin(n*31.9+impulse.w)*43758.545);}
  void main(){
   float t=seconds-launch.w;
-  if(t<0.||t>1.1||impulse.z<.4){
+  if(t<0.||t>1.25||impulse.z<.4){
     gl_Position=vec4(2.,2.,2.,1.);return;
   }
   vec2 axis=impulse.xy;
@@ -25,12 +32,15 @@ const common = `
   vec3 p=launch.xyz;
 `
 const flight = `
-  float a=radial?u*6.283:atan(axis.y,axis.x)+u*1.28-.64;
-  vec2 dir=vec2(cos(a),sin(a));
   float height=t*(speed-4.905*t);
   p.xz+=dir*(.064+t*spread);
-  p.y+=height*f;
-  alpha*=smoothstep(0.,.073,height)*(1.-smoothstep(.35,1.05,t));
+  p.y+=height;
+  #ifdef SHEET
+    float level=texture2D(heights,basinUV(p)).x;
+    if(waveRoom)level+=wavePool(seconds,-p.z);
+    p.y=mix(level-.025,p.y,f);
+  #endif
+  point=p;
   vec4 mv=modelViewMatrix*vec4(p,1.);
   gl_Position=projectionMatrix*mv;
 `
@@ -46,6 +56,7 @@ function plume(sheet) {
     for (let i = 0; i < count; i++) positions[3 * i] = (i % drops) + 1
     geometry.setAttribute('position', new T.BufferAttribute(positions, 3))
   }
+  if (!sheet) geometry.setAttribute('fan', fans)
   const data = sheet ? events : new Float32Array(count * 8)
   const array = sheet ? new T.InstancedInterleavedBuffer(data, 8) : new T.InterleavedBuffer(data, 8)
   array.setUsage(T.DynamicDrawUsage)
@@ -55,9 +66,22 @@ function plume(sheet) {
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
-    uniforms: { seconds: clock, pixels: last },
+    // Preserve the creature coverage channel for the gaze probe.
+    blending: T.CustomBlending,
+    blendSrc: T.SrcAlphaFactor,
+    blendDst: T.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: T.ZeroFactor,
+    blendDstAlpha: T.OneFactor,
+    uniforms: {
+      ...field,
+      waveRoom: { value: false },
+      seconds: clock,
+      resolution,
+      behind: { value: backdrop.texture },
+    },
     vertexShader:
-      'uniform float pixels;\n' +
+      (sheet ? '#define SHEET\n uniform bool waveRoom;\n' + sampleField + breaker : '') +
+      'uniform vec2 resolution; attribute vec4 fan;\n' +
       common +
       (sheet
         ? `
@@ -68,40 +92,55 @@ function plume(sheet) {
    u+=.012*sin(u*43.982+f*1.8);
    v.x+=.034*impulse.w;
    float spread=(.47+.95*power)*(.46+.39*f*f+.09*sin(u*31.416));
-   alpha=.65*power;
+   float a=radial?u*6.283:atan(axis.y,axis.x)+u*1.28-.64;
+   vec2 dir=vec2(cos(a),sin(a));
+   alpha=power*smoothstep(0.,.052,t*speed)*(1.-smoothstep(.55,1.,t*4.905/speed));
   ` +
           flight +
           `}`
         : `
    float seed=position.x;
-   float u=rand(seed);
-   float f=1.;
-   float speed=(1.28+3.85*power)*(.39+.61*rand(seed+62.));
-   float spread=(.58+1.89*power)*(.25+.75*rand(seed+122.));
-   alpha=.82;
+   float jitter=mod(seed-1.,${groupSize}.)==0.?0.:1.;
+   float angle=(rand(seed)-.5)*(radial?.72:.18)*jitter;
+   vec2 dir=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*fan.xy;
+   float speed=fan.z*(1.+(rand(seed+62.)-.5)*.21*jitter);
+   float spread=fan.w*(1.+(rand(seed+122.)-.5)*.49*jitter);
+   alpha=.88*smoothstep(0.,.065,t)*(1.-smoothstep(1.04,1.25,t));
    v=vec2(rand(seed+132.),0.);
   ` +
           flight +
           `
-   gl_PointSize=clamp(pixels*(.002+.009*v.x)/max(.15,-mv.z),1.,11.);
+   gl_PointSize=clamp(resolution.y*(.002+.009*v.x)/max(.15,-mv.z),1.,11.);
   }`),
     fragmentShader:
       `varying float alpha; varying vec2 v;
+    varying vec3 point;
+    uniform sampler2D behind;
+    uniform vec2 resolution;
   void main(){` +
       (sheet
         ? `
+   // A stretching film thins and perforates toward its free edge.
+   vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
+   vec3 view=normalize(cameraPosition-point);
    float q=v.x+.008*sin(v.y*8.+v.x*24.);
    float lace=sin(q*227.+v.y*2.)*sin(v.y*14.+84.*q)+.4*sin(q*770.-v.y*5.);
-   float rim=smoothstep(.89,1.,v.y)+.22*smoothstep(.76,1.1,lace);
-   float cover=(.31+.65*rim)*smoothstep(-.62,.14,lace+.33*rim);
+   float rim=smoothstep(.92,1.,v.y);
+   float cover=smoothstep(-1.04,-.49,lace-.75*v.y+.3*rim);
+   vec2 bend=(mat3(viewMatrix)*normal).xy*(.002+.012*(1.-v.y)+.004*lace);
+   vec3 through=texture2D(behind,gl_FragCoord.xy/resolution+bend).rgb;
+   float grazing=pow(1.-abs(dot(view,normal)),3.);
+   vec3 glass=through*vec3(.87,.97,1.)+vec3(.35,.54,.56)*(.1+grazing);
+   gl_FragColor=vec4(glass+vec3(.93,1.11,1.13)*rim,alpha*cover*(.48+.38*rim));
   `
         : `
-   float d=length(gl_PointCoord-.5);
-   float rim=1.-smoothstep(.05,.5,d);
-   float cover=1.-smoothstep(.25,.5,d);
+   vec2 uv=gl_PointCoord-.5;
+   float d=length(uv);
+   float rim=smoothstep(.12,.44,d);
+   float glint=1.-smoothstep(.025,.23,length(uv+vec2(.12,.16)));
+   gl_FragColor=vec4(vec3(.36,.66,.7)+rim*.47+glint*2.,alpha*(1.-smoothstep(.31,.5,d)));
   `) +
       `
-   gl_FragColor=vec4(mix(vec3(.37,.66,.68),vec3(1.84,2.31,2.4),rim),cover*alpha);
   }`,
   })
   const object = sheet ? new T.Mesh(geometry, material) : new T.Points(geometry, material)
@@ -111,35 +150,54 @@ function plume(sheet) {
   return { object, array }
 }
 
-export function installSpray(scene) {
+export function installSpray() {
+  const scene = new T.Scene()
   const sheets = plume(true),
     mist = plume(false)
   scene.add(sheets.object, mist.object)
   let previous,
     slot = 0,
     end = 0
-  return (sea, height) => {
+  return (renderer, camera, hdr, sea) => {
     if (previous !== sea) {
       events.fill(0)
       mist.array.array.fill(0)
       previous = sea
       slot = end = 0
     }
-    const time = sea?.time ?? 0
-    if (sea?.bursts.length) {
+    sheets.object.material.uniforms.waveRoom.value = sea.n === 10
+    const time = sea.time
+    if (sea.bursts.length) {
       for (const e of sea.bursts) {
         const k = slot++ % capacity
         events.set([e.x, e.h, -e.s, e.time, e.nx, -e.ns, e.strength, slot], k * 8)
         const row = events.subarray(k * 8, k * 8 + 8)
-        for (let i = 0; i < drops; i++) mist.array.array.set(row, (k * drops + i) * 8)
-        end = e.time + 1.1
+        for (let i = 0; i < drops; i++) {
+          const index = k * drops + i
+          const jet = e.fan[Math.floor(i / groupSize)]
+          fans.setXYZW(index, jet.dx, -jet.ds, jet.speed, jet.spread)
+          mist.array.array.set(row, index * 8)
+        }
+        end = e.time + 1.25
       }
+      fans.needsUpdate = true
       mist.array.needsUpdate = true
       sheets.array.needsUpdate = true
       sea.bursts.length = 0
     }
     clock.value = time
-    last.value = height
-    sheets.object.visible = mist.object.visible = time < end
+    if (time >= end) return
+    // Resolve the lit room and the displaced ocean once per active splash
+    // frame. Draw over the original depth buffer, including crest occlusion.
+    resolution.value.set(hdr.width, hdr.height)
+    backdrop.setSize(hdr.width, hdr.height)
+    renderer.setRenderTarget(null)
+    renderer.initRenderTarget(backdrop)
+    renderer.copyTextureToTexture(hdr.texture, backdrop.texture)
+    renderer.setRenderTarget(hdr)
+    const clear = renderer.autoClear
+    renderer.autoClear = false
+    renderer.render(scene, camera)
+    renderer.autoClear = clear
   }
 }
