@@ -9,11 +9,11 @@ uniform vec4 eyeshine[8];
 uniform bool depthOnly,ocular,lid,vault,rakingLight,panorama,daylight;
 uniform float reveal,clock;
 uniform sampler2D dermis,focus;
-varying vec3 world,N,objectPoint;
+varying vec3 world,N,objectPoint,localView;
 varying float seam;
 
 float fleck(vec2 q){return texture2D(dermis,q).a;}
-float glints(vec3 p,vec3 ray){
+float glints(vec3 p,vec3 ray,float roughness){
  float sheen=0.;
  for(int i=0;i<8;i++){
    if(eyeshine[i].w<=.001)continue;
@@ -26,51 +26,85 @@ float glints(vec3 p,vec3 ray){
    vec3 v=ray*t-delta;
    vec2 d=abs(vec2(dot(v,normalize(x)),dot(v,normalize(y))))-vec2(length(x),length(y));
    float edge=length(max(vec2(0.),d));
-   float spread=.14+.028*t;
-   sheen+=min(1.6,eyeshine[i].w*.036)*exp(-edge*edge/(spread*spread))/(1.+.0028*t*t);
+   // Subpixel strips through the observation glass need an angular
+   // footprint wide enough to survive the pane's filtered lookup.
+   float spread=.045+(panorama?max(.024,roughness):roughness)*t;
+   float x2=edge*edge/(spread*spread);
+   float lobe=exp(-x2)+.085*exp(-.08*x2);
+   sheen+=min(1.6,eyeshine[i].w*.056)*lobe/(1.+(panorama?.00013:.00045)*t*t);
  }
  return sheen;
 }
 vec3 iris(vec3 p,vec3 v,vec3 n,vec3 hall,float d,float beam){
- // Folds in the stroma follow the ragged pupil margin. Surface wear
- // lives on the cornea, optically above those darker layers.
- float facing=clamp(dot(v,n),0.,1.);
+ // Trace the view through the spherical surface onto two recessed
+ // layers. Use the undistorted point for scratches and the wet film.
+ vec3 ray=refract(-normalize(localView),normalize(p),.89);
+ vec2 slope=ray.xy/max(.16,-ray.z);
+ vec2 disc=p.xy+slope*max(0.,p.z-9.55);
+ vec2 back=disc+.46*slope;
+ float r=length(disc)/6.25;
+ float theta=atan(disc.y,disc.x);
+ vec2 radial=vec2(cos(theta),sin(theta));
+
+ // The iris contracts around a slightly uneven aperture. Stretch
+ // the fibres with it, keeping the outer pigment ring fixed.
+ float radius=.296+.124*reveal+.012*sin(clock*.91);
+ vec2 aperture=disc*vec2(.954,1.055);
+ float rim=length(aperture)/6.25-radius*(1.+.043*sin(3.*theta+.5)+.023*cos(7.*theta)+.032*radial.x);
+ float t=clamp(rim/(1.-radius),0.,1.);
+ float root=fleck(back*.104);
+ float arc=theta+.031*sin(9.*theta+4.*t)+.062*(root-.4)+.021*sin(19.*theta-2.*t);
+ vec2 spoke=vec2(cos(arc),sin(arc));
+ float bundles=fleck(.74*radial+.083*t);
+ float furrow=fleck(2.11*spoke+.14*t+.032*root);
+ float fine=fleck(4.8*spoke+.16*t);
+ float strand=.5+.5*sin(arc*213.+2.3*sin(arc*71.+t*6.)+furrow*3.);
+ float thread=.5+.5*sin(arc*427.+fine*4.+t*4.);
+ float fibres=clamp(.21+1.48*(furrow-.37)+.86*(fine-.4)+.27*strand+.16*thread,.08,1.2);
+ float collar=t-.18-.15*(bundles-.42)-.056*sin(13.*theta+.21);
+ float ridge=exp(-abs(collar)*23.);
+ float cleft=exp(-abs(collar-.07)*16.);
+ float depth=fleck(normalize(back+vec2(.0001))*1.17+length(back)*.021);
+ float crypt=smoothstep(.48,.72,fleck(back*vec2(.32,.21)+furrow*.063));
+ float folds=.5+.5*sin(152.*r+6.*root+1.3*furrow);
+ float pits=smoothstep(.55,.85,fleck(disc*.41+spoke*.13));
+ vec3 pigment=mix(vec3(.036,.078,.082),vec3(.154,.174,.132),smoothstep(.25,.72,bundles));
+ pigment*=.32+.91*fibres+.25*depth;
+ pigment*=.78+.46*root-.34*cleft;
+ pigment*=1.-.43*crypt-.48*pits+.12*folds;
+ pigment+=vec3(.099,.076,.046)*ridge*(.39+fibres);
+ pigment*=smoothstep(-.012,.061,t)*(1.-.78*smoothstep(.66,1.,t));
+ float opening=smoothstep(-.007,.008,rim+.009*(fine-.4));
+ vec3 base=mix(vec3(.0006,.0013,.002),pigment,opening);
+ // Dark limbus and a pale, incomplete arc of age outside it.
+ float edge=r+.012*(root-.4);
+ float age=exp(-abs(edge-1.073)*26.)*(.28+.95*root);
+ vec3 sclera=vec3(.061,.091,.087)*(.52+root)+vec3(.23,.254,.218)*age;
+ base=mix(base,vec3(.004,.011,.014),smoothstep(.91,.99,edge));
+ base=mix(base,sclera,smoothstep(1.015,1.085,edge));
+
  vec2 uv=p.xy;
- vec2 xy=uv*(1.+.09*(1.-facing));
- float cloud=fleck(xy*.057);
- float silt=fleck(xy*.23);
- xy+=vec2(.54*(cloud-.42),.47*(fleck(xy.yx*.093)-.4));
- float spread=.8+.32*reveal+.079*sin(clock*.68);
- vec2 q=xy/vec2(4.93,1.52*spread);
- q.y+=.39*sin(4.5*q.x+.39*sin(.5*clock))+.24*q.x;
- q.y*=1.+.12*sin(8.*q.x+.21*clock)+.3*q.x;
- float r=length(q)+.14*(cloud-.4)+.12*(silt-.4);
- float pit=smoothstep(.92,1.05,r);
- float strata=.56*r+.19*xy.y+.18*sin(.83*xy.x+.4*xy.y)+.55*cloud;
- vec2 bedding=vec2(xy.x*.055,strata*.71);
- float fibre=fleck(bedding+vec2(.14*silt,.085*cloud));
- float layer=.5+.5*sin(strata*32.+2.8*fibre+cloud*5.);
- float sediment=smoothstep(.48,.81,fibre+.12*silt);
- float rim=exp(-3.1*abs(r-1.12));
- vec3 stone=mix(vec3(.014,.036,.038),vec3(.116,.129,.093),sediment);
- stone*=.42+.4*layer+.5*cloud+.38*rim;
- stone+=vec3(.047,.038,.015)*rim*layer;
- float limbus=length(xy*vec2(.115,.15))+.31*(cloud-.43);
- vec3 base=mix(vec3(.001,.003,.005),stone,pit);
- base*=1.-.81*smoothstep(.6,1.3,limbus);
  vec2 scratch=mat2(.84,.54,-.54,.84)*uv;
- float grit=fleck(uv*.91);
- float scuff=fleck(vec2(scratch.x*.071,scratch.y*1.6+.15*sin(scratch.x*.83)));
- float scratches=smoothstep(.66,.84,scuff+.035*grit)*smoothstep(.38,.64,silt);
- float haze=smoothstep(.27,.73,cloud+.1*grit);
- float grains=smoothstep(.72,.85,grit+.17*silt);
- base+=vec3(.049,.075,.078)*(.09+.39*haze+1.14*scratches+.87*grains);
- float spec=glints(hall,reflect(-v,normalize(n+.021*(texture2D(dermis,uv*.27).rgb-.5))));
- float focusEye=daylight?1.:1.-smoothstep(14.,54.,d);
- float key=panorama?.86:.46+.78*beam;
- return base*key*(.07+.93*focusEye)
-   +vec3(.5,.72,.75)*spec*(.16+.24*focusEye)*(1.-.6*haze)
-   +vec3(.023,.071,.089)*(.32+beam)*pow(1.-facing,3.);
+ float scuff=fleck(vec2(scratch.x*.071,scratch.y*2.1+.15*sin(scratch.x*.83)));
+ float scratches=smoothstep(.65,.84,scuff)*smoothstep(.36,.65,fleck(uv*.18));
+ // Hairline scuffs curve across the film. Filter the groove at
+ // distance and let it interrupt the clean fixture reflection.
+ float groove=scratch.y+.032*scratch.x*scratch.x+.014*scuff;
+ float width=max(.008,fwidth(groove));
+ float nick=min(abs(groove-1.14),abs(groove+.93));
+ float scar=(1.-smoothstep(0.,width*1.34,nick))*min(1.,.01/width)
+           *smoothstep(.29,.56,fleck(scratch*.145));
+ float haze=smoothstep(.22,.74,fleck(uv*.052));
+ base+=vec3(.041,.066,.075)*(.03+.11*haze+.91*scratches+.73*scar);
+ float facing=clamp(dot(v,n),0.,1.);
+ float fresnel=pow(1.-facing,3.);
+ float spec=glints(hall,reflect(-v,normalize(n+.003*(texture2D(dermis,uv*.27).rgb-.5))),.011);
+ float clarity=daylight||panorama?1.:1.-smoothstep(20.,76.,d);
+ float key=panorama?1.24:.55+.8*beam;
+ // Absorption is applied once in the ocean pass below.
+ return base*key
+   +vec3(.76,.95,1.)*spec*(panorama?1.79:.18+.93*clarity)*(1.-.14*haze-.31*scar)
+   +vec3(.037,.095,.112)*(.43+beam)*fresnel;
 }
 void main(){
  if(depthOnly){gl_FragColor=vec4(-world.y/600.,0.,0.,1.);return;}
@@ -105,14 +139,20 @@ void main(){
  float angle=max(dot(normal,sun),0.);
  float caustic=smoothstep(.12,.61,angle)*light.a/(.23+light.a)*(.21+fleck(q*.24)+texture2D(focus,(hall.xz+sun.xz*max(0.,-hall.y))*.064+clock*.00042).r);
  vec3 film=rock*(.18+angle*(.41+.93*beam+.48*caustic));
- if(lid){
-   float edge=exp(-seam*33.)*(.24+.95*grit);
-   film+=vec3(.13,.23,.24)*edge*(.23+beam+glints(hall,reflect(-v,normal)));
- }
+
  if(ocular && !daylight){
    film=iris(p,v,n,hall,d,beam);
-   float shade=length(objectPoint.xy*vec2(.088,.123));
-   film*=1.-.66*smoothstep(.79,1.12,shade);
+   film*=1.-.63*smoothstep(1.17,1.63,length(objectPoint.xy)/6.25);
+ }
+ // At the lid margin, a narrow convex meniscus picks up the lamps.
+ if(panorama && rakingLight && !ocular)
+   film=rock*(.21+1.02*max(0.,dot(n,normalize(vec3(-.73,.51,.35)))));
+ if(lid){
+   vec3 along=cross(dFdx(world)*dFdy(seam)-dFdy(world)*dFdx(seam),n);
+   vec3 wet=normalize(n+normalize(along+vec3(.00001))*(.45-13.*seam));
+   float line=exp(-abs(seam-.018)*69.);
+   float shine=glints(hall,reflect(-v,wet),.06);
+   film+=vec3(.39,.64,.68)*line*(.18+.46*beam+1.5*shine)*(.56+grit);
  }
  if(daylight){
    if(world.y<.5)discard;
@@ -129,7 +169,7 @@ void main(){
  }
  if(panorama){
    float path=rakingLight?max(0.,d-72.):max(0.,d-26.);
-   if(rakingLight && !ocular)film=rock*(.21+1.02*max(0.,dot(n,normalize(vec3(-.73,.51,.35)))));
+
    if(vault)film=rock*vec3(.51,.91,.95)*(.18+1.22*max(0.,dot(n,normalize(vec3(.68,-.41,.61)))));
    if(rakingLight)film=film*vec3(.74,1.,1.02)+vec3(.001,.009,.013);
    vec3 fog=vec3(.002,.059,.079);

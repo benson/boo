@@ -56,6 +56,7 @@ try {
           phase: 0,
           time: time - 1.2,
           tide: undefined,
+          blinkAt: stare < 0 ? time - 1 : stare > 3.8 ? time - (stare - 3.8) * 3.1 : undefined,
         })
         if (VIEW[2]) Object.assign(p, { x: Number(VIEW[2]), s: Number(VIEW[3]) })
         // Let gaze tracking settle before freezing the shot.

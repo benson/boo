@@ -647,9 +647,10 @@ export function poolMaterial(base) {
       float radial=length(local.xy);
       // Scattering through the broken folds softens the far outline.
       float remote=smoothstep(30.,80.,hit);
-      vec2 fold=local.xy+remote*(vec2(3.4*sin(.32*local.y),2.2*sin(.27*local.x))+
+      // Break up the distant outline without distorting the iris.
+      vec2 fold=local.xy+remote*smoothstep(4.,13.,radial)*(vec2(3.4*sin(.32*local.y),2.2*sin(.27*local.x))+
         4.2*(texture2D(focus,local.xy*.024).rg-.5));
-      float head=1.-smoothstep(9.-5.*remote,18.+7.*remote,length(fold*vec2(.85,1.09)));
+      float head=1.-smoothstep(9.-1.5*remote,18.+7.*remote,length(fold*vec2(.85,1.09)));
       // Black cornea retains contrast long after the porous shelf is lost
       // in backscatter. Keep the unfiltered metric hit for gaze and shadows.
       float contrast=max(head,(1.-smoothstep(16.,79.,hit))*(1.-smoothstep(24.,85.,radial)));

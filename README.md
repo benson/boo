@@ -27,7 +27,7 @@ The halls share a kit of procedural PBR surfaces and fittings. Cycles bakes the 
 
 ## The shared ocean
 
-One 24 m eye sits in a folded shelf about 4 km across. Sculpt units are metres and local +Z runs through the pupil. The halls use different origins in the same ocean. The camera, overhead shadow pass and water simulation share the shelf's pose. A turn takes nine minutes and a blink takes 6.6 seconds.
+One 24 m eye sits in a folded shelf about 4 km across. Sculpt units are metres and local +Z runs through the pupil. The halls use different origins in the same ocean. The camera, overhead shadow pass and water simulation share the shelf's pose. A turn takes nine minutes. Idle blinks last 6.6 seconds. At 3.8 of the six stare units, the lids sweep shut and reopen over about four seconds. The pupil dilates and the eye glances aside before refocusing.
 
 The dark shape in the distance is the eye. Staring makes it rise where it is. The pupil follows you, but walking away leaves the socket and the swell behind. Horizontal drift under the halls stays below 0.53 m/s and slows to 8% of patrol speed during the approach. With clear, centred exposure the meter takes 19 seconds to fill in Zone 1, 18.5 in Plant, 18 in Deep End and 17.5 in High Dive. Partial visibility slows the fill. Direct eye contact accelerates it by 6%. When you turn away the meter drains at 0.25 of its six units per second. The mass keeps rising briefly before it sinks.
 
@@ -39,7 +39,7 @@ node art/turnstiles/arrival.mjs
 node art/turnstiles/pack.mjs creature
 ```
 
-The eye and lid use the same tessellation at every distance. High and Balanced stream extra relief for the shelf and roots. Low keeps the lighter mesh. See the [timed approach and walk-away strip](art/previews/creature-tune/). Set `TIDE=1` for `node tools/playthrough.mjs 2` to measure a sustained look between lane ropes and then strafe along a rope during a separate pass. Run `node tools/creature-distance.mjs 2` for fixed meter values. Set `WORLD_LOCK=1` for `node tools/playthrough.mjs` to check the yaw reprojection of the iris, distant shelf, caustics, shafts and a peeker.
+The eye and lid use the same tessellation at every distance. High and Balanced stream extra relief for the shelf and roots. Low keeps the lighter mesh. See the [timed approach, blink and walk-away strips](art/previews/eye-read/). Set `TIDE=1` for `node tools/playthrough.mjs 2` to measure a sustained look between lane ropes and then strafe along a rope during a separate pass. Run `node tools/creature-distance.mjs 2` for fixed meter values. Set `WORLD_LOCK=1` for `node tools/playthrough.mjs` to check the yaw reprojection of the iris, distant shelf, caustics, shafts and a peeker.
 
 ## Streaming
 
