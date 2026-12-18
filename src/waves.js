@@ -94,6 +94,8 @@ export class Basin {
     this.inputs[k + 3] = kick
   }
   displace(p) {
+    // A replay or spectator camera can be metres from the actual hull.
+    this.swimmer = p.swimming ? p : null
     const volume = this.volumes
     volume.copyWithin(4, 0, 4)
     const immersed = p.swimming || p.escape ? Math.min(1, Math.max(0, -p.y / 1.35)) : 0
@@ -119,6 +121,7 @@ export class Basin {
   rain(tide) {
     let live = 0
     for (const drop of this.drops) {
+      if (drop.resolved) continue
       const t = this.time - drop.time
       if (t > 1.25) continue
       const r = 0.064 + t * drop.spread

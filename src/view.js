@@ -1,3 +1,4 @@
+import { drawFluid } from './particle-view.js'
 import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, field } from './surface.js'
 import { sediment } from './sediment.js'
@@ -219,7 +220,7 @@ export function draw(p, room) {
   time.value = p.time + p.death
   const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
-  surface(renderer, sea, quality)
+  surface(renderer, sea, quality, p)
   if (water.geometry.userData.grid !== quality.grid) {
     water.geometry.dispose()
     water.geometry = new T.PlaneGeometry(18, 110, quality.grid, quality.grid * 2)
@@ -285,6 +286,7 @@ export function draw(p, room) {
   camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
   if (!dry && !deep && !sub && immersion > 0) drawBreach(renderer, camera)
+  if (!dry && !deep && !sub && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
   if (!dry && !deep && sub < 1) spray(renderer, camera, hdr, sea)
   camera.layers.disable(1)
   scene.background = skyColor

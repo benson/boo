@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { zones } from './zones.mjs'
 import { swell } from './deep.mjs'
 import { living } from './living.mjs'
 import { ropeRise } from './rope-rise.mjs'
@@ -23,7 +24,10 @@ const server = await createServer({
       name: 'route-probe',
       transform(code, id) {
         if (
-          (process.env.WORLD_LOCK || process.env.CONTRAST || process.env.LIVING) &&
+          (process.env.ZONES ||
+            process.env.WORLD_LOCK ||
+            process.env.CONTRAST ||
+            process.env.LIVING) &&
           id.endsWith('/src/view.js')
         )
           return code + '\nwindow.probe={T,hdr,water};'
@@ -34,6 +38,8 @@ const server = await createServer({
           return code + '\nwindow.animal=()=>({body,hit,shadow,origins,source:waterSource});'
         if (process.env.TURNS === '1' && id.endsWith('/src/view.js'))
           return code + '\nwindow.lightProbe={hdr,water,decode:T.DataUtils.fromHalfFloat};'
+        if (process.env.ZONES && id.endsWith('/src/particle-view.js'))
+          return code + '\nwindow.particleProbe={fluid,backdrop};'
         if (id.endsWith('/src/main.js'))
           return (
             // Keep the real title, loader, checkpoints and transitions. The probe
@@ -44,11 +50,12 @@ const server = await createServer({
             ) +
             `
       import {field} from './surface.js'
+      import {mpmReady} from './mpm.js'
       import {DataUtils,DataTexture,FloatType,RGBAFormat} from 'three'
       import {camera} from './view.js'
       import {advancePatrol} from './game.js'
       import {grip} from './swimming.js'
-      window.check={field,DataUtils,DataTexture,FloatType,RGBAFormat,grip,camera,advancePatrol,
+      window.check={mpmReady,field,DataUtils,DataTexture,FloatType,RGBAFormat,grip,camera,advancePatrol,
         energy(){
           const rt=field.heights.value.renderTarget
           const pixels=new Uint16Array(4*rt.width*rt.height)
@@ -68,6 +75,7 @@ const server = await createServer({
           renderer.readRenderTargetPixels(rt,0,Math.floor(s*rt.height/room.length),rt.width,1,row,0,attachment)
           return Array.from({length:rt.width/2},(_,i)=>DataUtils.fromHalfFloat(row[i*4+channel]))
         },
+        tune(tier){resize(false,true,tiers[tier])},
         waterStep(){p.time+=1/60; solve(p,room.blocks,room.n,room.length,()=>0)},
         start(target){pending={target};return capture(true)},
         capture, advance, simulate, render, renderer, stare, atExit, crest,
@@ -101,9 +109,13 @@ try {
       (tier) => localStorage.setItem('boo.quality', tier),
       process.env.QUALITY,
     )
+  if (process.env.NO_GPU || process.env.BASELINE)
+    await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('console', (m) => {
+    if (process.env.ZONES && m.type() === 'warning' && /Particle|WebGPU|INVALID/.test(m.text()))
+      console.log(m.text().slice(0, 600))
     if (m.type() === 'warning' && m.text().includes('INVALID')) errors.push(m.text())
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
@@ -124,6 +136,7 @@ try {
     ]),
   )
   const reviews = {
+    ZONES: zones,
     DEEP: swell,
     LIVING: living,
     ROPE_RISE: ropeRise,
@@ -140,6 +153,16 @@ try {
   }
   const review = reviews[Object.keys(reviews).find((key) => process.env[key] === '1')]
   const rooms = process.argv.slice(2).map(Number)
+  // PROFILE=tiers runs the same breach at all three settings plus a
+  // paced non-blocking pass to measure exchange latency in game ticks.
+  const profiles =
+    review === zones && process.env.PROFILE === 'tiers' ? ['high', 'balanced', 'low', 'live'] : []
+  if (profiles.length) rooms.push(2, 2, 2, 2)
+  const scenes =
+    review === zones && !rooms.length && !process.env.STUDY_MODE
+      ? ['fall', 'wall', 'rope', 'breach']
+      : []
+  if (scenes.length) rooms.push(1, 1, 2, 2)
   if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
   if (review === rescue && !rooms.length) rooms.push(1, 2, 9)
@@ -185,10 +208,17 @@ try {
     await shot('01-respawn')
   }
   for (const n of rooms.length ? rooms : Array.from({ length: 13 }, (_, i) => i + 1)) {
+    const preset = profiles.shift()
+    if (preset)
+      await page.evaluate((t) => window.check.tune(t), preset === 'live' ? 'high' : preset)
     if (rooms.length) await page.evaluate((n) => window.check.start(n), n)
     const { shots, ...report } = await page.evaluate(review ?? run, {
       n,
-      mode: process.env.STUDY_MODE,
+      mode: preset ? 'breach' : (scenes.shift() ?? process.env.STUDY_MODE),
+      baseline: !!process.env.BASELINE,
+      profile: preset === 'live' ? 'live' : process.env.PROFILE,
+      fallback: !!process.env.NO_GPU,
+      seam: !!process.env.SEAM,
       stride: Number(process.env.STRIDE || 2),
     })
     for (const [name, data] of Object.entries(shots))
@@ -196,7 +226,14 @@ try {
         out + '/' + String(n).padStart(2, '0') + '-' + name + (review ? '.webp' : '.png'),
         Buffer.from(data.split(',')[1], 'base64'),
       )
-    console.log(n, JSON.stringify(report))
+    console.log(preset ?? n, JSON.stringify(report))
+    if (
+      review === zones &&
+      preset !== 'live' &&
+      (preset || process.env.PROFILE === '1') &&
+      !(report.fps >= 60)
+    )
+      throw Error('Below 60 fps on ' + (preset ?? process.env.QUALITY))
     if (report.gaps?.some((g) => g < 0.45)) throw Error('Insufficient horizontal margin')
     if (!rooms.length && !report.error) {
       if (n === 1) {
@@ -277,7 +314,7 @@ async function run({ n, stride }) {
     shots[name] = renderer.domElement.toDataURL()
     ;[p.pitch, p.yaw] = old
   }
-  const step = (run = false, slow = false) => {
+  const step = async (run = false, slow = false) => {
     const was = p.grounded
     const takeoff =
       p.buffer > 0 && was
@@ -317,6 +354,7 @@ async function run({ n, stride }) {
     if (++steps % stride === 0) {
       const t = performance.now()
       const rate = render()
+      if (p.sea?.zones?.busy) await p.sea.zones.pending
       if (!p.ride) stare(p, rate, stride / 120, n)
       peak = Math.max(peak, p.stare)
       // Synchronize the GPU periodically even in views with no gaze readback.
@@ -327,49 +365,50 @@ async function run({ n, stride }) {
     if (p.death || p.time > (n === 2 ? 120 : 95))
       throw Error('blocked at ' + [p.x, p.s, p.y, p.time, p.stare])
   }
-  const walk = (x, s, slow = false) => {
+  const walk = async (x, s, slow = false) => {
     while (Math.hypot(x - p.x, s - p.s) > 0.04) {
       p.yaw = -Math.atan2(x - p.x, s - p.s)
-      step(true, slow)
+      await step(true, slow)
     }
   }
-  const jump = (x, s) => {
+  const jump = async (x, s) => {
     if (!p.grounded) throw Error('missing support at ' + p.s)
     p.buffer = 0.1
-    walk(x, s)
-    while (!p.grounded) step()
+    await walk(x, s)
+    while (!p.grounded) await step()
   }
-  const go = (s, x = 0, leap = false, slow = false) => {
+  const go = async (s, x = 0, leap = false, slow = false) => {
     if (leap) {
-      while (!p.grounded) step()
+      while (!p.grounded) await step()
       p.buffer = 0.1
     }
     // Do not spend the waypoint tolerance on the exit trigger.
     while (p.s < s - (s >= length ? 0 : 0.001)) {
       if (!p.ride) p.yaw = -Math.atan2(x - p.x, Math.max(0.35, s - p.s))
-      step(true, slow)
+      await step(true, slow)
     }
   }
   const path = (...types) => blocks.filter((b) => types.includes(b.type))
   try {
     p.pitch = n === 12 ? -0.48 : n === 8 ? -0.32 : n === 13 ? 0 : -0.19
-    step()
+    await step()
     if (n === 1) {
-      go(3)
+      await go(3)
       take('gate')
-      for (const [i, x] of [0.3, 1.4, 0.4, -0.9, -1.5, -0.2].entries()) go(6.95 + i * 3.65, x, true)
-      go(length + 2, 0, true)
+      for (const [i, x] of [0.3, 1.4, 0.4, -0.9, -1.5, -0.2].entries())
+        await go(6.95 + i * 3.65, x, true)
+      await go(length + 2, 0, true)
     }
     if (n === 2) {
-      go(3.8, -0.36)
+      await go(3.8, -0.36)
       take('lanes')
       for (let i = 0; i < 10; i++) {
         const x = i % 2 ? 0.36 : -0.36
-        go(9.37 + 10 * i, x)
+        await go(9.37 + 10 * i, x)
         if (i === 2) take('crossing', -0.93, 0)
-        go(13.65 + 10 * i, i === 9 ? 0 : -x, true)
+        await go(13.65 + 10 * i, i === 9 ? 0 : -x, true)
         if (i === 2) {
-          while (!p.grounded) step()
+          while (!p.grounded) await step()
           p.pitch = -1.03
           p.yaw = -0.69
           const start = p.time
@@ -379,21 +418,21 @@ async function run({ n, stride }) {
             [5.25, 'rising'],
           ]) {
             while (p.stare < value) {
-              step()
+              await step()
               if (p.time - start > 26) throw Error('Gaze did not build at ' + p.stare)
             }
             take(label)
           }
           p.pitch = 0
-          while (p.stare > 0) step()
+          while (p.stare > 0) await step()
           p.pitch = -0.19
         }
       }
-      go(length + 2)
+      await go(length + 2)
     }
     if (n === 3) {
-      go(2.9)
-      for (let i = 0; i < 4; i++) go(6.5 + i * 3.6, 0, true)
+      await go(2.9)
+      for (let i = 0; i < 4; i++) await go(6.5 + i * 3.6, 0, true)
       take('floats', -0.48)
       for (const [s, x] of [
         [23.05, 0],
@@ -403,111 +442,111 @@ async function run({ n, stride }) {
         [39.91, -0.98],
         [44.21, 0],
       ]) {
-        go(s, x, true)
+        await go(s, x, true)
         if (s === 23.05) take('toys', -0.71, 0)
       }
-      go(length + 2, 0, true)
+      await go(length + 2, 0, true)
     }
     if (n === 4) {
-      go(5.2)
+      await go(5.2)
       take('climb', 0)
-      go(9.2, 0.65, true)
-      go(13.2, 0, true)
-      go(17, 0, true)
-      go(49)
+      await go(9.2, 0.65, true)
+      await go(13.2, 0, true)
+      await go(17, 0, true)
+      await go(49)
       take('tunnel')
-      go(60)
+      await go(60)
       take('glass')
-      go(length)
+      await go(length)
     }
     if (n === 5) {
-      walk(0, 4.6)
+      await walk(0, 4.6)
       take('gallery')
       const xs = [0, 0.91, -0.38, -0.92]
       for (let i = 0; i < 4; i++) {
-        walk(xs[i], 7.1 + 8 * i, true)
+        await walk(xs[i], 7.1 + 8 * i, true)
         if (i < 3) {
-          jump(xs[i], 10 + 8 * i)
-          jump(xs[i + 1], 13.7 + 8 * i)
+          await jump(xs[i], 10 + 8 * i)
+          await jump(xs[i + 1], 13.7 + 8 * i)
         }
       }
-      jump(0, 35.1)
+      await jump(0, 35.1)
     }
     if (n === 6) {
-      walk(0, 3.6)
+      await walk(0, 3.6)
       take('pumps')
       for (const b of path('pad')) {
-        while (!(b.x < 0 && b.s < b.s0 - 2.3 && b.x > -1.42)) step()
-        jump(0, b.s0 - 3.1)
-        while (b.s < b.s0) step()
+        while (!(b.x < 0 && b.s < b.s0 - 2.3 && b.x > -1.42)) await step()
+        await jump(0, b.s0 - 3.1)
+        while (b.s < b.s0) await step()
         if (b.s0 === 9) take('wake', -0.75, -0.25)
-        while (b.s < b.s0 + 2.95) step()
-        jump(0, b.s0 + 5.33)
+        while (b.s < b.s0 + 2.95) await step()
+        await jump(0, b.s0 + 5.33)
       }
     }
     if (n === 7) {
-      walk(0, 3.65)
+      await walk(0, 3.65)
       take('lockers')
       for (const b of path('bench', 'bank', 'partition')) {
-        jump(b.x + (b.type === 'bank' ? 0.22 : 0), b.s)
-        if (b.type === 'bank') for (let i = 0; i < 30; i++) step()
+        await jump(b.x + (b.type === 'bank' ? 0.22 : 0), b.s)
+        if (b.type === 'bank') for (let i = 0; i < 30; i++) await step()
       }
-      jump(0, 36.6)
+      await jump(0, 36.6)
     }
     if (n === 8) {
       take('shaft')
       for (const b of path('ledge')) {
-        jump(b.x, b.s)
+        await jump(b.x, b.s)
         if (b.s > 26 && b.x > 7) take('oculus', -0.18, 0.74)
         if (b.s > 28 && b.x > 3) take('arms', -0.04, 0.78)
       }
-      jump(0, 2.6)
-      walk(0, -1.2)
+      await jump(0, 2.6)
+      await walk(0, -1.2)
     }
     if (n >= 9 && n <= 11) {
-      walk(0, 3.6)
+      await walk(0, 3.6)
       take('path')
       for (const b of path('marker', 'wash', 'refuge', 'shadow')) {
         if (b.type === 'wash')
-          while (crest(p.time + 1.16, b.s) > 0.1 || crest(p.time + 1.5, b.s) > 0.16) step()
-        jump(b.x, b.s)
-        if (b.type === 'wash') walk(b.x, b.s + 0.34)
+          while (crest(p.time + 1.16, b.s) > 0.1 || crest(p.time + 1.5, b.s) > 0.16) await step()
+        await jump(b.x, b.s)
+        if (b.type === 'wash') await walk(b.x, b.s + 0.34)
         if (b.s >= 19 && b.s < 22) {
           take('middle', -0.38, 0)
           if (n === 9) take('mirror', 1.34, 0)
         }
       }
-      jump(0, length - 3.65)
+      await jump(0, length - 3.65)
     }
     if (n === 12) {
-      walk(0, 3.6)
+      await walk(0, 3.6)
       take('dive')
       for (const [i, b] of path('board').entries()) {
-        jump(b.x, b.s - 1.1)
-        walk(b.x, b.s + 1.3)
+        await jump(b.x, b.s - 1.1)
+        await walk(b.x, b.s + 1.3)
         if (i === 0) take('overlook', -1.06, -0.26)
         if (i === 2) take('below', -1.3, -0.47)
         if (i === 1 || i === 3) {
           if (i === 1) take('ladder', -0.9)
-          while (!p.ladder) step(true)
-          while (p.ladder) step()
-          walk(b.x, b.s + 3.35)
+          while (!p.ladder) await step(true)
+          while (p.ladder) await step()
+          await walk(b.x, b.s + 3.35)
         }
       }
-      jump(0, length - 3.65)
+      await jump(0, length - 3.65)
     }
     if (n === 13) {
       take('bench')
-      walk(0, 7)
-      while (p.door < 0.64) step()
+      await walk(0, 7)
+      while (p.door < 0.64) await step()
       take('threshold')
-      walk(0, 8.06)
-      while (p.door < 10.8) step()
+      await walk(0, 8.06)
+      while (p.door < 10.8) await step()
       if (p.fade) throw Error('The ocean reveal ended early')
       take('ocean', -0.1)
-      while (!atExit(p, n, length)) step()
+      while (!atExit(p, n, length)) await step()
     }
-    if (n >= 5 && n <= 12 && n !== 8) walk(0, length + 2.1)
+    if (n >= 5 && n <= 12 && n !== 8) await walk(0, length + 2.1)
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
     const error = gl.getError()
     if (!atExit(p, n, length) || error)

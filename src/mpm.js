@@ -1,0 +1,429 @@
+import { speed } from './waves.js'
+import { grip } from './swimming.js'
+import * as T from 'three'
+import { budgets, side, area, patch, deposit, rasterSolid } from './coupling.js'
+
+let api, engine
+async function init() {
+  if (!globalThis.navigator?.gpu) return false
+  const { default: source } = await import('./particles.wgsl?raw')
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
+  if (!adapter || adapter.info?.isFallbackAdapter) return false
+  const device = await adapter.requestDevice()
+  const module = device.createShaderModule({ code: source })
+  const info = await module.getCompilationInfo()
+  const errors = info.messages.filter((m) => m.type === 'error')
+  if (errors.length) throw Error(errors.map((m) => m.lineNum + ': ' + m.message).join('\n'))
+  const bind = device.createBindGroupLayout({
+    entries: ['uniform', 'storage', 'storage', 'read-only-storage', 'storage', 'storage'].map(
+      (type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } }),
+    ),
+  })
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [bind] })
+  const pipelines = await Promise.all(
+    ['seed', 'scatter', 'integrate', 'gather', 'pack'].map((entryPoint) =>
+      device.createComputePipelineAsync({ layout, compute: { module, entryPoint } }),
+    ),
+  )
+  device.lost.then(() => {
+    api = null
+    if (engine) engine.visible = false
+  })
+  device.onuncapturederror = (e) => {
+    api = null
+    if (engine) engine.visible = false
+    console.warn(e.error.message)
+  }
+  api = { device, bind, pipelines }
+  return true
+}
+export const mpmReady = init().catch((e) => {
+  console.warn('Particle path unavailable', e.message)
+  return false
+})
+
+// Read only occupied patches, never the room or colour buffers. Each
+// wet column has its free surface, velocities and moving hide tangent.
+const camera = new T.Camera(),
+  boundary = new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false })
+const u = {
+  mask: {},
+  height: {},
+  velocity: {},
+  bed: {},
+  domain: {},
+  origins: { value: Array.from({ length: 4 }, () => new T.Vector4()) },
+  dx: {},
+}
+const sample = new T.Mesh(
+  new T.PlaneGeometry(2, 2),
+  new T.ShaderMaterial({
+    uniforms: u,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader: `
+ uniform sampler2D height,velocity,bed,mask;
+ uniform vec4 origins[4];
+ uniform vec3 domain;
+ uniform float dx;
+ void main(){
+  ivec2 p=ivec2(gl_FragCoord.xy);
+  vec3 o=origins[p.y/96].xyz;
+  vec2 uv=(o.xz+vec2(p.x,p.y%48)*dx-vec2(domain.x,0.))/domain.yz;
+  // Sample the incident flux over a kernel spanning the MLS grid
+  // support. A single fine pixel may be a noisy impact derivative.
+  vec2 h=vec2(0.);
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)
+    h+=texture2D(height,uv+vec2(i,j)*dx*.65/domain.yz).rg/9.;
+  if(p.y%96<48){
+   // A patch can straddle a wall. Clamped edge texels and ghost
+   // cells must never supply new mass outside the wet domain.
+   bool dry=any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(1.)))||texture2D(mask,uv).r>.999;
+   gl_FragColor=vec4(h.x-o.y,texture2D(velocity,uv).xy,dry?-100.:clamp(h.y,-6.,6.));return;
+  }
+  vec2 a=texture2D(bed,uv).ba,X=vec2(dx/domain.y,0.),S=vec2(0.,dx/domain.z);
+  vec2 grad=vec2(texture2D(bed,uv+X).b-texture2D(bed,uv-X).b,
+                 texture2D(bed,uv+S).b-texture2D(bed,uv-S).b)/(.2e1*dx);
+  gl_FragColor=vec4(a.x-o.y,clamp(a.y,-5.,5.),grad);
+ }`,
+  }),
+)
+sample.frustumCulled = false
+
+function populate(data, origins, sea, p, dx, raw) {
+  const { left, right, length, round } = sea.d
+  for (let z = 0; z < origins.length; z++) {
+    const o = origins[z]
+    for (let i = 0; i < area; i++) {
+      const a = (z * area + i) * 16,
+        b = (z * area * 2 + i) * 4
+      for (let k = 0; k < 4; k++) {
+        data[a + k] = raw[b + k]
+        data[a + 4 + k] = raw[b + area * 4 + k]
+      }
+      data.fill(0, a + 8, a + 16)
+      data[a + 8] = 100
+    }
+    const box = (...args) => rasterSolid(data, z, o, dx, ...args)
+    for (const b of sea.access?.masonry ?? []) box(b.x, b.s, b.w, b.l, -0.56, 12)
+    if (round)
+      for (let i = 0; i < 20; i++) {
+        const a = (i * Math.PI) / 10
+        box(15 * Math.cos(a), 16 + 15 * Math.sin(a), 0.46, 5, -0.56, 12, 0, 0, 0, a)
+      }
+    else {
+      for (const x of [left, right]) box(x, length / 2, 0.3, length, -0.56, 12)
+      for (const s of [0, length]) box(0, s, right - left, 0.3, -0.56, 12)
+    }
+    for (const b of sea.edges ?? [])
+      box(b.x, b.s, b.w, b.l, b.y - 0.36, b.y, b.rig?.vx, b.rig?.vz, b.rig?.vs, b.angle)
+    for (const l of sea.access?.ladders ?? []) {
+      const g = grip(l)
+      for (const t of [-0.32, 0.32])
+        box(
+          g.x - l.ds * t,
+          g.s + l.dx * t,
+          0.072,
+          0.072,
+          -0.53,
+          g.y + 0.55,
+          l.b.rig?.vx,
+          0,
+          l.b.rig?.vs,
+        )
+    }
+    for (const b of sea.cables ?? []) {
+      if (Math.abs(b.x - o.cx) > 3.5 || Math.abs(b.s - o.cs) > 8) continue
+      for (const f of b.floats)
+        box(f.x, f.s, 0.2, 0.17, f.y - 0.17, f.y + 0.17, f.vx, f.vy, 0, 0, 0.063)
+    }
+    if (p.swimming) box(p.x, p.s, 0.45, 0.38, p.y, p.y + 1.55, p.vx, p.vy, p.vs, 0, 0.188)
+  }
+}
+
+// Use the existing peak detector, moving volumes and measured skin
+// velocities. A zone stays fixed until its final parcel has returned.
+function locate(m, sea, p) {
+  const { dx, zones } = m.config
+  const proposals = []
+  const propose = (x, s, energy) => {
+    const d = Math.hypot(x - p.x, s - p.s)
+    if (d < 13 && energy > 0.6 + 0.105 * d)
+      proposals.push({ x, s, d, score: energy / (1 + 0.34 * d) })
+  }
+  if (p.swimming) propose(p.x, p.s, 10)
+  for (const frame of sea.frames)
+    for (let i = 0; i < frame.inputs.length; i += 4) {
+      const a = frame.inputs
+      if (Math.abs(a[i + 3]) > 1) propose(a[i], a[i + 1], 2 * Math.abs(a[i + 3]))
+    }
+  for (const b of sea.cables ?? [])
+    if (Math.abs(b.x - p.x) < 3 && Math.abs(b.s - p.s) < 6) {
+      for (const f of b.floats)
+        if (Math.abs(f.vy) > 0.42 && Math.abs(f.s - p.s) < 1)
+          propose(f.x, f.s + T.MathUtils.clamp(p.vs * 0.21, -0.8, 0.8), 3 + Math.abs(f.vy))
+    }
+  for (const e of sea.bursts) propose(e.x, e.s, e.strength)
+  const { nx, ns, h, bed, v } = sea
+  const X = (p.x - sea.d.left) / sea.dx,
+    S = p.s / sea.ds
+  for (let j = Math.max(1, Math.floor(S - 12 / sea.ds)); j < Math.min(ns - 1, S + 12 / sea.ds); j++)
+    for (
+      let i = Math.max(1, Math.floor(X - 12 / sea.dx));
+      i < Math.min(nx - 1, X + 12 / sea.dx);
+      i++
+    ) {
+      const k = j * nx + i
+      const slope =
+        Math.hypot((h[k + 1] - h[k - 1]) / sea.dx, (h[k + nx] - h[k - nx]) / sea.ds) * 0.5
+      const breach = bed[k] > h[k] - 0.16 && bed[k] > -0.5
+      if (
+        v[k] > 1.1 ||
+        (slope > 0.55 && (Math.abs(v[k]) > 0.23 || Math.hypot(sea.u[k], sea.w[k]) > 0.42)) ||
+        breach
+      )
+        propose(
+          sea.d.left + (i + 0.5) * sea.dx,
+          (j + 0.5) * sea.ds,
+          breach ? 4 : Math.min(3, v[k] + slope),
+        )
+    }
+  proposals.sort((a, b) => b.score - a.score)
+  for (const o of m.origins) o.feed = false
+  let assigned = 0
+  for (const hit of proposals) {
+    let { x, s } = hit
+    x = T.MathUtils.clamp(x, sea.d.left + 0.85, sea.d.right - 0.85)
+    s = T.MathUtils.clamp(s, 0.85, sea.d.length - 0.85)
+    if (sea.d.round) {
+      const ratio = Math.min(1, 14.15 / Math.hypot(x, s - 16))
+      x *= ratio
+      s = 16 + (s - 16) * ratio
+    }
+    const slot = m.origins.find(
+      (o) => Math.max(Math.abs(o.cx - x), Math.abs(o.cs - s)) < side * dx * 0.78,
+    )
+    if (slot) {
+      if (!slot.feed) assigned++
+      slot.feed = true
+      continue
+    }
+    // Keep one patch available at the feet for abrupt plunge events.
+    if (hit.d > 3 && assigned >= zones - 1 && zones > 1) continue
+    const free = m.origins.findIndex((o) => !o.feed && !o.count)
+    if (free < 0 && m.origins.length >= zones) continue
+    assigned++
+    m.origins[free < 0 ? m.origins.length : free] = {
+      cx: x,
+      cs: s,
+      x: x - 23.5 * dx,
+      s: s - 23.5 * dx,
+      y: sea.sample(x, s) - dx * 16,
+      feed: true,
+      count: 0,
+    }
+  }
+}
+function allocate(config, sea) {
+  const { device, bind } = api,
+    { slots, zones } = config
+  const { STORAGE, UNIFORM, COPY_DST, COPY_SRC, MAP_READ } = GPUBufferUsage
+  const make = (size, usage = STORAGE) => device.createBuffer({ size, usage })
+  const ledger = zones * area * 16,
+    draw = slots * zones * 8
+  const buffers = [
+    make(96, UNIFORM | COPY_DST),
+    make(slots * zones * 96),
+    make(side * area * zones * 16, STORAGE | COPY_DST),
+    make(area * zones * 64, STORAGE | COPY_DST),
+    make(ledger, STORAGE | COPY_SRC | COPY_DST),
+    make(draw, STORAGE | COPY_SRC),
+  ]
+  const staging = make(ledger + draw, MAP_READ | COPY_DST)
+  const group = device.createBindGroup({
+    layout: bind,
+    entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+  })
+  const packet = new Float32Array(4 * patch * patch * zones)
+  const tex = new T.DataTexture(packet, patch, patch * zones, T.RGBAFormat, T.FloatType)
+  return {
+    config,
+    sea,
+    group,
+    buffers,
+    staging,
+    packet,
+    tex,
+    origins: [],
+    tick: 0,
+    active: 0,
+    data: new Float32Array(zones * area * 16),
+    raw: new Float32Array(zones * area * 8),
+    points: new Uint16Array(slots * zones * 4),
+    controls: new Float32Array(24),
+    stats: {
+      submits: 0,
+      ms: 0,
+      max: 0,
+      count: 0,
+      converted: 0,
+      maxAge: 0,
+      lagTicks: 0,
+      received: 0,
+    },
+    dispose() {
+      tex.dispose()
+      for (const b of buffers) b.destroy()
+      staging.destroy()
+    },
+  }
+}
+async function compute(m, grid, steps) {
+  const t = performance.now()
+  const { device, pipelines } = api
+  const { config, origins, controls, group, buffers, staging, stats } = m
+  const n = origins.length,
+    { dx } = config
+  // Copy only the occupied window, with a rotating reserve of birth
+  // slots. Never shrink it while any slot holds live particles.
+  let slots = m.slots || area * 4
+  if (origins.some((o) => o.count > slots * 0.12)) slots = Math.min(config.slots, slots + area * 4)
+  m.slots = slots
+  new Uint32Array(controls.buffer)[20] = config.slots
+  const bytes = area * n * 16,
+    draw = slots * n * 8
+  new Uint32Array(controls.buffer).set([slots, m.tick++])
+  controls.set([dx, 1 / 180], 2)
+  origins.forEach((o, i) => controls.set([o.x, o.y, o.s, +o.feed], 4 + 4 * i))
+  device.queue.writeBuffer(buffers[0], 0, controls)
+  device.queue.writeBuffer(buffers[3], 0, m.data, 0, area * n * 16)
+  const cmd = device.createCommandEncoder()
+  cmd.clearBuffer(buffers[4], 0, bytes)
+  function run(index) {
+    const pass = cmd.beginComputePass()
+    pass.setPipeline(pipelines[index])
+    pass.setBindGroup(0, group)
+    pass.dispatchWorkgroups((n * (index === 2 ? side * area : slots)) / 128)
+    pass.end()
+  }
+  run(0)
+  for (let i = 0; i < steps * 3; i++) {
+    cmd.clearBuffer(buffers[2], 0, n * side * area * 16)
+    run(1)
+    run(2)
+    run(3)
+  }
+  run(4)
+  cmd.copyBufferToBuffer(buffers[4], 0, staging, 0, bytes)
+  cmd.copyBufferToBuffer(buffers[5], 0, staging, bytes, draw)
+  device.queue.submit([cmd.finish()])
+  await staging.mapAsync(GPUMapMode.READ, 0, bytes + draw)
+  const ready = staging.getMappedRange(0, bytes + draw)
+  try {
+    const result = deposit(
+      m.packet,
+      new Int32Array(ready, 0, bytes / 4),
+      origins,
+      config,
+      grid,
+      speed ** 2 / 9.81,
+    )
+    m.points.set(new Uint16Array(ready, bytes, draw / 2))
+    m.drawCount = draw / 8
+    m.renderZones = n
+    m.active -= result.balance
+    let check = 0
+    for (let z = 0; z < n; z++) {
+      let count = 0
+      for (let i = z * slots * 4 + 3; i < (z + 1) * slots * 4; i += 4) if (m.points[i]) count++
+      origins[z].count = count
+      check += count
+    }
+    if (check !== m.active) throw Error('Parcel ledger mismatch ' + check + ' vs ' + m.active)
+    stats.count = m.active
+    stats.converted += result.exchanged
+    stats.max = Math.max(stats.max, m.active)
+    stats.submits++
+    stats.ms += performance.now() - t
+    stats.maxAge = Math.max(stats.maxAge, m.sea.time - m.time)
+    m.available = true
+    m.hasFlux = result.changed
+  } finally {
+    staging.unmap()
+  }
+}
+
+export function receive(sea, uniforms) {
+  uniforms.patchCount.value = 0
+  const m = sea.zones
+  if (!api || !m?.available || m !== engine) return null
+  m.available = false
+  m.stats.received++
+  m.stats.lagTicks += Math.round((sea.time - m.time) * 60)
+  m.tex.needsUpdate = true
+  uniforms.patchCount.value = m.origins.length
+  m.origins.forEach((o, i) => uniforms.patchOrigin.value[i].fromArray(o.cell))
+  m.visible = m.active > 0
+  m.version = m.tick
+  if (!m.active) {
+    m.origins.length = 0
+    m.slots = 0
+  }
+  return m.hasFlux ? m.tex : null
+}
+function markResolved(m, sea) {
+  for (const e of sea.bursts) {
+    if (
+      !m.origins.some(
+        (o) => o.feed && Math.max(Math.abs(e.x - o.cx), Math.abs(e.s - o.cs)) < m.config.dx * 17,
+      )
+    )
+      continue
+    e.resolved = true
+    for (const jet of e.fan) jet.resolved = true
+  }
+}
+export function dispatch(renderer, sea, p, tier, output, bed, grid) {
+  if (!api || !p || p.title || sea.isolated || !bed || sea.exchange) return
+  p = sea.swimmer ?? p
+  const config = budgets[tier.grid > 400 ? 2 : tier.grid > 200 ? 1 : 0]
+  if (engine?.busy) {
+    if (engine.sea === sea) markResolved(engine, sea)
+    return
+  }
+  if (engine?.sea !== sea || (engine.config !== config && !engine.active)) {
+    engine?.dispose()
+    engine = sea.zones = allocate(config, sea)
+  }
+  const m = engine
+  locate(m, sea, p)
+  const n = m.origins.length
+  if (!n) return
+  const { dx } = m.config
+  markResolved(m, sea)
+  m.origins.forEach((o, i) => u.origins.value[i].set(o.x, o.y, o.s, 0))
+  boundary.setSize(side, side * 2 * n)
+  u.mask.value = grid.texture
+  u.height.value = output.texture
+  u.velocity.value = output.textures[1]
+  u.bed.value = bed
+  u.domain.value = new T.Vector3(sea.d.left, sea.d.right - sea.d.left, sea.d.length)
+  u.dx.value = dx
+  renderer.setRenderTarget(boundary)
+  renderer.render(sample, camera)
+  renderer.readRenderTargetPixels(boundary, 0, 0, side, side * 2 * n, m.raw)
+  populate(m.data, m.origins, sea, p, dx, m.raw)
+  const steps = m.active ? Math.max(1, Math.min(3, Math.round((sea.time - m.time) * 60))) : 1
+  m.time = sea.time
+  m.busy = true
+  m.pending = compute(m, grid, steps)
+    .catch((e) => {
+      console.error(e)
+      api = null
+      m.visible = false
+    })
+    .finally(() => {
+      m.busy = false
+    })
+}
