@@ -100,10 +100,11 @@ export function lock() {
     if (!o.isMesh) return
     const m = o.material
     m.fragmentShader = m.fragmentShader.replace(
-      'mix(film*attenuation,water,smoothstep(70.,520.,d))',
-      'vec3(caustic,0.,film.b)',
+      'vec4(film,max(1.,600.-d))',
+      'vec4(caustic,ocular?spec:0.,film.b,max(1.,600.-d))',
     )
-    if (!m.fragmentShader.includes('vec3(caustic,0.,film.b)')) throw Error('Missing hide output')
+    if (!m.fragmentShader.includes('vec4(caustic,ocular?spec:0.,film.b,'))
+      throw Error('Missing hide output')
     m.needsUpdate = true
   })
   const m = water.material
@@ -160,8 +161,101 @@ export function lock() {
     shaftFar: track(a, b, new T.Vector3(4, -4, -31), 1),
     edge: track(a, b, point(w * 0.64, h * 0.52, a.c), 3),
   }
+  // Use actual untonemapped glint, mote and reflected fixture light.
+  // Choose a bright feature with enough clearance for the search on
+  // both views, then apply the same ray reprojection as for the hide.
+  function highlight(a, b, k, radius) {
+    let peak = 0,
+      best
+    // Stay inside the area shared by the two planar captures. The rim
+    // of each reflection transitions to the lower resolution room probe.
+    const r = Math.round(k === 2 ? 0.14 * h : (w * radius) / 1920)
+    const pad = k === 2 ? r : 2 * r
+    for (let y = r; y < h - r; y += 2)
+      for (let x = r; x < w - r; x += 2) {
+        const value = read(a, x, y, k)
+        if (value <= peak || read(a, x, y, 3) !== 0) continue
+        const pos = point(x + 0.5, y + 0.5, a.c)
+        const q = project(pos, b.c)
+        if (
+          Math.hypot(q.x - x, q.y - y) < 100 ||
+          q.x < pad ||
+          q.y < pad ||
+          q.x > w - pad ||
+          q.y > h - pad
+        )
+          continue
+        peak = value
+        best = pos
+      }
+    if (!best) throw Error('No measurable highlight in channel ' + k)
+    // Integrate a small pixel footprint before matching. A subpixel
+    // mote can straddle two raster samples in just one of the views.
+    function filtered(f) {
+      const image = new Uint16Array(f.image.length)
+      const uv = project(best, f.c)
+      const margin = Math.ceil((2 * radius * w) / 1920) + 12
+      // Tent-like separable footprint across the 3 px sampling stride.
+      const kernel = [1, 4, 10, 16, 19, 16, 10, 4, 1]
+      const weight = kernel.reduce((sum, w) => sum + w, 0) ** 2
+      for (let j = -margin; j <= margin; j++)
+        for (let i = -margin; i <= margin; i++) {
+          const x = Math.floor(uv.x) + i,
+            y = Math.floor(uv.y) + j
+          let sum = 0
+          if (x < 4 || y < 4 || x >= w - 4 || y >= h - 4) continue
+          for (let v = -4; v <= 4; v++)
+            for (let u = -4; u <= 4; u++)
+              if (read(f, x + u, y + v, 3) === 0)
+                sum += kernel[u + 4] * kernel[v + 4] * read(f, x + u, y + v, k)
+          image[(y * w + x) * 4 + k] = T.DataUtils.toHalfFloat(sum / weight)
+        }
+      return { c: f.c, image }
+    }
+    return { ...track(filtered(a), filtered(b), best, k, radius), peak }
+  }
+  m.fragmentShader = original.replace(
+    /gl_FragColor=vec4\(mix\(pool,.*;/,
+    'gl_FragColor=vec4(motes,form.g,reflected.g,0.);',
+  )
+  m.needsUpdate = true
+  const lights = frame(0),
+    turned = frame(0.5)
+  report.waterReflection = highlight(lights, turned, 2, 44)
+  report.motes = highlight(lights, turned, 0, 64)
+  // Look down under a light bank. Turn far enough to displace the
+  // central fixture even on Low, which binds just three nearby lamps.
+  Object.assign(p, { stare: 4.4, s: 38.64, x: 1.85, pitch: -1.45 })
+  report.cornea = highlight(frame(0), frame(2.5), 1, 42)
+  if (report.cornea.peak < 0.025)
+    throw Error('No bright corneal reflection: ' + JSON.stringify(report.cornea))
+  p.stare = 0
   m.fragmentShader = original
   m.needsUpdate = true
+  // Freeze one real splash and difference out the room so that the
+  // projected patch contains only the moving sheet and droplet glints.
+  Object.assign(p, { x: 0.4, s: 25, pitch: -0.84 })
+  // Straddle the impact so its two projected footprints have
+  // comparable size, especially for subpixel droplets at low resolution.
+  const aim = -Math.atan2(1.55 - p.x, 27.4 - p.s)
+  const left = aim - 0.24,
+    right = aim + 0.24
+  const still = [frame(left), frame(right)]
+  p.sea.splash(1.55, 27.4, 0.04, 3)
+  p.sea.time += 0.19
+  function flash(f, base) {
+    for (let i = 0; i < f.image.length; i += 4) {
+      f.image[i] = T.DataUtils.toHalfFloat(
+        Math.abs(
+          T.DataUtils.fromHalfFloat(f.image[i + 1]) - T.DataUtils.fromHalfFloat(base.image[i + 1]),
+        ),
+      )
+      f.image[i + 3] = 0
+    }
+    return f
+  }
+  report.spray = highlight(flash(frame(left), still[0]), flash(frame(right), still[1]), 0, 72)
+  p.sea.time += 1.3
   // Freeze a real authored peeker inside its peripheral exposure interval.
   Object.assign(p, { x: 0, s: 6.65, pitch: -0.5 })
   const state = room.encounters,
