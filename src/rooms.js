@@ -137,7 +137,7 @@ export async function enter(n, deaths) {
     hall.add(leaf)
     hall.userData.leaf = leaf
   }
-  mountPanels(hall, n)
+  mountPanels(hall)
   scene.add(hall)
   current = {
     n,

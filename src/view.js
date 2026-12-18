@@ -1,5 +1,6 @@
 import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, breaker } from './surface.js'
+import { transport } from './hide.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
 import * as T from 'three'
@@ -74,7 +75,7 @@ const quad = new T.Mesh(
       frame: { value: hdr.texture },
       submerged,
       waves: uniforms.waveA,
-      toneMappingExposure: { value: 0.9 },
+      toneMappingExposure: { value: 0.55 },
       size,
       white: { value: 0 },
       pressure: { value: 0 },
@@ -90,6 +91,7 @@ const quad = new T.Mesh(
     ${incident}
     uniform vec2 size;
     ${smoothSampling}
+    ${transport}
     void main(){
       vec2 p=gl_FragCoord.xy/size-.5;
       float d=dot(p,p);
@@ -102,7 +104,8 @@ const quad = new T.Mesh(
         vec3 halo=texture2D(frame,uv+vec2(cos(a),sin(a))*(2.+float(i)*1.8)/size).rgb;
         col+=clamp(halo-1.05,0.,4.)*.024;
       }
-      col=ACESFilmicToneMapping(col);
+      // Roll off broad pools of light, retaining detail in the toe.
+      col=ACESFilmicToneMapping(col/(1.+.19*col));
       col*=1.-d*.52;
       // A pair of rising capillary fringes in the outer glass. No overlay
       // at rest, no change to water lighting or to the exposure probe.
@@ -124,7 +127,8 @@ const quad = new T.Mesh(
         vec2 drift=texture2D(waves,uv*.61-vec2(.04,.31)*time).rg-.5;
         float edge=sub*1.65-.32-uv.y+.1*sin(uv.x*8.+time*4.)+.27*drift.x;
         float depth=clamp(edge,0.,1.);
-        vec3 below=smoothLod(submerged,uv+.1*drift,2.+2.*depth).rgb;
+        vec4 hit=smoothLod(submerged,uv+.1*drift,2.+2.*depth);
+        vec3 below=throughWater(hit.rgb,600.-hit.a);
         vec3 dir=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
         float shaft=0.;
         for(int i=0;i<16;i++){

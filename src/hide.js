@@ -1,12 +1,24 @@
 import { incident } from './lighting.js'
 
+// Transmission along a segment wholly in water, in metres. The incident
+// and returning legs use the same extinction, including through glass.
+export const transport = `
+vec3 transmission(float metres){
+  return exp(-max(0.,metres)*vec3(.032,.014,.011));
+}
+vec3 throughWater(vec3 radiance,float metres){
+  return mix(vec3(.001,.012,.025),radiance,transmission(metres));
+}
+`
+
 // Pigment and strata stay in the rest frame. Light, shadows and the
 // reflected rectangles use the displaced world point.
 export const hideShader = `
 ${incident}
+${transport}
 uniform vec3 oceanOrigin,lampX[8],lampY[8];
 uniform vec4 eyeshine[8];
-uniform bool depthOnly,ocular,lid,vault,rakingLight,panorama,daylight;
+uniform bool depthOnly,ocular,lid,vault,daylight;
 uniform float reveal,clock;
 uniform sampler2D dermis,focus;
 varying vec3 world,N,objectPoint,localView;
@@ -26,16 +38,14 @@ float glints(vec3 p,vec3 ray,float roughness){
    vec3 v=ray*t-delta;
    vec2 d=abs(vec2(dot(v,normalize(x)),dot(v,normalize(y))))-vec2(length(x),length(y));
    float edge=length(max(vec2(0.),d));
-   // Subpixel strips through the observation glass need an angular
-   // footprint wide enough to survive the pane's filtered lookup.
-   float spread=.045+(panorama?max(.024,roughness):roughness)*t;
+   float spread=.045+roughness*t;
    float x2=edge*edge/(spread*spread);
    float lobe=exp(-x2)+.085*exp(-.08*x2);
-   sheen+=min(1.6,eyeshine[i].w*.056)*lobe/(1.+(panorama?.00013:.00045)*t*t);
+   sheen+=min(1.6,eyeshine[i].w*.056)*lobe/(1.+.00045*t*t);
  }
  return sheen;
 }
-vec3 iris(vec3 p,vec3 v,vec3 n,vec3 hall,float d,float beam){
+vec3 iris(vec3 p, out float polish, out vec3 polishNormal){
  // Trace the view through the spherical surface onto two recessed
  // layers. Use the undistorted point for scratches and the wet film.
  vec3 ray=refract(-normalize(localView),normalize(p),.89);
@@ -96,15 +106,9 @@ vec3 iris(vec3 p,vec3 v,vec3 n,vec3 hall,float d,float beam){
            *smoothstep(.29,.56,fleck(scratch*.145));
  float haze=smoothstep(.22,.74,fleck(uv*.052));
  base+=vec3(.041,.066,.075)*(.03+.11*haze+.91*scratches+.73*scar);
- float facing=clamp(dot(v,n),0.,1.);
- float fresnel=pow(1.-facing,3.);
- float spec=glints(hall,reflect(-v,normalize(n+.003*(texture2D(dermis,uv*.27).rgb-.5))),.011);
- float clarity=daylight||panorama?1.:1.-smoothstep(20.,76.,d);
- float key=panorama?1.24:.55+.8*beam;
- // Absorption is applied once in the ocean pass below.
- return base*key
-   +vec3(.76,.95,1.)*spec*(panorama?1.79:.18+.93*clarity)*(1.-.14*haze-.31*scar)
-   +vec3(.037,.095,.112)*(.43+beam)*fresnel;
+ polish=(1.-.14*haze-.31*scar);
+ polishNormal=.003*(texture2D(dermis,uv*.27).rgb-.5);
+ return base;
 }
 void main(){
  if(depthOnly){gl_FragColor=vec4(-world.y/600.,0.,0.,1.);return;}
@@ -135,48 +139,38 @@ void main(){
  rock+=vec3(.02,.019,.016)*exp(-85.*abs(split-.037));
  rock=mix(rock,vec3(.43,.46,.34),lichen*.82);
  if(lid)rock*=.49+.46*seam;
- vec3 normal=normalize(n+vec3(relief.r-.5,.0,relief.g-.5)*.68);
+ // Only the material varies across the socket. All submerged parts
+ // use the same incident field, diffuse response and optical path.
+ float polish=0.;
+ vec3 bump=vec3(relief.r-.5,.0,relief.g-.5)*.68;
+ vec3 albedo=rock;
+ if(ocular) albedo=iris(p,polish,bump)*.78;
+ vec3 normal=normalize(n+bump);
  float angle=max(dot(normal,sun),0.);
- float caustic=smoothstep(.12,.61,angle)*light.a/(.23+light.a)*(.21+fleck(q*.24)+texture2D(focus,(hall.xz+sun.xz*max(0.,-hall.y))*.064+clock*.00042).r);
- vec3 film=rock*(.18+angle*(.41+.93*beam+.48*caustic));
-
- if(ocular && !daylight){
-   film=iris(p,v,n,hall,d,beam);
-   film*=1.-.63*smoothstep(1.17,1.63,length(objectPoint.xy)/6.25);
- }
- // At the lid margin, a narrow convex meniscus picks up the lamps.
- if(panorama && rakingLight && !ocular)
-   film=rock*(.21+1.02*max(0.,dot(n,normalize(vec3(-.73,.51,.35)))));
- if(lid){
-   vec3 along=cross(dFdx(world)*dFdy(seam)-dFdy(world)*dFdx(seam),n);
-   vec3 wet=normalize(n+normalize(along+vec3(.00001))*(.45-13.*seam));
-   float line=exp(-abs(seam-.018)*69.);
-   float shine=glints(hall,reflect(-v,wet),.06);
-   film+=vec3(.39,.64,.68)*line*(.18+.46*beam+1.5*shine)*(.56+grit);
- }
+ vec2 footprint=hall.xz+sun.xz*max(0.,-hall.y);
+ float caustic=smoothstep(.12,.61,angle)*light.a/(.23+light.a)*
+    (.52+texture2D(focus,footprint*.064+clock*.00042).r);
+ vec3 reflected=reflect(-v,normal);
  if(daylight){
    if(world.y<.5)discard;
    float key=max(0.,dot(normal,normalize(vec3(.62,.64,.44))));
-   vec3 air=rock*(.75+1.73*key);
-   if(ocular){
-     vec3 reflected=reflect(-v,n);
-     float sky=smoothstep(-.04,.06,reflected.y);
-     air=iris(p,v,n,hall,d,.82)+vec3(.76,.89,.93)*(.018+.12*sky);
-   }
+   vec3 air=albedo*(.75+1.73*key);
+   air+=polish*vec3(.76,.89,.93)*(.018+.12*smoothstep(-.04,.06,reflected.y));
    air+=vec3(.29,.42,.45)*exp(-abs(world.y-.5)*.37);
    gl_FragColor=vec4(mix(air,vec3(1.48,1.58,1.5),smoothstep(32.,405.,d)),1.);
    return;
  }
- if(panorama){
-   float path=rakingLight?max(0.,d-72.):max(0.,d-26.);
-
-   if(vault)film=rock*vec3(.51,.91,.95)*(.18+1.22*max(0.,dot(n,normalize(vec3(.68,-.41,.61)))));
-   if(rakingLight)film=film*vec3(.74,1.,1.02)+vec3(.001,.009,.013);
-   vec3 fog=vec3(.002,.059,.079);
-   gl_FragColor=vec4(mix(film,fog,1.-exp(-path*.009)),2.);
-   return;
+ float spec=0.;
+ if(ocular) spec=polish*glints(hall,reflected,.014);
+ if(lid){
+   vec3 along=cross(dFdx(world)*dFdy(seam)-dFdy(world)*dFdx(seam),n);
+   vec3 wet=normalize(n+normalize(along+vec3(.00001))*(.45-13.*seam));
+   float line=exp(-abs(seam-.018)*69.);
+   spec=glints(hall,reflect(-v,wet),.06)*line*(.56+grit);
  }
- vec3 attenuation=exp(-d*vec3(.045,.022,.018));
- vec3 water=vec3(.002,.023,.047);
- gl_FragColor=vec4(mix(film*attenuation,water,smoothstep(70.,520.,d)),max(1.,600.-d));
+ vec3 irradiance=transmission(-hall.y);
+ float diffuse=.14+.26*beam+angle*(.23+.85*beam+.43*caustic);
+ vec3 film=irradiance*(albedo*diffuse+vec3(.6,.74,.77)*spec);
+ // Store outgoing radiance before attenuation back to the surface.
+ gl_FragColor=vec4(film,max(1.,600.-d));
 }`
