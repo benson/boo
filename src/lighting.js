@@ -1,0 +1,307 @@
+import * as T from 'three'
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
+import { field, sampleField } from './surface.js'
+
+RectAreaLightUniformsLib.init()
+const cluster = []
+const layers = 20,
+  stride = 12 // five rows of four slices, three vec4s per instance
+const axis = new T.Vector3()
+const basis = new T.Matrix4()
+const rectTarget = () =>
+  new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
+const flux = rectTarget(),
+  cover = rectTarget()
+const eye = new T.Camera()
+let lamps, blocks, mounts
+const seconds = { value: 0 },
+  movingBank = { value: false }
+export const lighting = {
+  airStep: { value: 1 },
+  volume: { value: flux.texture },
+  bounds: { value: new T.Vector3() },
+  oceanOrigin: { value: new T.Vector3() },
+}
+// The marker comes from the same rectangles that Cycles saw. Store
+// emission per square metre so that changing width conserves power.
+export function decode(data) {
+  const result = []
+  for (let i = 0; i < data.length; i += 13) {
+    const vec = (k) => new T.Vector3().fromArray(data, i + k)
+    const position = vec(0),
+      x = vec(3),
+      y = vec(6),
+      width = 2 * x.length(),
+      height = 2 * y.length()
+    const z = axis.crossVectors(x, y).normalize()
+    result.push({
+      position,
+      width,
+      height,
+      normal: z.clone().negate(),
+      power: data[i + 12],
+      color: new T.Color().fromArray(data, i + 9),
+      quaternion: new T.Quaternion().setFromRotationMatrix(
+        basis.makeBasis(x.normalize(), y.normalize(), z),
+      ),
+    })
+  }
+  return result
+}
+export function fixtures(hall, n, list, trays) {
+  const marker = hall.getObjectByName('room')
+  blocks = list.filter((b) => b.type !== 'towel' && b.type !== 'barrier')
+  lamps = decode(marker.userData.emitters)
+  movingBank.value = n === 11
+  lighting.airStep.value = Math.max(...lamps.map((l) => l.position.y)) / 7
+  const half = [0, 9.8, 8.8, 8.8, 8.8, 8.65, 8.65, 8.65, 15, 9, 10, 4.25, 10, 3.1][n]
+  lighting.bounds.value.set(n === 1 ? -10.8 : -half, 2 * half, marker.userData.length)
+  const out = []
+  mounts = []
+  for (const l of lamps) {
+    const { position: p, normal: d, width, height, power, color } = l
+    // Bind recessed LEDs to the same tray transform as the visible strip.
+    const deck = trays.find(
+      (b) =>
+        Math.abs(p.x - b.x0) < b.w / 2 + 0.1 &&
+        Math.abs(-p.z - b.s0) < b.l / 2 + 0.1 &&
+        Math.abs(p.y - b.top) < 0.45,
+    )
+    const energy = power * (color.g * 0.7 + color.b * 0.3)
+    const right = new T.Vector3(1, 0, 0).applyQuaternion(l.quaternion)
+    const along =
+      right.lengthSq() - right.y * right.y < 0.001
+        ? new T.Vector2(1, 0)
+        : new T.Vector2(right.x, -right.z).normalize()
+    // The slide is enclosed. Its internal strips light the tunnel but
+    // cannot shine down through the fibreglass into the main tank.
+    if (n === 4 && Math.abs(p.x) < 1.55 && p.y < 16 && -p.z > 19) continue
+    if (deck) mounts.push({ deck, position: p, rest: p.clone(), start: out.length })
+    for (let i = 0; i < layers; i++)
+      out.push(p.x, p.y, -p.z, energy, d.x, d.y, -d.z, i, width, height, along.x, along.y)
+  }
+  const buffer = new T.InstancedInterleavedBuffer(new Float32Array(out), stride)
+  const geom = shafts.geometry
+  geom.dispose()
+  geom.setAttribute('source', new T.InterleavedBufferAttribute(buffer, 4, 0))
+  geom.setAttribute('axisSlice', new T.InterleavedBufferAttribute(buffer, 4, 4))
+  geom.setAttribute('panel', new T.InterleavedBufferAttribute(buffer, 4, 8))
+  geom.instanceCount = out.length / stride
+}
+
+const bankShader = `
+float strength(float s,float t){
+  float cycle=mod(t+s/4.5,18.);
+  return 1.-.87*smoothstep(11.9,12.5,cycle)*(1.-smoothstep(15.,16.3,cycle));
+}`
+function batch(options) {
+  const geo = new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1, 1))
+  const m = new T.Mesh(
+    geo,
+    new T.ShaderMaterial({ depthTest: false, depthWrite: false, ...options }),
+  )
+  m.frustumCulled = false
+  return m
+}
+// Orthographic shadow mask of the moving hulls, including annuli and
+// oriented ledges. It is shared by every beam, independent of the eye.
+const mask = batch({
+  uniforms: lighting,
+  vertexShader: `
+ attribute vec4 footprint,pose;
+ uniform vec3 bounds;
+ varying vec3 local;
+ void main(){
+   vec2 p=position.xy*footprint.zw;
+   local=vec3(p,pose.z);
+   vec2 q=footprint.xy+mat2(pose.x,pose.y,-pose.y,pose.x)*p;
+   gl_Position=vec4(2.*(q-vec2(bounds.x,0.))/bounds.yz-1.,0.,1.);
+ }`,
+  fragmentShader: `varying vec3 local;
+ void main(){
+   if(local.z>0.&&(length(local.xy)<.37||length(local.xy)>.99))discard;
+   gl_FragColor=vec4(1.);
+ }`,
+})
+const hulls = new T.InstancedInterleavedBuffer(new Float32Array(128 * 8), 8)
+mask.geometry.setAttribute('footprint', new T.InterleavedBufferAttribute(hulls, 4, 0))
+mask.geometry.setAttribute('pose', new T.InterleavedBufferAttribute(hulls, 4, 4))
+
+// Pack twelve logarithmic depth slices and eight air layers in a 4 x 5 atlas. Splat a
+// refracted footprint into each slice per emitter. R stores downwelling
+// flux, GB the first directional moment, A the focused contribution.
+const shafts = batch({
+  uniforms: {
+    ...field,
+    airStep: lighting.airStep,
+    bounds: lighting.bounds,
+    occluders: { value: cover.texture },
+    movingBank,
+    seconds,
+  },
+  transparent: true,
+  blending: T.CustomBlending,
+  blendSrc: T.OneFactor,
+  blendDst: T.OneFactor,
+  vertexShader: `
+ attribute vec4 source,axisSlice;
+ attribute vec4 panel;
+ uniform vec3 bounds;
+ uniform bool movingBank;
+ uniform float seconds,airStep;
+ varying vec2 tile,local,foot,beam,right;
+ varying float spread,power;
+ ${bankShader}
+ void main(){
+   float layer=axisSlice.w;
+   bool above=layer>=12.;
+   float altitude=max(0.,layer-12.)*airStep;
+   float depth=above?0.:2.*(exp(layer*.45)-1.);
+   vec2 center=vec2(bounds.x+bounds.y*.5,bounds.z*.5);
+   vec2 size=bounds.yz+depth*.83;
+   vec2 direction=axisSlice.xz*mix(.39,.63,step(.5,source.y));
+   float air=max(.1,source.y-altitude);
+   vec2 entry=source.xz+direction*air*1.45;
+   vec2 width=panel.xy;
+   vec2 initial=width*.48+.36+min(1.35,air*.12);
+   // Diffusers at the waterline illuminate a broad fan along the tile.
+   initial+=vec2(.72,.86)*(1.-smoothstep(.3,1.3,air))*step(.65,length(axisSlice.xz));
+   vec2 radius=initial+depth*.065;
+   local=position.xy*4.6;
+   right=panel.zw;
+   mat2 orientation=mat2(right,-right.y,right.x);
+   vec2 q=entry+direction*depth+orientation*(local*radius);
+   foot=entry+orientation*(local*initial);
+   beam=direction;
+   spread=above?-1.:depth;
+   float dim=movingBank?strength(source.z,seconds):1.;
+   power=dim*source.w/(55.+3.*air*air+12.*initial.x*initial.y);
+   if(source.y<1. && length(axisSlice.xz)>.65)power*=1.62;
+   power*=pow(initial.x*initial.y/(radius.x*radius.y),.42);
+   if(above)power*=1.-smoothstep(source.y,source.y+.18,altitude);
+   tile=(q-center)/size+.5;
+   vec2 slot=vec2(mod(layer,4.),floor(layer*.25));
+   gl_Position=vec4((slot+tile)*vec2(.5,.4)-1.,0.,1.);
+ }`,
+  fragmentShader:
+    sampleField +
+    `
+ uniform sampler2D occluders;
+ uniform vec3 bounds;
+ varying vec2 tile,local,foot,beam,right;
+ varying float spread,power;
+ void main(){
+   if(any(lessThan(tile,vec2(0.)))||any(greaterThan(tile,vec2(1.))))discard;
+   if(spread<0.){
+     gl_FragColor=vec4(power*exp(-1.52*dot(local,local)),0.,0.,0.);
+     return;
+   }
+   vec2 uv=(foot-vec2(bounds.x,0.))/bounds.yz;
+   vec2 delta=stepSize/extent.yz;
+   vec2 st=(foot-vec2(extent.x,0.))/extent.yz;
+   // Transform the water normal into this fixture's footprint basis.
+   vec2 normal=(slope(st)*vec2(1.,-1.))*mat2(right,-right.y,right.x);
+   vec2 bent=local-normal*min(1.4,spread*.17);
+   float block=textureLod(occluders,uv,min(4.,log2(1.+spread*.29))).r;
+   float energy=power*exp(-1.52*dot(bent,bent))*(1.-.89*block);
+   float lap=texture2D(heights,st+vec2(delta.x,0.)).r+texture2D(heights,st-vec2(delta.x,0.)).r+
+     texture2D(heights,st+vec2(0.,delta.y)).r+texture2D(heights,st-vec2(0.,delta.y)).r-
+     4.*texture2D(heights,st).r;
+   float focus=clamp(1.-lap*min(11.,1.+spread)*.13/dot(stepSize,stepSize),.18,3.);
+   gl_FragColor=energy*vec4(1.,beam,focus);
+ }`,
+})
+cover.texture.generateMipmaps = true
+cover.texture.minFilter = T.LinearMipmapLinearFilter
+
+export const incident = `
+ uniform sampler2D volume;
+ uniform float airStep;
+ uniform vec3 bounds;
+ vec4 sliceAt(vec2 xz,float i){
+   float depth=i>=12.?0.:2.*(exp(i*.45)-1.);
+   vec2 st=(xz-vec2(bounds.x+bounds.y*.5,bounds.z*.5))/(bounds.yz+depth*.83)+.5;
+   vec2 fade=smoothstep(vec2(0.),vec2(.038),.5-abs(st-.5));
+   vec2 slot=vec2(mod(i,4.),floor(i*.25));
+   vec2 inset=vec2(2.,2.5)/vec2(textureSize(volume,0));
+   return textureLod(volume,(slot+clamp(st,inset,1.-inset))/vec2(4.,5.),0.)*fade.x*fade.y;
+ }
+ vec4 incidentAt(vec3 point){
+   float layer=min(10.999,log(1.+max(0.,-point.y)*.5)/.45);
+   vec2 q=vec2(point.x,-point.z);
+   return mix(sliceAt(q,floor(layer)),sliceAt(q,ceil(layer)),fract(layer));
+ }
+`
+export function illuminate(renderer, scene, camera, tier, time) {
+  const count = tier.shadows > 35 ? 8 : tier.shadows > 20 ? 5 : 3
+  while (cluster.length < count) {
+    const lamp = new T.RectAreaLight()
+    scene.add(lamp)
+    cluster.push(lamp)
+  }
+  while (cluster.length > count) scene.remove(cluster.pop())
+  if (mounts.length) {
+    const data = shafts.geometry.attributes.source.data
+    for (const { deck: b, position: p, rest: r, start } of mounts) {
+      p.set(
+        r.x + b.x - b.x0,
+        r.y + b.y - b.top + b.roll * (r.x - b.x0) + b.tilt * (r.z + b.s0),
+        r.z + b.s0 - b.s,
+      )
+      for (let i = start; i < start + layers * stride; i += stride) {
+        data.array[i] = p.x
+        data.array[i + 1] = p.y
+        data.array[i + 2] = -p.z
+      }
+    }
+    data.needsUpdate = true
+  }
+  for (const l of lamps) l.distance = l.position.distanceTo(camera.position)
+  lamps.sort((a, b) => a.distance - b.distance)
+  const limit = lamps[count]?.distance ?? 100
+  cluster.forEach((o, i) => {
+    const l = lamps[i]
+    if (!l) {
+      o.intensity = 0
+      return
+    }
+    o.position.copy(l.position)
+    o.quaternion.copy(l.quaternion)
+    o.color.copy(l.color)
+    o.width = l.width
+    o.height = l.height
+    const phase = (time - l.position.z / 4.5) % 18
+    const dim = movingBank.value
+      ? 1 -
+        0.87 *
+          T.MathUtils.smoothstep(phase, 11.9, 12.5) *
+          (1 - T.MathUtils.smoothstep(phase, 15, 16.3))
+      : 1
+    o.intensity =
+      (0.068 * l.power * dim * T.MathUtils.smoothstep(limit - l.distance, 0, 1.6)) /
+      (l.width * l.height)
+  })
+  const { y: w, z: l } = lighting.bounds.value
+  const res = tier.grid * 0.5,
+    rows = Math.min(Math.floor(renderer.capabilities.maxTextureSize / 5), Math.ceil((res * l) / w))
+  cover.setSize(res * 2, rows * 2)
+  flux.setSize(res * 4, rows * 5)
+  seconds.value = time
+  mask.geometry.instanceCount = blocks.length
+  blocks.forEach((b, i) =>
+    hulls.array.set(
+      [b.x, b.s, b.w, b.l, Math.cos(b.angle || 0), Math.sin(b.angle || 0), +(b.type === 'ring'), 0],
+      i * 8,
+    ),
+  )
+  hulls.needsUpdate = true
+  const color = renderer.getClearColor(new T.Color()),
+    alpha = renderer.getClearAlpha()
+  renderer.setClearColor(0, 0)
+  renderer.setRenderTarget(cover)
+  renderer.render(mask, eye)
+  renderer.setRenderTarget(flux)
+  renderer.render(shafts, eye)
+  renderer.setRenderTarget(null)
+  renderer.setClearColor(color, alpha)
+}

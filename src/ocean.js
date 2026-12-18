@@ -1,3 +1,4 @@
+import { lighting } from './lighting.js'
 import { asset, model } from './assets.js'
 import * as T from 'three'
 import { hideShader } from './hide.js'
@@ -191,6 +192,7 @@ export async function loadCreature(loader, focus, clock, swell) {
         side: T.DoubleSide,
         uniforms: {
           clock,
+          ...lighting,
           blink,
           lid: { value: name === 'Fold' },
           bend,
@@ -403,6 +405,7 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   eye.copy(camera)
   eye.far = 2400
   eye.near = 0.25
+  lighting.oceanOrigin.value.set(origins[room][0], 0, origins[room][1])
   eye.position.x += origins[room][0]
   eye.position.z += origins[room][1]
   eye.updateProjectionMatrix()

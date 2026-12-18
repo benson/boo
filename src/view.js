@@ -1,3 +1,4 @@
+import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, breaker } from './surface.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
@@ -14,10 +15,7 @@ export const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(74, 1, 0.035, 350)
 scene.background = new T.Color(0x092839)
 scene.fog = new T.FogExp2(0xf4ebd0, 0.027)
-const sun = new T.DirectionalLight(0xfff1d1, 0.29)
-sun.position.set(4, 9, -3)
-const sky = new T.HemisphereLight(0xfff9ec, 0x8adad6, 0.48)
-scene.add(sun, sky)
+
 const time = { value: 0 }
 const spray = installSpray()
 const titleSurface = new Basin(1, 32)
@@ -45,6 +43,7 @@ const mat = water.material
 Object.assign(mat.uniforms, {
   size,
   reflectOn: reflect,
+  enclosure: { value: null },
   lens: { value: camera.projectionMatrix },
   viewTex: { value: refract.texture },
   depthTex: { value: refract.depthTexture },
@@ -69,6 +68,9 @@ const quad = new T.Mesh(
   new T.ShaderMaterial({
     uniforms: {
       time,
+      ...lighting,
+      cameraWorld: { value: camera.matrixWorld },
+      unproject: { value: camera.projectionMatrixInverse },
       frame: { value: hdr.texture },
       submerged,
       waves: uniforms.waveA,
@@ -84,6 +86,8 @@ const quad = new T.Mesh(
     #include <tonemapping_pars_fragment>
     uniform sampler2D frame,submerged,waves;
     uniform float time,fade,sub,white,pressure;
+    uniform mat4 cameraWorld,unproject;
+    ${incident}
     uniform vec2 size;
     ${smoothSampling}
     void main(){
@@ -121,8 +125,13 @@ const quad = new T.Mesh(
         float edge=sub*1.65-.32-uv.y+.1*sin(uv.x*8.+time*4.)+.27*drift.x;
         float depth=clamp(edge,0.,1.);
         vec3 below=smoothLod(submerged,uv+.1*drift,2.+2.*depth).rgb;
-        float shaft=texture2D(waves,vec2(uv.x-.12*uv.y,.075*uv.y-time*.04)).g;
-        vec3 water=vec3(.003,.062,.102)*(.15+uv.y)*(.32+shaft*1.55)+below*.62;
+        vec3 dir=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
+        float shaft=0.;
+        for(int i=0;i<16;i++){
+          vec3 at=cameraWorld[3].xyz+dir*(float(i)+.5)*1.35;
+          shaft+=incidentAt(at).a*.073;
+        }
+        vec3 water=vec3(.003,.062,.102)*(.28+shaft)+below*.62;
         water+=vec3(.16,.48,.54)*exp(-24.*abs(edge));
         col=mix(col,water,smoothstep(-.11,.05,edge));
       }
@@ -197,8 +206,7 @@ export function draw(p, room) {
   const dry = room === 13,
     deepEnd = room >= 9 && !dry
   const plant = room >= 5 && room <= 8
-  sky.intensity = deepEnd ? 0.265 : plant ? 0.28 : dry ? 0.29 : 0.37
-  sun.intensity = deepEnd ? 0.055 : plant ? 0.15 : dry ? 0.11 : 0.26
+  illuminate(renderer, scene, camera, quality, time.value)
   scene.fog.color.copy(plant ? plantAir : air).lerp(scene.background, descent)
   scene.fog.density = room === 2 ? 0.014 : 0.021 + 0.042 * descent
   if (deepEnd) {
@@ -220,6 +228,7 @@ export function draw(p, room) {
     environments.set(room, rt.texture)
     scene.environment = rt.texture
   }
+  water.material.uniforms.enclosure.value = scene.environment
   const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock, quality)
   puddles(
     renderer,

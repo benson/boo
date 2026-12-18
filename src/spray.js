@@ -1,3 +1,4 @@
+import { incident, lighting } from './lighting.js'
 import * as T from 'three'
 import { field, sampleField, breaker } from './surface.js'
 
@@ -74,6 +75,7 @@ function plume(sheet) {
     blendDstAlpha: T.OneFactor,
     uniforms: {
       ...field,
+      ...lighting,
       waveRoom: { value: false },
       seconds: clock,
       resolution,
@@ -113,16 +115,21 @@ function plume(sheet) {
    gl_PointSize=clamp(resolution.y*(.002+.009*v.x)/max(.15,-mv.z),1.,11.);
   }`),
     fragmentShader:
+      incident +
       `varying float alpha; varying vec2 v;
     varying vec3 point;
     uniform sampler2D behind;
     uniform vec2 resolution;
-  void main(){` +
+  void main(){
+    vec4 light=incidentAt(vec3(point.x,0.,point.z));
+    float energy=.33+.77*light.r/(.22+light.r);
+    vec3 toward=normalize(vec3(-light.g,max(.001,light.r),light.b));
+    vec3 view=normalize(cameraPosition-point);
+    vec3 halfAngle=normalize(view+toward);` +
       (sheet
         ? `
    // A stretching film thins and perforates toward its free edge.
    vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
-   vec3 view=normalize(cameraPosition-point);
    float q=v.x+.008*sin(v.y*8.+v.x*24.);
    float lace=sin(q*227.+v.y*2.)*sin(v.y*14.+84.*q)+.4*sin(q*770.-v.y*5.);
    float rim=smoothstep(.92,1.,v.y);
@@ -130,15 +137,15 @@ function plume(sheet) {
    vec2 bend=(mat3(viewMatrix)*normal).xy*(.002+.012*(1.-v.y)+.004*lace);
    vec3 through=texture2D(behind,gl_FragCoord.xy/resolution+bend).rgb;
    float grazing=pow(1.-abs(dot(view,normal)),3.);
-   vec3 glass=through*vec3(.87,.97,1.)+vec3(.35,.54,.56)*(.1+grazing);
-   gl_FragColor=vec4(glass+vec3(.93,1.11,1.13)*rim,alpha*cover*(.48+.38*rim));
+   vec3 glass=through*vec3(.87,.97,1.)+vec3(.35,.54,.56)*energy*(.1+grazing+pow(abs(dot(normal,halfAngle)),42.));
+   gl_FragColor=vec4(glass+vec3(.93,1.11,1.13)*rim*energy,alpha*cover*(.48+.38*rim));
   `
         : `
    vec2 uv=gl_PointCoord-.5;
    float d=length(uv);
    float rim=smoothstep(.12,.44,d);
-   float glint=1.-smoothstep(.025,.23,length(uv+vec2(.12,.16)));
-   gl_FragColor=vec4(vec3(.36,.66,.7)+rim*.47+glint*2.,alpha*(1.-smoothstep(.31,.5,d)));
+   float glint=1.-smoothstep(.025,.23,length(uv-.49*(mat3(viewMatrix)*halfAngle).xy*vec2(1.,-1.)));
+   gl_FragColor=vec4(energy*(vec3(.36,.66,.7)+rim*.47+glint*2.),alpha*(1.-smoothstep(.31,.5,d)));
   `) +
       `
   }`,

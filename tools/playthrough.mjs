@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { turns } from './turns.mjs'
 import { surges } from './surges.mjs'
 import { waterline } from './waterline.mjs'
 import { inspect } from './encounters.mjs'
@@ -13,6 +14,8 @@ const server = await createServer({
     {
       name: 'route-probe',
       transform(code, id) {
+        if (process.env.TURNS === '1' && id.endsWith('/src/view.js'))
+          return code + '\nwindow.lightProbe={hdr,water,decode:T.DataUtils.fromHalfFloat};'
         if (id.endsWith('/src/main.js'))
           return (
             // Keep the real title, loader, checkpoints and transitions. The probe
@@ -24,7 +27,8 @@ const server = await createServer({
             `
       import {field} from './surface.js'
       import {DataUtils} from 'three'
-      window.check={
+      import {camera} from './view.js'
+      window.check={camera,
         profile(s,channel=0,attachment=0){
           const rt=field.heights.value.renderTarget
           const row=new Uint16Array(4*rt.width)
@@ -86,14 +90,17 @@ try {
     ]),
   )
   const review =
-    process.env.SURGES === '1'
-      ? surges
-      : process.env.WATERLINE === '1'
-        ? waterline
-        : process.env.PEEKS === '1'
-          ? inspect
-          : null
+    process.env.TURNS === '1'
+      ? turns
+      : process.env.SURGES === '1'
+        ? surges
+        : process.env.WATERLINE === '1'
+          ? waterline
+          : process.env.PEEKS === '1'
+            ? inspect
+            : null
   const rooms = process.argv.slice(2).map(Number)
+  if (review === turns && !rooms.length) rooms.push(1, 2, 11)
   if (review && !rooms.length) rooms.push(...Array.from({ length: 13 }, (_, i) => i + 1))
   const shot = (name) => page.screenshot({ path: out + '/' + name + '.png' })
   if (!rooms.length) {
