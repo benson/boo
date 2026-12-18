@@ -990,7 +990,7 @@
       "54-drain-shaft-sector.png"
     ],
     "glb": "54-drain-shaft-sector.glb",
-    "triangles": 1004
+    "triangles": 1420
   },
   {
     "number": 55,
@@ -1081,5 +1081,77 @@
     ],
     "glb": "59-pool-floodlight.glb",
     "triangles": 2560
+  },
+  {
+    "number": 60,
+    "slug": "drop-rod-cradle",
+    "name": "Drop rod cradle",
+    "category": "Suspension and floats",
+    "size": [
+      2.252,
+      2.0,
+      3.786
+    ],
+    "role": "Land between the four drop rods. The pink bands mark the sill.",
+    "moves": false,
+    "renders": [
+      "60-drop-rod-cradle.png"
+    ],
+    "glb": "60-drop-rod-cradle.glb",
+    "triangles": 3964
+  },
+  {
+    "number": 61,
+    "slug": "pipe-saddle",
+    "name": "Pipe saddle",
+    "category": "Suspension and floats",
+    "size": [
+      3.72,
+      0.51,
+      0.442
+    ],
+    "role": "Balance between the flanges of a suspended return pipe.",
+    "moves": false,
+    "renders": [
+      "61-pipe-saddle.png"
+    ],
+    "glb": "61-pipe-saddle.glb",
+    "triangles": 4540
+  },
+  {
+    "number": 62,
+    "slug": "twin-pontoon",
+    "name": "Twin pontoon",
+    "category": "Suspension and floats",
+    "size": [
+      1.56,
+      1.097,
+      0.665
+    ],
+    "role": "Ride the paired floats around each pump. Jump at the bend.",
+    "moves": false,
+    "renders": [
+      "62-twin-pontoon.png"
+    ],
+    "glb": "62-twin-pontoon.glb",
+    "triangles": 3224
+  },
+  {
+    "number": 63,
+    "slug": "release-grate",
+    "name": "Release grate",
+    "category": "Suspension and floats",
+    "size": [
+      1.725,
+      1.989,
+      0.158
+    ],
+    "role": "The catches release after 0.88 seconds. Jump before the grate falls.",
+    "moves": false,
+    "renders": [
+      "63-release-grate.png"
+    ],
+    "glb": "63-release-grate.glb",
+    "triangles": 2880
   }
 ]

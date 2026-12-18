@@ -3,7 +3,7 @@ import { specials } from './afterhours.js'
 import { crest } from './game.js'
 import { levels } from './levels.js'
 
-// Waterline gaps beside piers, a divider, shower arches and the low shaft ledges.
+// Waterline gaps beside trays, a divider, shower arches and the low shaft ledges.
 // Each pair is [x, route distance]. One-off sightings share the cooldown.
 const spots = [
   [],

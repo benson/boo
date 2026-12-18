@@ -33,9 +33,10 @@ export const uniforms = {
   poolLength: { value: 32 },
   ceiling: { value: 3.88 },
   probePosition: { value: new T.Vector3() },
-  // Contact darkening at the submerged collars of the six toys.
+  // Footprints for the meniscus around shallow floating hulls.
   toys: { value: Array.from({ length: 6 }, () => new T.Vector4()) },
   toyCount: { value: 0 },
+  dividerRock: { value: 0 },
   wetMatrix: deck.material.uniforms.textureMatrix,
   wetGlass: { value: null },
   wetEnabled: { value: false },
@@ -249,6 +250,15 @@ function glaze(material, lightMap, corners) {
         float spill=exp(-.11*toDoor.z*toDoor.z-1.3*toDoor.x*toDoor.x);
         outgoingLight+=vec3(.36,.65,.73)*spill*doorLight;
       }
+      // Salt blooms on damp fasteners and brushed steel, strongest
+      // near the splash zone. World coordinates keep the wear stationary.
+      if(metalnessFactor>.45 && bathPoint.y<3.){
+        vec2 st=bathPoint.xz+bathPoint.y*vec2(.33,1.);
+        float salt=texture2D(waveB,st*1.42).x;
+        float streak=texture2D(waveA,st*vec2(7.,.63)).y;
+        float crust=smoothstep(.49,.67,salt*.61+streak*.39);
+        outgoingLight=mix(outgoingLight,vec3(.096,.128,.116),crust*.28);
+      }
       outgoingLight+=haze(bathPoint);
       #include <opaque_fragment>`,
       )
@@ -414,7 +424,7 @@ export async function prepareBath({ scene: hall, parser }) {
     model.traverse((o) => {
       if (!o.isMesh) return
       const m = (o.material = o.material.clone())
-      const rubber = ['Raft', 'Ring', 'Rope', 'Noodle'].includes(name)
+      const rubber = ['Raft', 'Ring', 'Rope', 'Noodle', 'Pad'].includes(name)
       m.emissive
         .copy(m.color)
         .multiplyScalar(rubber ? 0.055 : name === 'Leaf' ? 0.065 : name === 'Board' ? 0.18 : 0.26)
@@ -487,7 +497,6 @@ export async function prepareBath({ scene: hall, parser }) {
       o.geometry.attributes.uv1 ? lightMap : null,
       o.geometry.attributes._irradiance,
     )
-    // Stare rays use the exported walking surfaces instead of every bevel.
     o.raycast = () => {}
   })
   hall.userData.wheels = []
@@ -531,6 +540,7 @@ export function poolMaterial(base) {
     uniform bool reflectOn;
     uniform mat4 toSculpt;
     uniform int toyCount;
+    uniform float dividerRock;
     uniform vec4 toys[6];
     uniform vec2 size;
     varying vec4 proj;
@@ -554,17 +564,13 @@ export function poolMaterial(base) {
         depth=linearZ(texture2D(depthTex,uv).r)-surface;
       }
       vec3 structure=texture2D(viewTex,uv+offset).rgb;
-      // No pool bed. Only actual structure intersecting the refracted
-      // ray (a pier, the rim, a toy) can interrupt the ocean view.
+      // Only an actual hit along the refracted ray interrupts the ocean.
       vec4 form=obstruction(uv+offset);
       float hit=form.a;
       vec3 ocean=form.rgb*mix(vec3(1.),vec3(.36,.48,.64),smoothstep(24.,130.,hit));
       vec3 shafts=scatter(wp,-eye,hit,false,uv+offset);
-      // Fade the short piers and walls before their cut ends. A miss
-      // samples only open water, regardless of the hall background.
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
-      float below=path*abs(eye.y);
-      vec3 trans=exp(-path*vec3(1.38,.85,.87))*(1.-smoothstep(.45,2.45,below));
+      vec3 trans=exp(-path*vec3(1.38,.85,.87));
       vec3 deep=ocean+.91*shafts;
       if(plant)deep=deep*vec3(.84,.86,.63)+vec3(.01,.023,.011);
       vec3 pool=mix(deep,structure,trans);
@@ -576,19 +582,35 @@ export function poolMaterial(base) {
         vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.055).rgb : vec3(.24,.47,.49);
         pool=mix(pool,reflected,mirror);
       }
+      // A thin broken meniscus hugs the actual draft. The divider runs
+      // repeat every ten metres, with a two metre opening at the joists.
+      float edge=1.;
+      if(hallId==2 && p.y<=-4. && p.y>=-104.){
+        float run=floor((-p.y-4.)*.1);
+        float s=8.+10.*run;
+        float line=4.*round(p.x*.25)+(mod(run,2.)-.5)*.72+.005*sin(roomTime*.46+s)
+                    +dividerRock*sin(3.*roomTime+s);
+        if(abs(line)<5.) edge=length(max(abs(p-vec2(line,-s))-vec2(.047,3.99),0.));
+      }
       for(int i=0;i<toyCount;i++){
         vec4 toy=toys[i];
         vec2 delta=abs(p-toy.xy);
-        float dist=toy.z<0.?abs(length(delta)-.68)-.19
+        float dist=toy.z<0.?abs(abs(length(delta)-.68)-.19)
                              :length(max(delta-vec2(toy.z,toy.w),0.));
-        pool*=1.-.52*(1.-smoothstep(0.,.18,dist));
+        edge=min(edge,dist);
+      }
+      if(edge<.14){
+        float lace=textureLod(focus,p*1.8+waves*.13,1.).r;
+        float film=1.-smoothstep(.003,.019+.028*lace,edge);
+        pool*=.66+.34*smoothstep(.0,.14,edge);
+        pool+=vec3(.47,.82,.84)*film*(.32+.76*lace);
       }
       if(hallId>=9){
         pool*=vec3(.75,.81,.99)*(.43+.57*bank(-wp.z));
         pool+=vec3(.13,.63,.94)*glow(p)*.84;
         if(hallId==10){
           // A broken line of reflected uplight makes the crest legible
-          // against a submerged step, even at a shallow viewing angle.
+          // against a flooded tray, even at a shallow viewing angle.
           float lens=texture2D(focus,p*vec2(.12,.28)+vec2(0.,-.16)*roomTime).r;
           float crest=smoothstep(.36,.52,wp.y+.06*lens);
           pool+=vec3(.062,.26,.38)*wp.y*wp.y+vec3(.15,.48,.48)*crest*(.12+.82*lens);

@@ -224,6 +224,7 @@ document.addEventListener('mousemove', (e) => {
 })
 const step = 1 / 120
 let previousFrame
+let nextIdleFrame = 0
 function frame(now) {
   requestAnimationFrame(frame)
   const frameTime = now - previousFrame
@@ -239,7 +240,10 @@ function frame(now) {
     size()
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000))
   if (finished || !started) {
-    if (now - last >= 1000 / 61) {
+    // Preserve fractional refresh intervals on 120/144 Hz displays.
+    // Skip missed deadlines after a stall without speeding up animation.
+    if (now + 0.25 >= nextIdleFrame) {
+      nextIdleFrame = (now - nextIdleFrame >= 1000 / 60 ? now : nextIdleFrame) + 1000 / 60
       last = now
       if (finished) {
         epilogue.time += dt

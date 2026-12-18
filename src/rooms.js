@@ -157,27 +157,33 @@ export function pose(room, p) {
   if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
   let index = 0
   uniforms.toyCount.value = 0
+  uniforms.dividerRock.value = 0.26 * clamp((p.stare - 5.1) / 0.9, 0, 1)
   for (const b of room.blocks) {
     if (b.type === 'rope') {
       for (let i = 0; i < 8; i++) {
         const s = b.s - 3.5 + i
         const sag = b.drop * clamp(1 - Math.abs(s - p.s) / 3, 0, 1)
-        transform.position.set(b.x, b.top - 0.15 - sag, -s)
+        transform.position.set(b.x, b.top - 0.18 + 0.008 * Math.sin(p.time * 0.73 + b.s) - sag, -s)
         transform.rotation.x = (clamp(s - p.s, -1, 1) * b.drop) / 3
         transform.updateMatrix()
         for (const m of hall.userData.ropes) m.setMatrixAt(index, transform.matrix)
         index++
       }
     } else if (b.model && !b.floating) {
+      if (b.type === 'pad') {
+        for (const side of [-1, 1])
+          uniforms.toys.value[uniforms.toyCount.value++].set(b.x + side * 0.514, -b.s, 0.2, 0.52)
+      }
       b.model.position.set(b.x, b.y, -b.s)
       b.model.rotation.set(-b.tilt, 0, b.roll)
     } else if (b.model) {
-      uniforms.toys.value[uniforms.toyCount.value++].set(
-        b.x,
-        -b.s,
-        b.type === 'ring' ? -1 : b.w * 0.48,
-        b.l * 0.48,
-      )
+      if (b.drop < 0.25)
+        uniforms.toys.value[uniforms.toyCount.value++].set(
+          b.x,
+          -b.s,
+          b.type === 'ring' ? -1 : b.w * 0.48,
+          b.l * 0.48,
+        )
       const h = { ring: 0.62, raft: 0.36, noodle: 0.12 }[b.type]
       b.model.scale.y = 1 - b.drop * 0.65
       b.model.position.set(b.x, b.y - h * b.model.scale.y, -b.s)

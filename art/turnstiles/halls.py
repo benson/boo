@@ -3,6 +3,7 @@
 from math import cos, pi, sin
 
 import bpy
+import rigging
 from lido_kit import (
     area,
     box,
@@ -15,7 +16,9 @@ from lido_kit import (
     pool_end,
     rod,
     room,
+    shell,
     strip,
+    suspend,
     wall,
 )
 
@@ -27,7 +30,7 @@ def floating(kind, x, y, z, w, l):
     obj = collider(x, y, z, w, l, kind)
     if kind == "rope":
         for j in range(8):
-            poses.append(("Rope", (x, y - 3.5 + j, z - 0.15)))
+            poses.append(("Rope", (x, y - 3.5 + j, z - 0.18)))
     else:
         obj["sinkDelay"] = 1.5 if kind == "noodle" else 3
         obj["resurfaceDelay"] = 4
@@ -66,11 +69,11 @@ def lathe(x, y, profile, mat, n=24, batch="Detail"):
 
 def portal(y, h, sign):
     for d in (-1, 1):
-        wall(5.5 * d, y, (h - 3) / 2, 7, 0.3, h + 3)
+        wall(5.5 * d, y, h / 2, 7, 0.3, h)
         wall(2.12 * d, y + 3 * sign, 2.1, 0.24, 6, 3.4)
         box(1.995 * d, y + 3 * sign, 1.2, 0.025, 6, 0.18, "Iris")
     wall(0, y, (h + 3.5) / 2, 4, 0.3, h - 3.5)
-    wall(0, y, -1.4, 4, 0.32, 3.5)
+    shell(0, y, 4, 0.32, 0.38)
     wall(0, y + 3 * sign, 3.61, 4, 6, 0.22, "Terrazzo")
     wall(0, y + 6 * sign, 2.1, 4, 0.2, 3.5, "Exit")
     box(0, y + 3 * sign, 3.47, 1.8, 4, 0.08, "Exit")
@@ -94,11 +97,41 @@ def basin(h, bays, accent):
     else:
         # The descending tube continues through the far wall.
         for d in [-1, 1]:
-            wall(5.5 * d, L, (h - 3) / 2, 7, 0.4, h + 3)
+            wall(5.5 * d, L, h / 2, 7, 0.4, h)
         wall(0, L, (h + 6) / 2, 4, 0.4, h - 6)
+        # Fit a square-to-round bulkhead to the sloping flume. Its
+        # centre follows the tube through the thickness of the wall.
+        for i in range(40):
+            a, b = TAU * i / 40, TAU * (i + 1) / 40
+
+            def corner(t):
+                return 2 / max(abs(sin(t)), abs(cos(t)))
+
+            for inner, outer, depth, mat in [
+                (1.59, 1.72, 0.28, "Petrol"),
+                (1.72, 1.79, 0.24, "Steel"),
+                (1.79, None, 0.195, "Porcelain"),
+            ]:
+                strip(
+                    [
+                        [
+                            (r * sin(t), s, 14.05 - 0.45 * (s - 20) - r * cos(t))
+                            for r, t in [
+                                (inner, a),
+                                (outer or corner(a), a),
+                                (outer or corner(b), b),
+                                (inner, b),
+                            ]
+                        ]
+                        for s in [L - depth, L + depth]
+                    ],
+                    mat,
+                )
+        wall(0, L, 0.90, 4, 0.4, 1.8)
+        wall(0, L, 5.8, 4, 0.4, 0.4)
     wall(0, L / 2, h + 0.12, 18, L, 0.24, "Terrazzo")
     for d in (-1, 1):
-        wall(9 * d, L / 2, (h - 3) / 2, 0.36, L, h + 3)
+        wall(9 * d, L / 2, h / 2, 0.36, L, h)
         for z, mat in [(0.16, "Petrol"), (1.13, accent), (h - 0.57, "Iris")]:
             box(d * 8.8, L / 2, z, 0.1, L, 0.16, mat)
         # A waterline gutter with rolled lips and slotted returns.
@@ -107,7 +140,7 @@ def basin(h, bays, accent):
         box(8.75 * d, L / 2, 0.46, 0.1, L, 0.12, "Coal")
         for i in range(bays):
             y = (i + 0.5) * pitch
-            wall(8.52 * d, y - pitch / 2, (h - 3) / 2, 0.73, 0.68, h + 3)
+            wall(8.52 * d, y - pitch / 2, h / 2, 0.73, 0.68, h)
             box(8.49 * d, y - pitch / 2, 1.13, 0.82, 0.76, 0.17, accent)
             depth = ["1.2", "2", "40", "400", "4,000"][min(i, 4)]
             label(8.76 * d, y, 1.89, depth + " m", 0.48, "Petrol", -d * pi / 2)
@@ -139,21 +172,34 @@ def landing(x, y, top, w, l, mat="Porcelain", kind="tile", base=None):
     obj = collider(x, y, top, w, l, kind)
     if base is not None:
         obj["base"] = base
-    wall(x, y, top - 0.24, w - 0.04, l - 0.04, 0.42)
+    wall(x, y, top - 0.17, w - 0.04, l - 0.04, 0.28)
     wall(x, y, top - 0.062, w, l, 0.124, mat, 0.027)
     box(x, y, top - 0.176, w - 0.015, l - 0.015, 0.069, "Petrol" if mat == "Glaze" else "Pink")
     for d in [-1, 1]:
         box(x, y + d * (l / 2 - 0.04), top - 0.041, w, 0.085, 0.082, "Milk", 0.024, seg=3)
-    wall(x, y, (top - 3.4) / 2, w * 0.49, l * 0.57, top + 2.6)
+    if room == 3:
+        suspend(x, y, w, l, top - 0.31, 6.24)
 
 
 def lap():
     basin(4.56, 18, "Iris")
 
+    # Three lanes share each pair of wall-to-wall rolled joists.
+    for j in range(9):
+        for d in [-1, 1]:
+            s = 13 + j * 10 + d * 0.65
+            rigging.span(box, 0, s, 0.13, 17.75)
+            for sign in [-1, 1]:
+                box(sign * 8.74, s, 0.17, 0.16, 0.35, 0.29, "Steel")
+            for x in [-2, 2]:
+                rod((x, s, 0.13), (x, s, 4.56), 0.023, "Chrome")
+                rod((x, s, 0.08), (x, s, 0.34), 0.047, "Petrol")
+                box(x, s, 4.52, 0.18, 0.22, 0.1, "Steel")
+
     # One repeating metre of lane divider. Rounded bobbins, cable, collars.
     def spool(profile, mat):
         strip(
-            [[(r * cos(i * pi / 4), s, 0.075 + r * sin(i * pi / 4)) for i in range(8)] for s, r in profile],
+            [[(r * cos(i * pi / 6), s, 1.8 * r * sin(i * pi / 6)) for i in range(12)] for s, r in profile],
             mat,
             batch="Rope",
         )
@@ -162,10 +208,10 @@ def lap():
     for j in range(6):
         y = (j + 0.5) / 6 - 0.5
         spool(
-            [(y + d, r) for d, r in [(-0.078, 0.042), (-0.06, 0.073), (0.06, 0.073), (0.078, 0.042)]],
+            [(y + d, r) for d, r in [(-0.078, 0.062), (-0.06, 0.096), (0.06, 0.096), (0.078, 0.062)]],
             "Ring" if j < 3 else "Milk",
         )
-        spool([(y - 0.012, 0.075), (y + 0.012, 0.075)], "Pink" if j < 3 else "Iris")
+        spool([(y - 0.012, 0.1), (y + 0.012, 0.1)], "Pink" if j < 3 else "Iris")
     for lane in [-4, 0, 4]:
         for i in range(10):
             x = lane + (i % 2 - 0.5) * 0.72
@@ -273,23 +319,11 @@ def float_kit():
 
 
 def fountain(x, y, h, mat):
-    # Flared ceramic pedestal and a scalloped, two-colour mushroom hood.
-    lathe(
-        x,
-        y,
-        [
-            (0.52, 0),
-            (0.46, 0.09),
-            (0.26, 0.21),
-            (0.18, 0.52),
-            (0.18, h - 0.62),
-            (0.32, h - 0.29),
-            (0.8, h - 0.16),
-        ],
-        "Milk",
-    )
-    for z, r in [(0.18, 0.31), (0.61, 0.19), (h - 0.6, 0.2)]:
-        annulus(x, y, z, r, 0.047, mat)
+    # Overhead feed, swaged collar and scalloped shower rose.
+    rod((x, y, h + 0.54), (x, y, 6.24), 0.126, "Steel")
+    for z in (h + 0.82, 6.08):
+        annulus(x, y, z, 0.136, 0.038, mat)
+    lathe(x, y, [(0.18, h - 0.35), (0.43, h - 0.24), (0.8, h - 0.16)], "Milk")
     for i in range(16):
         path = []
         for k in range(6):
@@ -356,14 +390,16 @@ def fountains():
                 d * 4.35, s, 2.6 + 0.75 * ((i + d) % 3), ["Pink", "Iris", "Mint"][i if d == 1 else 2 - i]
             )
         for y in [6, 19.6, 33.3, 46]:
-            # Curved spray gates on the abandoned outer lanes.
+            # Inverted spray gates hung from the canopy.
+            for side in [-1, 1]:
+                box(d * 5.6 + side * 1.29, y + 0.48, 6.16, 0.34, 1.45, 0.17, "Steel")
             for j, mat in enumerate(["Pink", "Milk", "Mint"]):
                 path = [
-                    (d * 5.6 + 1.29 * cos(a), y + 0.48 * j, 0.43 + 1.29 * sin(a))
+                    (d * 5.6 + 1.29 * cos(a), y + 0.48 * j, 5.75 - 1.29 * sin(a))
                     for a in (k * pi / 24 for k in range(25))
                 ]
                 pipe(
-                    [(d * 5.6 + 1.29, y + 0.48 * j, 0), *path, (d * 5.6 - 1.29, y + 0.48 * j, 0)],
+                    [(d * 5.6 + 1.29, y + 0.48 * j, 6.1), *path, (d * 5.6 - 1.29, y + 0.48 * j, 6.1)],
                     0.105,
                     mat,
                     12,
@@ -382,6 +418,7 @@ def chair(i, x):
     obj = collider(x, y, top, 0.8, 0.8, "ladder" if last else "seat")
     obj["base"] = z
     collider(x, y + 1.6, top, 2.5, 2.4)
+    suspend(x, y + 1.6, 2.5, 2.4, top - 0.44, 16.6)
     wall(x, y + 1.6, top - 0.22, 2.5, 2.4, 0.44)
     box(x, y + 1.6, top - 0.21, 2.54, 2.43, 0.095, "Iris")
     box(x, y, top - 0.092, 0.82, 0.83, 0.176, "Glaze" if last else "Ring", 0.064, seg=4)
@@ -415,7 +452,7 @@ def chair(i, x):
             for k in range(3):
                 box(a, y + 0.29, top + 0.63 + 0.135 * k, 0.095, 0.28, 0.124, "Ring", 0.034, seg=2)
         for s in [y + 0.83, y + 2.44]:
-            rod((x + d * 1.14, s, -3), (x + d * 1.14, s, top + 0.84), 0.064, "Steel")
+            rod((x + d * 1.14, s, top - 0.12), (x + d * 1.14, s, top + 0.84), 0.064, "Steel")
             annulus(x + d * 1.14, s, top + 0.04, 0.09, 0.03, "Chrome", 16)
         for h in [0.46, 0.84]:
             rod(
@@ -474,6 +511,8 @@ def flume():
         )
 
     # Fibreglass halves. The wide observation section looks into the deep.
+    for s in range(20, 43, 6):
+        suspend(0, s, 3.26, 0.48, point(s, 0, 1.62)[2], 16.6)
     for start in range(18, 72, 2):
         end = start + 2
         window = 48 <= start < 64

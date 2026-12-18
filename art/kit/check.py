@@ -10,7 +10,7 @@ models = root.parents[1] / "public/kit"
 items = json.loads((root / "kit.json").read_text())
 page = (root / "gallery.html").read_text(encoding="utf8")
 assert json.loads(page.split('id="offline">')[1].split("</script>")[0]) == items
-assert [a["number"] for a in items] == list(range(1, 60))
+assert [a["number"] for a in items] == list(range(1, 64))
 assert {a["glb"] for a in items} == {f.name for f in models.glob("*.glb")}
 renders = {r for a in items for r in a["renders"]}
 assert renders == {f.name for f in (root / "renders").glob("*.png")}

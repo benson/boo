@@ -5,13 +5,17 @@ from collections import defaultdict
 from math import cos, pi, radians, sin
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kit"))
 import bmesh
 import bpy
+import rigging
 from mathutils import Vector
 
 here = Path(__file__).resolve().parent
 cache = here / "build"
-room = next((int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a.isdecimal() and 1 <= int(a) <= 13), 1)
+room = next(
+    (int(a) for a in sys.argv[sys.argv.index("--") + 1 :] if a.isdecimal() and 1 <= int(a) <= 13), 1
+)
 length = [0, 32, 107, 51, 72, 39, 38, 40, 32, 44, 46, 54, 48, 8][room]
 pool_end = 43 if room == 4 else length
 previews = here.parent / "previews/zone1-hifi"
@@ -142,6 +146,15 @@ def wall(x, y, z, w, l, h, mat="Porcelain", r=0.014):
     box(x, y, z, w, l, h, mat, r, "Bath")
 
 
+def suspend(x, y, w, l, base, roof):
+    for d in [-1, 1]:
+        rigging.sling(box, rod, x, y + d * l * 0.31, w, base, roof)
+
+
+def shell(x, y, w, l, top, mat="Porcelain", base=0):
+    wall(x, y, (top + base) / 2, w, l, top - base, mat)
+
+
 def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False):
     points = list(map(Vector, path))
     rings = []
@@ -222,7 +235,7 @@ def arcade(y):
         )
     for s in [y - 2.16, y + 2.16]:
         wall(-7.1, s, 2.67, 0.8, 0.34, 2.4)
-    wall(-7.1, y - 2.66, -0.77, 0.82, 1.5, 4.52)
+    shell(-7.1, y - 2.66, 0.82, 1.5, 1.49, base=0.1)
     for z, h, mat in [
         (0.19, 0.16, "Petrol"),
         (0.34, 0.1, "Pink"),
@@ -231,9 +244,9 @@ def arcade(y):
     ]:
         box(-7.1, y - 2.66, z, 0.9, 1.55, h, mat)
     wall(-7.04, y, 3.78, 1, 5.34, 0.18, "Terrazzo")
-    wall(-11, y, 2, 0.4, 5.34, 10, "Lane")
+    shell(-11, y, 0.4, 5.34, 4, "Lane")
     if 15 < y < 23:
-        wall(-10.76, y, 1.3, 0.06, 1.6, 2.8, "Exit")
+        wall(-10.76, y, 1.4, 0.06, 1.6, 2.6, "Exit")
         area((-10, y, 2.2), 15, 1.6, 2.8, (1, 0.45, 0.36), (1, 0, 0))
 
 
@@ -243,13 +256,13 @@ def hall():
     marker("sfx_drip_03", 5, 6, 3)
     for sign in [-1, 1]:
         for y in [0, 32]:
-            wall(sign * 6.6, y, 0.36, 9.2, 0.36, 7.3)
+            shell(sign * 6.6, y, 9.2, 0.36, 4.01)
             wall(sign * 2.13, y + (-3 if not y else 3), 2.12, 0.26, 6, 3.5)
             for z, h, mat in [(0.67, 0.3, "Petrol"), (2.99, 0.18, "Pink"), (3.16, 0.08, "Iris")]:
                 box(sign * 1.99, y + (-3 if not y else 3), z, 0.046, 6, h, mat)
     for y in [0, 32]:
         wall(0, y, 3.81, 4.1, 0.36, 0.3)
-        wall(0, y, -1.45, 4, 0.36, 3.5)
+        shell(0, y, 4, 0.36, 0.38)
         s = y + (-3 if not y else 3)
         wall(0, s, 3.82, 4, 6, 0.25, "Terrazzo")
         wall(0, s * 2 - y, 2.1, 4, 0.22, 3.5, "Exit" if y else "Porcelain")
@@ -261,12 +274,12 @@ def hall():
                 area((0, s, 3.45), 48, 2, 0.3)
     wall(0, 31.72, 3.37, 4.25, 0.23, 0.64, "Petrol")
     label(0, 31.59, 3.36, "02    LAP POOL", 0.39, "Exit")
-    wall(8.96, 16, 0.36, 0.36, 32, 7.3)
+    shell(8.96, 16, 0.36, 32, 4.01)
     wall(-1, 16, 3.99, 20, 32, 0.24, "Terrazzo")
     for i in range(7):
         y = i * 16 / 3
         wall(0.9, y, 3.71, 16.4, 0.32, 0.34, "Terrazzo")
-        wall(8.45, y, 0.36, 0.84, 0.88, 7.2)
+        shell(8.45, y, 0.84, 0.88, 3.96)
         box(8.41, y, 1.04, 0.96, 0.94, 0.2, "Pink")
         if i == 6:
             break
@@ -306,7 +319,7 @@ def hall():
         label(8.732, s, 1.75, "D E P T H", 0.23, "Coal", -pi / 2)
         if y < 12 or y > 25:
             label(-6.67, y + 5.33, 1.95, "NO RUNNING", 0.19, "Ring", pi / 2)
-    wall(-7.1, 31.6, -0.77, 0.82, 0.85, 4.52)
+    shell(-7.1, 31.6, 0.82, 0.85, 1.49, base=0.1)
 
     # Cool reflected pools under the arches and across the damp ceiling.
     for x, s in [(-5.7, 6), (3.1, 18), (-4.9, 26)]:
@@ -318,7 +331,11 @@ def hall():
 
 def deck(x, y, w, l, wet=False, island=False):
     collider(x, y, 0.5, w, l, "wet" if wet else "tile")
-    wall(x, y, 0.195, w - 0.06, l - 0.06, 0.39)
+    wall(x, y, 0.295, w - 0.06, l - 0.06, 0.19)
+    if not island:
+        for d in [-1, 1]:
+            box(x + d * (w / 2 - 0.26), y, 0.143, 0.19, l, 0.13, "Petrol")
+            box(x + d * (w / 2 - 0.26), y, 0.09, 0.24, l, 0.024, "Steel")
     wall(x, y, 0.405, w - 0.035, l - 0.035, 0.154, "Mortar" if island else "Porcelain")
     box(x, y, 0.265, w - 0.036, l - 0.036, 0.095, "Petrol" if wet else "Pink")
     # Individually fired tiles on the six landings, recessed into a grout bed.
@@ -367,24 +384,24 @@ def deck(x, y, w, l, wet=False, island=False):
                 3,
             )
     if island:
-        wall(x, y, -1.45, 0.84, 1, 3.1)
+        suspend(x, y, w, l, 0.2, 3.88)
         # Low, shielded spill onto the next jump face.
         area((x, y - 1.09, 0.11), 9, 1.35, 0.12, (0.23, 0.82, 1), (0, -1, -0.46))
         for t in [-1, 1]:
-            box(x + t * 0.69, y - 0.987, 0.12, 0.21, 0.035, 0.046, "Blue")
+            box(x + t * 0.69, y - 0.987, 0.204, 0.21, 0.035, 0.046, "Blue")
 
 
 def fittings():
     for s in [3.1, 14.2, 26]:
         for y in (s - 0.32, s + 0.32):
-            path = [(7.2, y, 0.01), (7.2, y, 0.9)]
+            path = [(7.2, y, 0.18), (7.2, y, 0.9)]
             path += [
                 (7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)
             ]
             pipe(path + [(7.98, y, 0.35)], 0.044, axis=(0, 1, 0))
             rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
         box(7.2, s, 0.34, 0.135, 0.64, 0.048, "Steel")
-        wall(8.35, s, 0.18, 1.24, 2.12, 0.36)
+        wall(8.35, s, 0.24, 1.24, 2.12, 0.24)
         area((8.55, s - 1.6, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
     # School pool pace clock, two hands and raised minute marks.
     for r, y, mat in [(0.98, 31.77, "Petrol"), (0.91, 31.68, "Chrome"), (0.88, 31.61, "Milk")]:
@@ -593,12 +610,15 @@ else:
     sys.modules["lido_kit"] = sys.modules[__name__]
     if room >= 9:
         import deep
+
         deep.build()
     elif room >= 5:
         import plant
+
         plant.build()
     else:
         import halls
+
         views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
 assemble()
 if "--preview" in sys.argv and room < 5:
