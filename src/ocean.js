@@ -54,6 +54,19 @@ const hit = new T.WebGLRenderTarget(1, 1, {
   generateMipmaps: true,
   minFilter: T.LinearMipmapLinearFilter,
 })
+// Orthographic light-space depth of the moving hide. The field covers
+// the hall plus the spread of the fixture beams below it, in hall metres.
+const overhead = new T.OrthographicCamera(-192, 192, 192, -192, 1, 601)
+overhead.up.set(0, 0, -1)
+overhead.rotation.x = -Math.PI / 2
+const shadow = new T.WebGLRenderTarget(1, 1, {
+  type: T.HalfFloatType,
+  format: T.RedFormat,
+  generateMipmaps: true,
+  minFilter: T.LinearMipmapLinearFilter,
+})
+export const hideDepth = { value: shadow.texture }
+const depthOnly = { value: false }
 export const submerged = { value: hit.texture }
 export const smoothSampling = `
 // Cubic B-spline sampling of one mip level in four bilinear taps. Plain
@@ -160,11 +173,11 @@ export function detailMask(point, last = 0) {
     (arms < (last & armDetail ? 19 : 17) ? armDetail : 0)
   )
 }
-function drawAnimal(renderer, camera) {
-  localEye.copy(camera.position)
+function drawAnimal(renderer, camera, lodEye = camera) {
+  localEye.copy(lodEye.position)
   body.worldToLocal(localEye)
-  const mask = hasClose ? detailMask(localEye, highByEye.get(camera)) : 0
-  highByEye.set(camera, mask)
+  const mask = hasClose ? detailMask(localEye, highByEye.get(lodEye)) : 0
+  highByEye.set(lodEye, mask)
   for (const { mesh, region, high } of levels) mesh.visible = Boolean(mask & region) === high
   renderer.render(ocean, camera)
 }
@@ -193,6 +206,7 @@ export async function loadCreature(loader, focus, clock, swell) {
         uniforms: {
           clock,
           ...lighting,
+          depthOnly,
           blink,
           lid: { value: name === 'Fold' },
           bend,
@@ -339,6 +353,15 @@ export function passUnder(model, room, p) {
   glidePoint.copy(socket).multiplyScalar(-metresPerUnit).applyQuaternion(glideRotation)
   glidePoint.x += x + (pump ? 73 : lap ? 55 : -43) * drift + (room === 12 ? -22 : 17)
   glidePoint.z += z - (lap ? 48 : pump ? 36 : 45)
+  // Enter the lap pool diagonally. A circular brow centred on the
+  // vertical yaw axis presents almost the same outline in every direction.
+  // Ease onto the existing eye crossing without changing its timing.
+  if (lap) {
+    const entry = 1 - T.MathUtils.smoothstep(t, 0, peak)
+    glidePoint.x -= 28 * entry
+    glidePoint.z -= 92 * entry
+    glidePoint.y += 41 * entry
+  }
   glidePoint.y -= (pump ? 49 : lap ? 48 : 50) + 142 * (1 - lift)
   // Start from this pass, not the unrelated yaw of the distant cruise.
   // Rotate around the animal's own brow so a stare cannot spin it in place.
@@ -461,6 +484,19 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
     drawAnimal(renderer, reflectionEye)
     horizon.visible = true
   }
+  if (!daylight.value) {
+    const res = quality.grid * 2
+    shadow.setSize(res, res)
+    overhead.position.copy(lighting.oceanOrigin.value)
+    overhead.position.z -= lighting.bounds.value.z * 0.5
+    overhead.position.y = 1
+    renderer.setRenderTarget(shadow)
+    renderer.setClearColor(0xffffff, 1)
+    depthOnly.value = true
+    // Same animated vertices and LOD as the subsequent colour pass.
+    drawAnimal(renderer, overhead, eye)
+    depthOnly.value = false
+  }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
   renderer.setRenderTarget(hit)
@@ -473,6 +509,10 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
       .set(27 - 4.5 * travel, 6 + Math.cos(travel * Math.PI), 2 - 10 * travel)
       .applyMatrix4(body.matrixWorld)
     eye.lookAt(target.set(0, -7, -9 - 7 * travel).applyMatrix4(body.matrixWorld))
+    // Preserve the authored broadside at the normal ride heading, but
+    // carry any rotation relative to that heading through the glass.
+    eye.rotateX(0.35)
+    eye.quaternion.multiply(camera.quaternion)
     panorama.value = true
     reveal.value = 1
   }

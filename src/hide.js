@@ -5,6 +5,7 @@ export const hideShader = `
 ${incident}
 uniform vec3 oceanOrigin;
 uniform mat4 modelMatrix;
+uniform bool depthOnly;
 uniform bool rakingLight,daylight,panorama,ocular,iris,cup;
 uniform float reveal,clock;
 uniform vec3 albedo,socket;
@@ -25,6 +26,10 @@ vec4 skinSample(vec3 p,vec3 axis){
   return vec4(grad,dot(w,vec3(a.a,b.a,c.a)));
 }
 void main(){
+  if(depthOnly){
+    gl_FragColor=vec4(-world.y/600.,0.,0.,1.);
+    return;
+  }
   vec3 v=normalize(cameraPosition-world);
   vec3 base=normalize(N)*(gl_FrontFacing?1.:-1.);
   vec3 axis=normalize(bindNormal);
@@ -80,9 +85,10 @@ void main(){
     gl_FragColor=vec4(film*trans+fog*(1.-trans),2.);
     return;
   }
-  float nearLight=max(.48*(1.-smoothstep(85.,235.,d)),reveal);
+  float nearLight=max(.56*(1.-smoothstep(85.,235.,d)),reveal);
   float rake=lambert*(.34+.96*beam);
   vec3 film=hide*(diffuse+nearLight*(.23+2.65*rake));
+  film*=1.+1.5*beam*smoothstep(48.,130.,d);
   film+=nearLight*vec3(.034,.164,.205)*(.32+1.21*caustic)*(.24+.76*beam)*(upper*rim+rake);
   if(rakingLight)film+=vec3(.04,.19,.22)*(.17+caustic)*(rim*.3+lambert);
   if(ocular){
