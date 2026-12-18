@@ -138,12 +138,12 @@ export async function zones({ n, mode, baseline, profile, fallback, seam }) {
       shots[event + '-' + String(frame++).padStart(3, '0')] = movie.toDataURL('image/webp', 0.91)
     }
     if (profile === 'live' && startTime) {
-      await new Promise((resolve) =>
-        setTimeout(
-          resolve,
-          Math.max(0, startTime + ((frames + 1) * 1000) / 60 - performance.now()),
-        ),
-      )
+      // A nested setTimeout(0) adds a minimum delay even when the
+      // deadline passed during rendering. Yield to GPU callbacks either
+      // way, but only sleep when there is actually time left.
+      const left = startTime + ((frames + 1) * 1000) / 60 - performance.now()
+      if (left >= 4) await new Promise((resolve) => setTimeout(resolve, left))
+      else await scheduler.yield()
     } else if (sea.zones?.busy) await sea.zones.pending
     if (profile) {
       if (i === start + 20) startTime = performance.now()
