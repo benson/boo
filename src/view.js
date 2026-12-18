@@ -143,20 +143,6 @@ const quad = new T.Mesh(
       // Roll off broad pools of light, retaining detail in the toe.
       col=ACESFilmicToneMapping(col/(1.+.19*col));
       col*=1.-d*.52;
-      // A pair of rising capillary fringes in the outer glass. No overlay
-      // at rest, no change to water lighting or to the exposure probe.
-      if(pressure>0.){
-        float fill=smoothstep(0.,1.,pressure);
-        float pulse=.5+.5*sin(time*4.6);
-        float h=.5+p.y;
-        float edge=.5-abs(p.x);
-        float waterline=fill+.009*sin(58.*edge+time*2.)+.004*pulse;
-        float line=exp(-abs(h-waterline)*135.);
-        float veil=(1.-smoothstep(waterline-.08,waterline+.04,h))*exp(-edge*68.);
-        vec3 tint=mix(vec3(.33,.92,.91),vec3(.90,.52,.34),smoothstep(.58,.89,pressure));
-        float intensity=veil*(.14+.075*pulse)+.56*line*exp(-edge*30.);
-        col=mix(col,tint,clamp(intensity*smoothstep(0.,.09,pressure),0.,.9));
-      }
       // Cover the lens before it passes the underside of the deck. Keep
       // the same moving ocean behind the meniscus all the way down.
       if(sub>0.){
