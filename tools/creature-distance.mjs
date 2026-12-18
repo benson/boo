@@ -64,7 +64,7 @@ try {
         for (let i = 0; i < 3; i++) render()
         return renderer.domElement.toDataURL('image/png')
       },
-      [stare, (process.env.VIEW || '-1.23,-.2,.4,25').split(',')],
+      [stare, (process.env.VIEW || '-1.36,0,1.85,35').split(',')],
     )
     writeFileSync(
       `${out}/${stare < 0 ? 'blink' : 'stare-' + stare.toFixed(1)}.png`,

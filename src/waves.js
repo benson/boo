@@ -86,37 +86,33 @@ export class Basin {
   }
   // Project the nearest part of the broad corneal
   // pressure footprint into the basin, attenuating by 3D stand-off distance.
-  displace(front, p) {
+  displace(front) {
     const last = this.last
     this.last = front
     if (!last) return
-    const dx = front.x - p.x,
-      ds = front.s - p.s
+    const { x, s } = front
     const rise = (last.depth - front.depth) / dt
     const travel = hypot(front.x - last.x, front.s - last.s) / dt
-    const near = exp(-front.depth / 9 - hypot(dx, ds) / 50)
+    const near = exp(-front.depth / 9)
     // Entrain the column over the width of the globe. Its momentum
     // outlasts the slowing approach and eases away on retreat.
     this.momentum +=
-      (Math.tanh((rise + 0.09 * travel) / 11) - this.momentum) * (1 - exp(-dt / 0.84))
+      (Math.tanh((rise + 0.09 * travel) / 4.8) - this.momentum) * (1 - exp(-dt / 0.84))
     const speedFactor = this.momentum
     const load = near * (0.19 + speedFactor)
     if (abs(load) < 0.001) return
-    const scale = 11 / (hypot(dx, ds) + 11)
-    const x = p.x + dx * scale,
-      s = p.s + ds * scale
     // The wide pressure footprint leads the bow. Two displaced shoulders
     // lift the approach before the local, short-wavelength forcing takes over.
     const swell = Math.sqrt(near) * (1 - near) ** 2 * speedFactor
     this.impulse(x, s, 8.6, dt * load * 7.6)
     if (abs(swell) > 0.004) {
       const width = 4.1 + 1.9 * (1 - near)
-      this.impulse(p.x - 0.85, p.s + 3.9, width, dt * swell * 9.6)
+      this.impulse(x - 0.85, s + 3.9, width, dt * swell * 9.6)
       this.impulse(x + 1.6, s + 1.25, width * 0.75, -dt * swell * 4.2)
       // Narrower, converging bow fronts as the head gains on the swell.
       const arm = 1.65 + 3.5 * (1 - Math.sqrt(near))
       for (const side of [-1, 1])
-        this.impulse(p.x + side * arm, p.s + 3.1, width * 0.5, dt * swell * 6.5)
+        this.impulse(x + side * arm, s + 3.1, width * 0.5, dt * swell * 6.5)
     }
     // Breaking bow waves. Short impulses scatter in the direction of travel
     // as the head accelerates. Nothing is driven by a stare-stage animation.

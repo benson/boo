@@ -26,54 +26,51 @@ float glints(vec3 p,vec3 ray){
    vec3 v=ray*t-delta;
    vec2 d=abs(vec2(dot(v,normalize(x)),dot(v,normalize(y))))-vec2(length(x),length(y));
    float edge=length(max(vec2(0.),d));
-   float spread=.087+.012*t;
+   float spread=.14+.028*t;
    sheen+=min(1.6,eyeshine[i].w*.036)*exp(-edge*edge/(spread*spread))/(1.+.0028*t*t);
  }
  return sheen;
 }
 vec3 iris(vec3 p,vec3 v,vec3 n,vec3 hall,float d,float beam){
- // Parallax from the curved, transparent outer layer to the stroma.
- vec2 xy=p.xy*(1.+.09*(1.-clamp(dot(n,v),0.,1.)));
- float ripple=fleck(xy*.083)-.42;
- xy+=.024*ripple;
- float r=length(xy)/6.85;
- float a=atan(xy.y,xy.x);
- vec2 radial=vec2(cos(a),sin(a));
- float cloud=fleck(xy*.074);
- float fibre=fleck(radial*1.85+vec2(.17*r,.11*r)+.021*cloud);
- float b=a+.023*sin(9.*a+4.*r)+.008*(cloud-.45);
- vec2 spoke=vec2(cos(b),sin(b));
- float filaments=fleck(spoke*3.31+.095*r);
- float curl=b+.035*sin(16.*b+3.*r)*sin(4.*r)+.015*sin(b*31.-5.*r);
- float fine=sin(curl*226.+r*4.)*.48+.32*sin(571.*curl+cloud*4.)+.2*sin(883.*b);
- float trace=fleck(vec2(.35*r,2.3*sin(b))+.037*fibre);
- float fibres=.43+.28*fine+.38*trace;
- float crypt=fleck(.51*spoke+.22*r+.05*cloud);
- float pupil=.34+.102*reveal+.009*sin(clock*.87);
- float scallop=r+.024*(crypt-.45)+.008*(fibre-.5)+.003*fine;
- float pit=smoothstep(pupil-.005,pupil+.012,scallop);
- float band=exp(-abs(scallop-pupil-.091)*13.);
- float strata=.5+.5*sin(88.*scallop+9.*fibre+1.75*sin(b*24.));
- float light=clamp((.17+1.5*filaments)*(.37+fibre)*(.22+1.32*crypt),.11,1.74);
- vec3 stone=mix(vec3(.018,.056,.063),vec3(.26,.39,.31),smoothstep(.21,.76,crypt));
- vec3 mineral=stone*light*(.41+.2*strata+1.2*band);
- mineral+=vec3(.29,.215,.095)*smoothstep(.43,.81,fibre)*(.21+band);
- float wreath=exp(-54.*abs(scallop-pupil-.09-.042*cloud-.048*fibre));
- mineral*=.31+1.22*fibres;
- mineral+=vec3(.12,.094,.039)*(wreath+.41*strata*trace);
- mineral*=1.-smoothstep(.71,1.05,r);
- mineral*=.38+.52*smoothstep(pupil,pupil+.085,r);
- mineral+=vec3(.036,.092,.096)*smoothstep(.5,.72,cloud)*fibres;
- vec3 base=vec3(.001,.003,.005)+pit*mineral;
- base+=vec3(.028,.054,.061)*smoothstep(.95,1.35,r)*(.33+cloud);
+ // Folds in the stroma follow the ragged pupil margin. Surface wear
+ // lives on the cornea, optically above those darker layers.
  float facing=clamp(dot(v,n),0.,1.);
- float spec=glints(hall,reflect(-v,normalize(n+.004*(texture2D(dermis,xy*.27).rgb-.5))));
- float fresnel=pow(1.-facing,3.);
- float edge=smoothstep(.1,.86,n.y);
- float focusEye=daylight?1.:1.-smoothstep(12.,55.,d);
- return base*(.42+beam*1.25)*(.05+.95*focusEye)*(.28+.72*edge)
-   +vec3(.63,.89,.92)*spec*(.22+.6*focusEye)
-   +vec3(.031,.11,.13)*(.36+beam)*fresnel;
+ vec2 uv=p.xy;
+ vec2 xy=uv*(1.+.09*(1.-facing));
+ float cloud=fleck(xy*.057);
+ float silt=fleck(xy*.23);
+ xy+=vec2(.54*(cloud-.42),.47*(fleck(xy.yx*.093)-.4));
+ float spread=.8+.32*reveal+.079*sin(clock*.68);
+ vec2 q=xy/vec2(4.93,1.52*spread);
+ q.y+=.39*sin(4.5*q.x+.39*sin(.5*clock))+.24*q.x;
+ q.y*=1.+.12*sin(8.*q.x+.21*clock)+.3*q.x;
+ float r=length(q)+.14*(cloud-.4)+.12*(silt-.4);
+ float pit=smoothstep(.92,1.05,r);
+ float strata=.56*r+.19*xy.y+.18*sin(.83*xy.x+.4*xy.y)+.55*cloud;
+ vec2 bedding=vec2(xy.x*.055,strata*.71);
+ float fibre=fleck(bedding+vec2(.14*silt,.085*cloud));
+ float layer=.5+.5*sin(strata*32.+2.8*fibre+cloud*5.);
+ float sediment=smoothstep(.48,.81,fibre+.12*silt);
+ float rim=exp(-3.1*abs(r-1.12));
+ vec3 stone=mix(vec3(.014,.036,.038),vec3(.116,.129,.093),sediment);
+ stone*=.42+.4*layer+.5*cloud+.38*rim;
+ stone+=vec3(.047,.038,.015)*rim*layer;
+ float limbus=length(xy*vec2(.115,.15))+.31*(cloud-.43);
+ vec3 base=mix(vec3(.001,.003,.005),stone,pit);
+ base*=1.-.81*smoothstep(.6,1.3,limbus);
+ vec2 scratch=mat2(.84,.54,-.54,.84)*uv;
+ float grit=fleck(uv*.91);
+ float scuff=fleck(vec2(scratch.x*.071,scratch.y*1.6+.15*sin(scratch.x*.83)));
+ float scratches=smoothstep(.66,.84,scuff+.035*grit)*smoothstep(.38,.64,silt);
+ float haze=smoothstep(.27,.73,cloud+.1*grit);
+ float grains=smoothstep(.72,.85,grit+.17*silt);
+ base+=vec3(.049,.075,.078)*(.09+.39*haze+1.14*scratches+.87*grains);
+ float spec=glints(hall,reflect(-v,normalize(n+.021*(texture2D(dermis,uv*.27).rgb-.5))));
+ float focusEye=daylight?1.:1.-smoothstep(14.,54.,d);
+ float key=panorama?.86:.46+.78*beam;
+ return base*key*(.07+.93*focusEye)
+   +vec3(.5,.72,.75)*spec*(.16+.24*focusEye)*(1.-.6*haze)
+   +vec3(.023,.071,.089)*(.32+beam)*pow(1.-facing,3.);
 }
 void main(){
  if(depthOnly){gl_FragColor=vec4(-world.y/600.,0.,0.,1.);return;}
@@ -98,9 +95,12 @@ void main(){
  float stripe=.5+.5*sin(vein*6.283);
  float lichen=smoothstep(.55,.79,.54*seamNoise+.21*grit+.25*relief.a);
  vec3 rock=mix(vec3(.027,.041,.045),vec3(.176,.184,.15),clamp(.63*relief.a+.36*stripe+.42*fault-.21,0.,1.));
- rock*=1.-cracks*.81;
+ float split=abs(fleck(vec2(.041*q.x,.097*q.y)+.047*relief.a)-.46);
+ float faultLine=1.-smoothstep(.002,.028,split);
+ rock*=(1.-cracks*.81)*(1.-.85*faultLine);
+ rock+=vec3(.02,.019,.016)*exp(-85.*abs(split-.037));
  rock=mix(rock,vec3(.43,.46,.34),lichen*.82);
- if(lid)rock*=.68+.48*seam;
+ if(lid)rock*=.49+.46*seam;
  vec3 normal=normalize(n+vec3(relief.r-.5,.0,relief.g-.5)*.68);
  float angle=max(dot(normal,sun),0.);
  float caustic=smoothstep(.12,.61,angle)*light.a/(.23+light.a)*(.21+fleck(q*.24)+texture2D(focus,(hall.xz+sun.xz*max(0.,-hall.y))*.064+clock*.00042).r);
@@ -129,7 +129,9 @@ void main(){
  }
  if(panorama){
    float path=rakingLight?max(0.,d-72.):max(0.,d-26.);
+   if(rakingLight && !ocular)film=rock*(.21+1.02*max(0.,dot(n,normalize(vec3(-.73,.51,.35)))));
    if(vault)film=rock*vec3(.51,.91,.95)*(.18+1.22*max(0.,dot(n,normalize(vec3(.68,-.41,.61)))));
+   if(rakingLight)film=film*vec3(.74,1.,1.02)+vec3(.001,.009,.013);
    vec3 fog=vec3(.002,.059,.079);
    gl_FragColor=vec4(mix(film,fog,1.-exp(-path*.009)),2.);
    return;
