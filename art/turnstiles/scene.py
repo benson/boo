@@ -199,7 +199,10 @@ def collider(x, y, z, w, l, kind="tile"):
     return obj
 
 
-def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1)):
+emitters = []
+
+
+def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1), spin=0):
     light = bpy.data.lights.new("Fill", "AREA")
     light.shape, light.size, light.size_y = "RECTANGLE", w, l
     light.energy, light.color = watts, color
@@ -209,7 +212,17 @@ def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1)):
     obj.visible_glossy = False
     obj.location = pos
     obj.rotation_euler = Vector(direction).to_track_quat("-Z", "Y").to_euler()
+    obj.rotation_euler.rotate_axis("Z", spin)
     scene.collection.objects.link(obj)
+
+    # Store actual Cycles rectangles in Three coordinates. The two
+    # half axes also encode orientation for the one-sided area lights.
+    def web(v):
+        return [round(a, 5) for a in (v.x, v.z, -v.y)]
+
+    basis = obj.rotation_euler.to_matrix()
+    emitters.extend(web(obj.location) + web(basis @ Vector((w / 2, 0, 0)))
+                    + web(basis @ Vector((0, l / 2, 0))) + list(light.color) + [light.energy])
 
 
 def arcade(y):
@@ -270,8 +283,9 @@ def hall():
             box(0, s + k, 3.62, 2.12, 0.32, 0.13, "Steel")
             for d in [-0.08, 0.08]:
                 rod((-0.97, s + k + d, 3.54), (0.97, s + k + d, 3.54), 0.034, "Tube")
-            if k == 0:
-                area((0, s, 3.45), 48, 2, 0.3)
+            area((0, s + k, 3.48), 19, 2, 0.3)
+        if y:
+            area((0, 37.8, 2.1), 92, 3.8, 3.4, (1, .91, .76), (0, -1, 0))
     wall(0, 31.72, 3.37, 4.25, 0.23, 0.64, "Petrol")
     label(0, 31.59, 3.36, "02    LAP POOL", 0.39, "Exit")
     shell(8.96, 16, 0.36, 32, 4.01)
@@ -285,10 +299,6 @@ def hall():
             break
         s = y + 8 / 3
         arcade(s)
-        # Wide sources wrap around the low beams, with a slight shift in temperature.
-        area((0, s, 3.48), 260, 5, 4, (1, 0.96, 0.87))
-        area((-8.6, s, 3.52), 105, 2, 4, (0.75, 0.95, 1))
-        area((6, s, 3.45), 148, 3.5, 4, (0.8, 0.95, 1))
         for side in [-1, 1]:
             x = side * 2.48
             box(x, s, 3.8, 0.38, 3.5, 0.14, "Steel")
@@ -302,7 +312,7 @@ def hall():
                 )
             for d in [-1.64, 1.64]:
                 box(x, s + d, 3.67, 0.35, 0.11, 0.16, "Milk")
-            area((x, s, 3.59), 60, 0.26, 3.2, (0.84, 0.97, 1))
+            area((x, s, 3.59), 307, 0.26, 3.2, (0.84, 0.97, 1))
         # A pipe chase hugging the low ceiling and long narrow return vents.
         for x in [5.26, 5.52, -5.5]:
             rod((x, y, 3.52), (x, y + 5.34, 3.52), 0.084, "Steel")
@@ -314,19 +324,16 @@ def hall():
             box(8.56, s, 3.15 + 0.08 * k, 0.11, 4.15, 0.029, "Steel")
         wall(8.69, s, 1.05, 0.23, 4.5, 0.21, "Pink")
         wall(8.69, s, 0.25, 0.23, 4.5, 0.16, "Petrol")
+        # Recessed waterline washes, one shielded lens in each bay.
+        box(8.61, s, .25, .12, 1.24, .24, "Steel", .02)
+        box(8.54, s, .25, .03, 1.14, .115, "Blue")
+        area((8.5, s, .25), 46, 1.14, .115, (.28, .81, 1), (-1, 0, -.32))
         depth = ["1.2 m", "2 m", "40 m", "400 m", "4,000 m", "4,000 m"][round(y * 3 / 16)]
         label(8.73, s, 2.38, depth, 0.76, "Petrol", -pi / 2)
         label(8.732, s, 1.75, "D E P T H", 0.23, "Coal", -pi / 2)
         if y < 12 or y > 25:
             label(-6.67, y + 5.33, 1.95, "NO RUNNING", 0.19, "Ring", pi / 2)
     shell(-7.1, 31.6, 0.82, 0.85, 1.49, base=0.1)
-
-    # Cool reflected pools under the arches and across the damp ceiling.
-    for x, s in [(-5.7, 6), (3.1, 18), (-4.9, 26)]:
-        area((x, s, 0.06), 12, 2.8, 1.4, (0.12, 0.72, 1), (x * 0.09, 0, 1))
-
-    for x, s in [(4, 4), (-4.5, 15), (2, 26)]:
-        area((x, s, -2.84), 27, 1, 1, (0.16, 0.85, 1), (0, 0, 1))
 
 
 def deck(x, y, w, l, wet=False, island=False):
@@ -386,8 +393,8 @@ def deck(x, y, w, l, wet=False, island=False):
     if island:
         suspend(x, y, w, l, 0.2, 3.88)
         # Low, shielded spill onto the next jump face.
-        area((x, y - 1.09, 0.11), 9, 1.35, 0.12, (0.23, 0.82, 1), (0, -1, -0.46))
         for t in [-1, 1]:
+            area((x + t * .69, y - 1.03, .204), 4.5, .21, .046, (.23, .82, 1), (0, -1, -.46))
             box(x + t * 0.69, y - 0.987, 0.204, 0.21, 0.035, 0.046, "Blue")
 
 
@@ -402,7 +409,7 @@ def fittings():
             rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
         box(7.2, s, 0.34, 0.135, 0.64, 0.048, "Steel")
         wall(8.35, s, 0.24, 1.24, 2.12, 0.24)
-        area((8.55, s - 1.6, -0.76), 24, 0.4, 0.4, (0.14, 0.84, 1), (-1, 0, 0.24))
+
     # School pool pace clock, two hands and raised minute marks.
     for r, y, mat in [(0.98, 31.77, "Petrol"), (0.91, 31.68, "Chrome"), (0.88, 31.61, "Milk")]:
         rod((4.96, y, 2.22), (4.96, y - 0.12, 2.22), r, mat, 64)
@@ -621,6 +628,7 @@ else:
 
         views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
 assemble()
+bpy.data.objects["room"]["emitters"] = emitters
 if "--preview" in sys.argv and room < 5:
     preview()
 

@@ -33,7 +33,11 @@ def portal(end, h, z=0.5):
     wall(0, y, (z + 3.16 + h) / 2, 4, 0.31, h - z - 3.16)
     wall(0, y + d * 3, z + 3.22, 4, 6, 0.22)
     wall(0, y + d * 6, z + 1.56, 4, 0.18, 3.16, "Exit" if end else "Lane")
-    area((0, y + d * 3, z + 2.92), 115 if end else 40, 2, 3)
+    if end:
+        area((0, y + 5.8, z + 1.56), 158, 3.9, 3.1, (1, .91, .76), (0, -1, 0))
+    else:
+        box(0, -3, z + 3.08, 2, 1, .06, "Tube")
+        area((0, -3, z + 3), 40, 2, 1)
     if z == 0.5:
         deck(0, y + d, 4, 10)
     else:
@@ -61,12 +65,22 @@ def shell(w, h):
 def uplight(x, s, d, watts=124):
     # One real housing per light. The wall and water share the same falloff.
     kit(59, x, s, 0.96 if room == 10 else 0.16, -d * pi / 2)
-    area((x - d * 0.51, s, -0.29), watts, 1.42, 1.13, (0.41, 0.86, 1), (-d * 0.19, 0, 1))
+    area((x - d * .31, s, .96 if room == 10 else .16), watts, .62, .62, (.41, .86, 1), (-d, 0, .28))
+
+
+def service_strip(s, h, power):
+    # Downward light on the walking surfaces between the banks of uplights.
+    box(0, s, h - .11, 3.22, .34, .14, "Steel")
+    for y in (-.077, .077):
+        rod((-1.48, s + y, h - .206), (1.48, s + y, h - .206), .032, "Tube")
+    area((0, s, h - .26), power, 3, .29, (.82, .96, 1))
 
 
 def natatorium():
     shell(9, 6.45)
     station()
+    for s in range(6, 41, 8):
+        service_strip(s, 6.45, 54)
     for x in range(-8, 9, 2):
         box(x, 22, 6.37, 0.04, 44, 0.07, "Steel")
     for i in range(12):
@@ -94,12 +108,14 @@ def natatorium():
         collider(x, s, top, 1.21, 1.21, "marker")
         for d in D:
             box(x + d * 0.46, s - 0.61, top - 0.14, 0.2, 0.04, 0.053, "Blue")
-        area((x, s - 1, -0.27), 32, 1, 0.32, (0.46, 0.83, 1), (0, 0.6, 1))
+            area((x + d * .46, s - .66, top - .14), 16, .2, .053, (.46, .83, 1), (0, -1, -.55))
     kit(43, 0, length - 0.3, 4.28)
 
 
 def waves():
     shell(10, 8.2)
+    for i in range(6):
+        service_strip(3.63 + i * 7.65, 8.2, 106)
     for d in D:
         for i in range(6):
             s = 3.63 + i * 7.65
@@ -143,7 +159,9 @@ def waves():
             kit(lambda: pieces.plinth(1.8, 1.8, 0.26), x, s, top - 0.26)
             suspend(x, s, 1.8, 1.8, top - 0.26, 8.2)
         collider(x, s, top, 1.65 if low else 1.8, 1.55 if low else 1.8, "wash" if low else "refuge")
-        area((x, s - 1, -0.26), 42, 1, 0.42, (0.42, 0.95, 1), (0, 0.48, 1))
+        face = s - (.79 if low else .92)
+        box(x, face, top - .054, .89, .022, .044, "Blue")
+        area((x, face - .03, top - .054), 26, .89, .044, (.42, .95, 1), (0, -1, -.63))
     sign(0, 4, 3.57, "SURGE   /   08 s")
     for d in D:
         rod((1.53 * d, 4, 3.71), (1.53 * d, 4, 8.15), 0.013, "Steel")
@@ -184,8 +202,9 @@ def light_hall():
         collider(x, s, top, 1.44, 1.38, "shadow")
         for d in D:
             box(x + d * 0.62, s, top + 0.006, 0.055, 1.27, 0.012, "Mint")
-        # A cross-light catches the underside of each cantilever.
-        area((x - d * 1.19, s, -0.55), 86, 0.33, 0.44, (0.46, 0.86, 1), (d, 0, 0.68))
+        # Recessed downlight on the outer end of each cantilever.
+        box(x, s - .708, top - .17, .74, .042, .061, "Blue")
+        area((x, s - .75, top - .17), 48, .74, .061, (.46, .86, 1), (0, -1, -.72))
     for d in D:
         box(d * 3.97, 12.4, 0.17, 0.63, 0.44, 0.18, "Steel")
         kit(45, d * 3.81, 12.4, 0.26, -d * pi / 2)
@@ -229,7 +248,7 @@ def dive():
         box(x, s - 0.8, h - 0.945, 0.97, 1.24, 0.094, "Pink")
         label(x, s - 1.418, h - 0.8, f"{6 - i:02}", 0.159, "Petrol")
         box(x, s - 1.426, h - 0.949, 0.6, 0.038, 0.08, "Blue")
-        area((x, s - 1.81, -0.22), 164, 1, 0.7, (0.48, 0.83, 1), (0, 0.24, 1))
+        area((x, s - 1.47, h - .949), 78, .6, .08, (.48, .83, 1), (0, -1, -.56))
         if i in (1, 3):
             # Face the ladder down the route. The handrails mark where to walk off.
             kit(lambda: pieces.steps(2.1), x, s + 1.55, h - 2.1, pi)

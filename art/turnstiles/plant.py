@@ -75,7 +75,7 @@ def sign(x, y, z, text, angle=0, w=3.4):
 
 def lamp(x, y, h, angle=0, watts=170):
     kit(50, x, y, h - 0.982, angle)
-    area((x, y, h - 0.98), watts, 1.94, 0.56, (0.76, 1, 0.94))
+    area((x, y, h - 0.98), watts, 1.94, 0.56, (0.76, 1, 0.94), spin=angle)
 
 
 def gallery(height, bays, title, accent):
@@ -149,7 +149,8 @@ def filter_route():
     kit(45, -4.1, 8.91, 0.33, 0.4)
     box(-6.3, 8.91, 0.237, 4.72, 0.56, 0.196, "Petrol")
     marker("sfx_underwater_pa", -1.52, 10, -0.19)
-    area((-1.52, 9, 0.12), 24, 1, 0.5, (0.3, 1, 0.82))
+    box(-3.57, 9, .233, .032, .5, .088, "Blue")
+    area((-3.53, 9, .233), 24, .5, .088, (.3, 1, .82), (1, 0, -.31))
     kit(63, 0, 0, -0.158, batch="Grille")
     for j, (x, num) in enumerate([(0, 15), (0.91, 14), (-0.38, 18), (-0.92, 15)]):
         y = 6 + j * 8
@@ -209,6 +210,10 @@ def pumps():
         suspend(-5.2 * d, y, 1.19, 6.8, 0.195, 9.4)
         kit(46, -5.2 * d, y - 2, 0.38)
         sign(5.38 * d, y - 2.39, 0.92, "PUMP   /   0" + str(i + 1), w=2.8)
+        box(d * 4, y - 3.1, 5.47, 3.14, 1.12, .14, "Steel")
+        box(d * 4, y - 3.1, 5.38, 3, 1, .044, "Exit")
+        for end in D:
+            rod((d * 4 + end, y - 3.1, 5.5), (d * 4 + end, y - 3.1, 9.4), .018, "Steel")
         area((d * 4, y - 3.1, 5.32), 380, 3, 1, (1, 0.78, 0.63))
         collider(0, y, 0.44, 1.56, 1.07, "pad")["phase"] = i * 1.4
         if i != 2:
@@ -321,7 +326,7 @@ def shaft():
         sign(0, 1.13, z + 2.8, title, pi)
         for j in range(3):
             box(0, -j * 1.28, z + 0.004, 1.4, 0.14, 0.011, "Pink")
-        area((0, -1, z + 3), 155, 2, 2)
+        area((0, -4.8, z + 1.6), 155, 4.7, 3, (1, .91, .76), (0, 1, 0))
     # Suspended central manifold ends several metres above the water.
     for j in range(7):
         a = j * 2 * pi / 7

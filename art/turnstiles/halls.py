@@ -77,7 +77,8 @@ def portal(y, h, sign):
     wall(0, y + 3 * sign, 3.61, 4, 6, 0.22, "Terrazzo")
     wall(0, y + 6 * sign, 2.1, 4, 0.2, 3.5, "Exit")
     box(0, y + 3 * sign, 3.47, 1.8, 4, 0.08, "Exit")
-    area((0, y + 3 * sign, 3.35), 105, 2, 4)
+    area((0, y + 3 * sign, 3.35), 105, 1.8, 4)
+    area((0, y + 5.8 * sign, 2.1), 80, 3.9, 3.4, (1, .91, .76), (0, -sign, 0))
 
 
 def basin(h, bays, accent):
@@ -147,6 +148,8 @@ def basin(h, bays, accent):
             if room != 4:
                 # Recessed translucent clerestory with mullions and sill.
                 wall(8.76 * d, y, h - 1.34, 0.15, pitch - 0.85, 1.13, "Exit" if i % 3 != 1 else "Glaze")
+                if i % 3 != 1:
+                    area((8.54 * d, y, h - 1.34), 136, pitch - .85, 1.13, (.78, .94, 1), (-d, 0, 0))
                 box(8.6 * d, y, h - 1.94, 0.4, pitch - 0.8, 0.095, "Milk")
                 for j in [-1, 0, 1]:
                     box(8.64 * d, y + j * pitch * 0.22, h - 1.34, 0.1, 0.075, 1.18, "Milk")
@@ -162,8 +165,8 @@ def basin(h, bays, accent):
             area(
                 (x, y, h - 0.37),
                 (380 if room != 4 else 510) * pitch / 6,
-                4.7,
-                pitch - 0.64,
+                width,
+                pitch - 0.65,
                 (0.81, 0.95, 1) if i % 3 == 1 else (1, 0.95, 0.84),
             )
 
@@ -522,14 +525,14 @@ def flume():
             panel(start, end, d * 0.68, d * 0.77, 1.535, "Pink", 3)
             if not window and start != 18:
                 panel(start, end, d * 1.94, d * 2.036, 1.529, "Exit" if start % 6 == 2 else "Petrol", 3)
+                if start % 6 == 2:
+                    area(point(start + 1, d * 1.988, 1.48), 62, 2, .14, (.7, .89, 1), (-d, 0, -.45))
             else:
                 rod(point(start, d * limit, 1.56), point(end, d * limit, 1.56), 0.055, "Chrome")
         if start >= 20:
             if not window or start % 4 == 0:
                 path = [point(start, TAU * i / 56, 1.529) for i in range(56)]
                 pipe(path, 0.044, "Blue" if start % 6 == 0 else "Steel", 8, (0, 1, 0), True)
-            if not window:
-                area(point(start + 1, pi, 1.25), 55, 1, 1, (0.7, 0.89, 1))
     # Continuous observation sleeve. The game shades the water beyond it.
     angles = [0.86 + (TAU - 1.72) * i / 72 for i in range(73)]
     strip(
@@ -541,6 +544,7 @@ def flume():
         batch="Glass",
     )
     box(0, 73.6, -9.64, 12, 0.35, 12, "Exit")
+    area((0, 73.18, -9.64), 175, 3, 3, (.8, .96, 1), (0, -1, 0))
     label(0, 73.38, -9.62, "02   PLANT", 0.67)
 
 
@@ -557,8 +561,9 @@ def tower():
                 rod((7.43 * d, 0.22, z + h), (7.43 * d, 42.78, z + h), 0.038, "Steel")
             for y in [4, 14, 24, 34]:
                 box(8.1 * d, y, z - 0.51, 0.4, 7, 0.084, "Tube")
+                area((8.1 * d, y, z - .61), 38, .4, 7, (.84, .97, 1))
                 wall(8.72 * d, y, z + 1.63, 0.18, 5, 1.06, "Exit")
-                area((7.08 * d, y, z + 1.5), 106, 2, 5, (0.91, 0.96, 1), (-d, 0, -0.45))
+                area((8.47 * d, y, z + 1.63), 106, 5, 1.06, (0.91, 0.96, 1), (-d, 0, -0.45))
     for i, x in enumerate([0, 0.65, 0, 0]):
         chair(i, x)
     flume()
