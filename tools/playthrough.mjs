@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { surges } from './surges.mjs'
 import { waterline } from './waterline.mjs'
 import { inspect } from './encounters.mjs'
 import { createServer } from 'vite'
@@ -21,8 +22,16 @@ const server = await createServer({
               '(!started && requestAnimationFrame(frame))',
             ) +
             `
-      import {crest} from './game.js'
+      import {field} from './surface.js'
+      import {DataUtils} from 'three'
       window.check={
+        profile(s){
+          const rt=field.heights.value.renderTarget
+          const row=new Uint16Array(4*rt.width)
+          renderer.readRenderTargetPixels(rt,0,Math.floor(s*rt.height/room.length),rt.width,1,row)
+          return Array.from({length:rt.width/2},(_,i)=>DataUtils.fromHalfFloat(row[i*4]))
+        },
+        waterStep(){p.time+=1/60; solve(p,room.blocks,room.n,room.length,()=>0)},
         start(target){pending={target};return capture(true)},
         capture, advance, simulate, render, renderer, stare, atExit, crest,
         opening(t){title.time=t;opening()},credits(){render(epilogue)},
@@ -61,7 +70,12 @@ try {
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
   await page.goto(server.resolvedUrls.local[0] + '?room=1')
-  await page.waitForFunction(() => !document.querySelector('#play').disabled)
+  await page
+    .waitForFunction(() => !document.querySelector('#play').disabled)
+    .catch((e) => {
+      console.error(errors)
+      throw e
+    })
   await page.waitForFunction(() => window.check.room.figures)
   if (laptop) await page.waitForTimeout(2800)
   console.log(
@@ -72,7 +86,13 @@ try {
     ]),
   )
   const review =
-    process.env.WATERLINE === '1' ? waterline : process.env.PEEKS === '1' ? inspect : null
+    process.env.SURGES === '1'
+      ? surges
+      : process.env.WATERLINE === '1'
+        ? waterline
+        : process.env.PEEKS === '1'
+          ? inspect
+          : null
   const rooms = process.argv.slice(2).map(Number)
   if (review && !rooms.length) rooms.push(...Array.from({ length: 13 }, (_, i) => i + 1))
   const shot = (name) => page.screenshot({ path: out + '/' + name + '.png' })
@@ -153,9 +173,38 @@ async function run({ n, stride }) {
   if (window.check.room.n !== n) throw Error('Expected room ' + n)
   const { room, p } = window.check,
     { blocks, length } = room
+  p.phase = 0
   const shots = {},
-    gaps = []
+    gaps = [],
+    margins = []
+  // Use the hard limits in opposing directions. This envelope holds at
+  // every pressure stage, even with a landing impact at peak heave.
+  const excursion = (b) => (b?.rig ? b.rig.travel + Math.hypot(b.rig.dx, b.rig.ds) : 0)
+  const heightError = (b) =>
+    b?.rig
+      ? b.rig.heave +
+        Math.abs(b.rig.dz) +
+        Math.abs(Math.tan(b.roll)) * (b.w / 2 + 0.3) +
+        Math.abs(Math.tan(b.tilt)) * (b.l / 2 + 0.3)
+      : 0
+  const check = (distance, rise, b) => {
+    const dy = rise + launch.vertical + heightError(b)
+    const reach = 2.05 * (1 + Math.sqrt(Math.max(0, 1 - dy / 1.25)))
+    const margin = reach - distance - launch.horizontal - excursion(b)
+    if (!(dy < 1.25 && margin > 0))
+      throw Error('Wave travel exceeds jump budget ' + [launch.s, dy, margin])
+    margins.push(+margin.toFixed(3))
+  }
   const gl = renderer.getContext()
+  if (room.trays.length) {
+    const bound = new Set()
+    room.hall.traverse((o) => {
+      const attr = o.geometry?.attributes.rig
+      if (attr) for (let i = 0; i < attr.count; i++) if (attr.getW(i) > 0) bound.add(attr.getW(i))
+    })
+    if (bound.size !== room.trays.length)
+      throw Error('Missing suspended mesh in ' + n + ' ' + [...bound])
+  }
   let frames = 0,
     steps = 0,
     peak = 0,
@@ -170,15 +219,21 @@ async function run({ n, stride }) {
   }
   const step = (run = false, slow = false) => {
     const was = p.grounded
-    const takeoff = p.buffer > 0 && was ? { x: p.x, s: p.s, y: p.y } : null
+    const takeoff =
+      p.buffer > 0 && was
+        ? { x: p.x, s: p.s, y: p.y, horizontal: excursion(was), vertical: heightError(was) }
+        : null
     const keys = new Set()
     if (run) keys.add('KeyW')
     if (slow) keys.add('ShiftLeft')
+    const start = performance.now()
     simulate(keys)
+    spent += performance.now() - start
     if (takeoff && !p.grounded && p.vy > 0) launch = takeoff
     if (launch && p.ladder) {
       if (p.ladder.type === 'down') throw Error('Jumped onto a descent')
       // The tower climbs three metres automatically once the next ladder catches.
+      check(Math.hypot(p.x - launch.x, p.s - launch.s), 0, p.ladder)
       gaps.push(+(4.1 - Math.hypot(p.x - launch.x, p.s - launch.s)).toFixed(2))
       launch = null
     }
@@ -194,6 +249,7 @@ async function run({ n, stride }) {
       const distance = b.type === 'ring' ? Math.hypot(x, s) - 0.99 : Math.hypot(dx, ds)
       const range = 2.05 * (1 + Math.sqrt(Math.max(0, 1 - (p.y - launch.y) / 1.25)))
       if (p.y - launch.y > 1.25) throw Error('Unreachable landing')
+      check(distance, p.y - launch.y, b)
       gaps.push(+(range - distance).toFixed(2))
       launch = null
     }
@@ -391,6 +447,7 @@ async function run({ n, stride }) {
       shots,
       seconds: +p.time.toFixed(1),
       gaps,
+      reserve: Math.min(...margins),
       frames,
       fps: Math.round((frames * 1000) / spent),
       peak: +peak.toFixed(2),

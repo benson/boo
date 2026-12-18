@@ -2,6 +2,7 @@
 // need to be integrated every frame. Scales are relative to CSS pixels.
 export const tiers = {
   high: {
+    grid: 256,
     scale: 1,
     samples: 4,
     shadows: 44,
@@ -11,6 +12,7 @@ export const tiers = {
     puddles: true,
   },
   balanced: {
+    grid: 176,
     scale: 0.82,
     samples: 2,
     shadows: 30,
@@ -20,6 +22,7 @@ export const tiers = {
     puddles: false,
   },
   low: {
+    grid: 112,
     scale: 0.65,
     samples: 0,
     shadows: 18,

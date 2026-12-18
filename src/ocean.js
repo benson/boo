@@ -349,20 +349,10 @@ export function passUnder(model, room, p) {
   return lift * free
 }
 
-export function renderOcean(renderer, camera, size, p, room, clock, quality) {
-  // Room clocks restart at each entrance. Keep the swimming phase continuous.
+// The physics tick and every camera use the same rigid head transform.
+function place(body, viewer, room, p, phase) {
   const time = p.time + p.death
-  const delta = Math.max(0, time - previous)
-  elapsed += delta
-  previous = time
-  clock.value = elapsed
-  eye.copy(camera)
-  eye.far = 2400
-  eye.near = 0.25
-  eye.position.x += origins[room][0]
-  eye.position.z += origins[room][1]
-  eye.updateProjectionMatrix()
-  bend.value = swim(body, eye.position, p.stare, elapsed)
+  const pitch = swim(body, viewer, p.stare, phase)
   // A flank lifts past the shaft aperture. Keep this
   // independent of the player's exposure and yield to the actual approach.
   const surge = room === 8 ? T.MathUtils.smoothstep(time, 2, 14) : 0
@@ -377,6 +367,47 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
     body.rotation.z += free * (room === 10 ? 0.1 : 0.06) * Math.sin(cycle)
     body.position.y += free * (26 + 6 * Math.cos(cycle))
   }
+  return pitch
+}
+
+const sampleBody = new T.Object3D(),
+  viewer = new T.Vector3()
+export function waterSource(p, room, out) {
+  const [x, z] = origins[room]
+  place(
+    sampleBody,
+    viewer.set(x + p.x, p.y + 1.65, z - p.s),
+    room,
+    p,
+    (p.phase ?? 0) + p.time + p.death,
+  )
+  if (room === 2 || room === 6 || room === 12) passUnder(sampleBody, room, p)
+  const front = viewer
+    .copy(lip)
+    .multiplyScalar(metresPerUnit)
+    .applyQuaternion(sampleBody.quaternion)
+    .add(sampleBody.position)
+  out.x = front.x - x
+  out.s = z - front.z
+  out.depth = Math.max(0, -front.y)
+  return out
+}
+
+export function renderOcean(renderer, camera, size, p, room, clock, quality) {
+  // Room clocks restart at each entrance. Keep the swimming phase continuous.
+  const time = p.time + p.death
+  const delta = Math.max(0, time - previous)
+  elapsed += delta
+  previous = time
+  clock.value = elapsed
+  eye.copy(camera)
+  eye.far = 2400
+  eye.near = 0.25
+  eye.position.x += origins[room][0]
+  eye.position.z += origins[room][1]
+  eye.updateProjectionMatrix()
+  p.phase ??= elapsed - time
+  bend.value = place(body, eye.position, room, p, p.phase + time)
   blink.value = 0
   reveal.value = T.MathUtils.smoothstep(p.stare, 1.1, 4.6)
   if (room === 2 || room === 6 || room === 12) {

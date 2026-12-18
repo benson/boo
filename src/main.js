@@ -1,5 +1,6 @@
+import { basinFor, solve } from './buoyancy.js'
 import { FrameBudget, tiers } from './quality.js'
-import { spawn, tick, stare, atExit, retryPoint } from './game.js'
+import { crest, spawn, tick, stare, atExit, retryPoint } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter, stream } from './rooms.js'
 import { levelSelect, levels, menuKeys, roomShortcut, startRoom } from './levels.js'
@@ -133,6 +134,7 @@ async function change(n, restart = false, transition = false) {
   }
   room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
   p = Object.assign(spawn(n), retry)
+  basinFor(p, n, room.length, room.blocks).stream = true
   if (n === 13) room.audio = { ...room, blocks: [] }
   resetAudio(n)
   if (started) render()
@@ -270,6 +272,12 @@ function simulate(input) {
 function advance(dt) {
   if (p.death) {
     p.death += dt
+    if (!p.sea.plunge) {
+      p.sea.impact(p.x, p.s, 6)
+      p.sea.plunge = true
+    }
+    while (p.time + p.death >= p.sea.time + 1 / 60)
+      solve(p, room.blocks, room.n, room.length, room.n === 10 ? crest : () => 0)
     if (p.death >= 1.04) {
       const key = tallyKey(room.n)
       localStorage.setItem(key, String(Number(localStorage.getItem(key)) + 1))
