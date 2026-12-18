@@ -2,7 +2,7 @@ import { lighting, incident } from './lighting.js'
 import { foamMap } from './foam.js'
 import { field, sampleField } from './surface.js'
 import * as T from 'three'
-import { submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
+import { hideDepth, submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
 // The main decks share one height. Capture their view of the fixtures once
@@ -47,6 +47,7 @@ export const uniforms = {
   wetMatrix: deck.material.uniforms.textureMatrix,
   wetGlass: { value: null },
   wetEnabled: { value: false },
+  hideDepth,
   submerged,
   waveA: { value: null },
   waveB: { value: null },
@@ -283,6 +284,7 @@ function glaze(material, lightMap, corners) {
 
 // Integrate shafts and drifting particles only as far as the first obstruction.
 const column = `
+uniform sampler2D hideDepth;
 vec3 hash3(vec3 p) {
   p=fract(p*vec3(.1031,.103,.0973));
   p+=dot(p,p.yxz+33.33);
@@ -292,19 +294,24 @@ ${smoothSampling}
 // Store distance subtracted from 600 m. Clear texels (alpha 1) then
 // recede into the deep when filtered instead of producing a near halo.
 vec4 obstruction(vec2 uv){
-  float depth=600.-bicubicLevel(submerged,uv,5).a;
-  float blur=5.*smoothstep(43.,265.,depth);
+  // Never infer the end of a shaft from the colour blur. Mip 5 on Low
+  // is only 20 x 11 texels. Mixing clear ocean with the brow there moved
+  // the occluder by tens of metres when the same ray crossed the frame.
+  float height=float(textureSize(submerged,0).y);
+  float depth=600.-bicubicLevel(submerged,uv,height>600.?2:1).a;
+  float blur=clamp(log2(height*.038),0.,5.)*smoothstep(43.,265.,depth);
   vec4 form=smoothLod(submerged,uv,blur);
-  form.a=600.-form.a;
+  form.a=depth;
   return form;
 }
-// The colour buffer supplies only the distance to the first obstruction.
+// The eye buffer bounds the march. The overhead map bounds the light.
 // All light and particle coordinates are in hall metres.
 vec3 scatter(vec3 origin,vec3 ray,float hit,bool windowView){
   vec3 sum=vec3(0.);
   // The first opaque surface also cuts off multiply scattered light
   // returning from the deep. Use metric path length, never screen radius.
-  float openSea=smoothstep(135.,455.,hit);
+  float endDepth=-(origin.y+ray.y*hit);
+  float openSea=max(smoothstep(400.,550.,hit),smoothstep(100.,355.,endDepth));
   float farT=min(290.,max(.01,hit));
   int steps=shadowSteps;
   for(int i=0;i<steps;i++){
@@ -317,8 +324,19 @@ vec3 scatter(vec3 origin,vec3 ray,float hit,bool windowView){
     float depth=max(0.,-v.y);
     vec3 trans=exp(-vec3(.031,.016,.013)*t);
     float loss=exp(-depth*.012);
-    float penumbra=1.-.9*smoothstep(.035,.82,t/max(.1,hit));
-    float intensity=(.0011+.0105*beam*loss)*mix(.29,1.,openSea)*penumbra;
+    // A beam can pass behind the animal even when this viewing ray
+    // misses it. Look up the upper surface along the shaft in hall space.
+    vec2 q=vec2(v.x,-v.z-bounds.z*.5)/384.+.5;
+    float top=600.*textureLod(hideDepth,q,1.).r;
+    vec2 incoming=light.gb/max(.001,light.r);
+    if(dot(incoming,incoming)>.001 && top<depth){
+      q-=incoming*(depth-top)/384.;
+      top=600.*textureLod(hideDepth,q,1.).r;
+    }
+    float shade=smoothstep(top-3.,top+3.,depth)*
+      (1.-smoothstep(.46,.5,max(abs(q.x-.5),abs(q.y-.5))));
+    float penumbra=1.-.84*smoothstep(.1,.94,t/max(.1,hit));
+    float intensity=(.001+.0102*beam*loss)*(1.-.94*shade)*mix(.25,1.,openSea)*penumbra;
     sum+=trans*intensity*dt;
   }
   // Intersect a stack of horizontal layers at fixed world depths. Motes
@@ -612,11 +630,20 @@ export function poolMaterial(base) {
         depth=linearZ(texture2D(depthTex,uv).r)-surface;
       }
       vec3 structure=texture2D(viewTex,uv+offset).rgb;
-      // Only an actual hit along the refracted ray interrupts the ocean.
-      vec4 form=obstruction(uv+offset);
+      // Bend the actual world ray. A screen-space offset scales with
+      // aspect and rotates with the lens, especially away from centre.
+      vec3 rayIn=normalize(-eye-vec3(n.x,0.,n.y)*.11*sqrt(abs(eye.y)));
+      vec4 projected=lens*vec4(mat3(viewMatrix)*rayIn,0.);
+      vec2 oceanUV=.5+.5*projected.xy/max(.001,projected.w);
+      // The colour buffer ends at the frustum. Ease back to the
+      // unbent ray at its limit rather than stretching a border texel.
+      rayIn=normalize(mix(-eye,rayIn,border(oceanUV)));
+      projected=lens*vec4(mat3(viewMatrix)*rayIn,0.);
+      oceanUV=.5+.5*projected.xy/max(.001,projected.w);
+      vec4 form=obstruction(oceanUV);
       float hit=form.a;
-      vec3 ocean=form.rgb*mix(vec3(1.),vec3(.36,.48,.64),smoothstep(24.,130.,hit));
-      vec3 shafts=scatter(wp,-eye,hit-distance(wp,cameraPosition),false);
+      vec3 ocean=form.rgb*mix(vec3(1.),vec3(.52,.85,.95),smoothstep(24.,150.,hit));
+      vec3 shafts=scatter(wp,rayIn,hit-distance(wp,cameraPosition),false);
       float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
       vec3 trans=exp(-path*vec3(1.38,.85,.87));
       vec3 deep=ocean+.91*shafts;
@@ -701,7 +728,7 @@ export function poolMaterial(base) {
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.
-      vec3 local=(toSculpt*vec4(cameraPosition-eye*hit,1.)).xyz;
+      vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
       float head=smoothstep(-8.,-1.,local.z);
       float visible=(1.-smoothstep(90.,310.,hit))*smoothstep(.18,.52,facing)*(1.-trans.g);
       float danger=visible*mix(.55,1.,head)*smoothstep(.29,.58,facing);
