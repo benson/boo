@@ -99,7 +99,7 @@ export function swell({ mode = 'metrics' }) {
       ])
     }
   }
-  if (profile) return {shots,count, fps:1000*count/ms}
+  if (profile) return { shots, count, fps: (1000 * count) / ms }
   if (mode === 'metrics') {
     const at = (i) => samples.find((a) => a[0] === i)
     // Above-rest envelope at contact, early broad swell, overtopping,

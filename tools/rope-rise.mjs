@@ -94,7 +94,8 @@ export function ropeRise({ mode }) {
     ropeLift = 0,
     under,
     up = 0,
-    firstWet
+    firstWet,
+    returned = 0
   let t0 = 0,
     cost = 0,
     frames = 0
@@ -134,6 +135,15 @@ export function ropeRise({ mode }) {
         const k = Math.floor((rt.width * 12.8) / 17.6),
           l = Math.floor((rt.height * 38) / room.length)
         renderer.readRenderTargetPixels(rt, k, l, 1, 1, data)
+        // At emergence measure the donor flux back to the water around
+        // the crown, not just the residual film at a single pixel.
+        if (i >= 840) {
+          const pixels = new Uint16Array(4 * rt.width * 256)
+          renderer.readRenderTargetPixels(rt, 0, l - 128, rt.width, 256, pixels)
+          for (let j = 0; j < pixels.length; j += 4)
+            returned +=
+              DataUtils.fromHalfFloat(pixels[j]) * field.stepSize.value.x * field.stepSize.value.y
+        }
         samples.push({
           i,
           peak,
@@ -189,6 +199,7 @@ export function ropeRise({ mode }) {
     ropeLift,
     peakBefore,
     up,
+    returned,
     bursts: sea.burstId,
     under,
     ms: cost / frames,
@@ -207,7 +218,10 @@ export function ropeRise({ mode }) {
       outward > 0.2 &&
       inward < -0.1 &&
       last.y > last.h &&
-      last.film < 1 &&
+      // Saturation is no longer fixed at 4 mm. Rising skin entrains
+      // 1 + 3*v film units before the exposed sheet starts draining.
+      last.film < 1 + 3 * last.v &&
+      returned > 0 &&
       last.film > 0 &&
       ropeLift > 0.6 &&
       sea.burstId > 0
