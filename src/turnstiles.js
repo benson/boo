@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { submerged, aperture, toSculpt } from './ocean.js'
+import { submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
 // The main decks share one height. Capture their view of the fixtures once
@@ -263,12 +263,13 @@ vec3 hash3(vec3 p) {
   p+=dot(p,p.yxz+33.33);
   return fract((p.xxy+p.yxx)*p.zyx);
 }
+${smoothSampling}
 // Store distance subtracted from 600 m. Clear texels (alpha 1) then
 // recede into the deep when filtered instead of producing a near halo.
 vec4 obstruction(vec2 uv){
-  float depth=600.-textureLod(submerged,uv,5.).a;
+  float depth=600.-bicubicLevel(submerged,uv,5).a;
   float blur=5.*smoothstep(43.,265.,depth);
-  vec4 form=textureLod(submerged,uv,blur);
+  vec4 form=smoothLod(submerged,uv,blur);
   form.a=600.-form.a;
   return form;
 }
@@ -278,8 +279,8 @@ vec3 scatter(vec3 origin,vec3 ray,float distanceToBody,bool windowView,vec2 uv){
   float hit=distanceToBody;
   vec2 stepUV=vec2(.046,0.);
   vec2 gradient=vec2(
-    textureLod(submerged,uv+stepUV.xy,5.).a-textureLod(submerged,uv-stepUV.xy,5.).a,
-    textureLod(submerged,uv+stepUV.yx,5.).a-textureLod(submerged,uv-stepUV.yx,5.).a);
+    bicubicLevel(submerged,uv+stepUV.xy,5).a-bicubicLevel(submerged,uv-stepUV.xy,5).a,
+    bicubicLevel(submerged,uv+stepUV.yx,5).a-bicubicLevel(submerged,uv-stepUV.yx,5).a);
   float pressure=exp(-hit*.006);
   // The darkest part of a shaft is over the mass. Some of the lost
   // light scatters into adjacent, unobstructed columns.

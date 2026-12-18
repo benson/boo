@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { renderOcean, submerged } from './ocean.js'
+import { renderOcean, submerged, smoothSampling } from './ocean.js'
 import { poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { reflectPanel } from './panels.js'
@@ -83,6 +83,7 @@ const quad = new T.Mesh(
     uniform sampler2D frame,submerged,waves;
     uniform float time,fade,sub,white,pressure;
     uniform vec2 size;
+    ${smoothSampling}
     void main(){
       vec2 p=gl_FragCoord.xy/size-.5;
       float d=dot(p,p);
@@ -117,7 +118,7 @@ const quad = new T.Mesh(
         vec2 drift=texture2D(waves,uv*.61-vec2(.04,.31)*time).rg-.5;
         float edge=sub*1.65-.32-uv.y+.1*sin(uv.x*8.+time*4.)+.27*drift.x;
         float depth=clamp(edge,0.,1.);
-        vec3 below=textureLod(submerged,uv+.1*drift,2.+2.*depth).rgb;
+        vec3 below=smoothLod(submerged,uv+.1*drift,2.+2.*depth).rgb;
         float shaft=texture2D(waves,vec2(uv.x-.12*uv.y,.075*uv.y-time*.04)).g;
         vec3 water=vec3(.003,.062,.102)*(.15+uv.y)*(.32+shaft*1.55)+below*.62;
         water+=vec3(.16,.48,.54)*exp(-24.*abs(edge));

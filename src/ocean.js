@@ -54,6 +54,37 @@ const hit = new T.WebGLRenderTarget(1, 1, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const submerged = { value: hit.texture }
+export const smoothSampling = `
+// Cubic B-spline sampling of one mip level in four bilinear taps. Plain
+// bilinear reads of the coarse levels show as square texels on the distant
+// animal; this keeps every level smooth so blur never reads as resolution.
+vec4 cubicW(float v){
+  vec4 n=vec4(1.,2.,3.,4.)-v;
+  vec4 s=n*n*n;
+  float x=s.x, y=s.y-4.*s.x, z=s.z-4.*s.y+6.*s.x;
+  return vec4(x,y,z,6.-x-y-z)*(1./6.);
+}
+vec4 bicubicLevel(sampler2D t,vec2 uv,int level){
+  vec2 size=vec2(textureSize(t,level));
+  uv=uv*size-.5;
+  vec2 f=fract(uv);
+  uv-=f;
+  vec4 xc=cubicW(f.x), yc=cubicW(f.y);
+  vec4 c=uv.xxyy+vec2(-.5,1.5).xyxy;
+  vec4 s=vec4(xc.xz+xc.yw,yc.xz+yc.yw);
+  vec4 o=(c+vec4(xc.yw,yc.yw)/s)/size.xxyy;
+  float sx=s.x/(s.x+s.y), sy=s.z/(s.z+s.w);
+  float l=float(level);
+  vec4 a=textureLod(t,o.xz,l), b=textureLod(t,o.yz,l), c2=textureLod(t,o.xw,l), d=textureLod(t,o.yw,l);
+  return mix(mix(d,c2,sx),mix(b,a,sx),sy);
+}
+vec4 smoothLod(sampler2D t,vec2 uv,float lod){
+  float l=floor(lod), f=lod-l;
+  vec4 a=bicubicLevel(t,uv,int(l));
+  if(f<.002) return a;
+  return mix(a,bicubicLevel(t,uv,int(l)+1),f);
+}
+`
 const side = new T.WebGLRenderTarget(768, 432, {
   type: T.HalfFloatType,
   generateMipmaps: true,
