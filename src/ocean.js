@@ -318,7 +318,7 @@ export function passUnder(model, room, p) {
   return lift * free
 }
 
-export function renderOcean(renderer, camera, size, p, room, clock) {
+export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   // Room clocks restart at each entrance. Keep the swimming phase continuous.
   const time = p.time + p.death
   const delta = Math.max(0, time - previous)
@@ -397,7 +397,7 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
     horizon.visible = true
   }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
-  hit.setSize(Math.ceil(size.x * 0.75), Math.ceil(size.y * 0.75))
+  hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
   renderer.setRenderTarget(hit)
   if (room === 4 && p.ride && p.s >= 39) {
     // The curved glass of the slide looks broadside across the whole animal.
@@ -413,8 +413,9 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   }
   drawAnimal(renderer, eye)
   panorama.value = false
-  if (room === 8 || room === 9) {
-    side.setSize(room === 8 ? 1600 : 768, room === 8 ? 900 : 432)
+  if (room === 8 || (room === 9 && quality.mirrors)) {
+    const width = room === 8 ? Math.round(1600 * quality.scale) : 768
+    side.setSize(width, Math.round((width * 9) / 16))
     if (room === 9) {
       // Only the reflected water sees the crown of the head this close.
       sideEye.up.set(-1, 0, 0).applyQuaternion(body.quaternion)

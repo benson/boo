@@ -142,6 +142,13 @@
         margin: 8px 0;
         font-size: 14px;
       }
+      select {
+        background: #123942;
+        color: #f7f5e6;
+        border: 1px solid #ffffff61;
+        padding: 4px 10px;
+        font: inherit;
+      }
       input {
         accent-color: #f2a7c3;
       }
@@ -398,6 +405,14 @@
           <label
             >Volume<input id="volume" type="range" min="0" max="1" value=".6" step=".01"
           /></label>
+          <label
+            >Quality<select id="quality">
+              <option value="auto">Auto</option>
+              <option value="high">High</option>
+              <option value="balanced">Balanced</option>
+              <option value="low">Low</option>
+            </select></label
+          >
           <label>Half resolution<input type="checkbox" id="half" /></label>
           <label>Reflections<input type="checkbox" id="mirror" checked /></label>
         </details>

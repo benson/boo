@@ -26,6 +26,7 @@ export function puddles(renderer, scene, camera, size, enabled) {
 export const uniforms = {
   plant: { value: false },
   hallId: { value: 1 },
+  shadowSteps: { value: 44 },
   roomTime: { value: 0 },
   doorLight: { value: 0 },
   resolution: { value: new T.Vector2() },
@@ -54,7 +55,7 @@ uniform vec3 probePosition;
 uniform mat4 wetMatrix;
 uniform sampler2D wetGlass;
 uniform bool wetEnabled,plant;
-uniform int hallId;
+uniform int hallId,shadowSteps;
 uniform float roomTime,doorLight;
 
 // A front moves from the far wall towards the entrance, blanking each
@@ -291,7 +292,7 @@ vec3 scatter(vec3 origin,vec3 ray,float distanceToBody,bool windowView,vec2 uv){
   vec3 sum=vec3(0.);
   float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
   vec3 loss=windowView?vec3(.024,.011,.008):vec3(.024,.0096,.0072);
-  const int steps=44;
+  int steps=shadowSteps;
   for(int i=0;i<steps;i++){
     float u=(float(i)+.395+.21*jitter)/float(steps);
     float t=310.*u*u;

@@ -78,3 +78,21 @@ test('any stare blocks new appearances and cuts an active one immediately', () =
   assert.ok(view(state, 48, 1.1))
   assert.equal(view(state, 48, 1.12, 0, true), null)
 })
+
+test('two authored encounters per zone share the room cooldown and survive retries only once', () => {
+  for (const n of [1, 3, 7, 8, 9, 12]) {
+    const state = encounters(n, () => 0)
+    const special = state.sites.at(-1)
+    assert.notEqual(special.pose, 'Water')
+    state.sites = [special]
+    view(state, 44, 0.1)
+    assert.equal(view(state, 44, 0.25), special)
+    assert.equal(state.history.special, true)
+    assert.ok(state.history.remaining > 44)
+    assert.equal(view(state, 44, 0.26, 0, true), null)
+    // A water sighting intervened and its cooldown has elapsed.
+    const retry = encounters(n, () => 0, { ...state.history, previous: 0, remaining: 0 })
+    retry.sites = retry.sites.slice(-1)
+    for (let i = 1; i <= 9; i++) assert.equal(view(retry, 45, i / 10), null)
+  }
+})

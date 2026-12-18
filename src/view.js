@@ -130,17 +130,28 @@ const quad = new T.Mesh(
   }),
 )
 quad.frustumCulled = false
-export function resize(half, reflections) {
-  const w = Math.round(innerWidth / (half ? 2 : 1)),
-    h = Math.round(innerHeight / (half ? 2 : 1))
+let quality
+export function resize(half, reflections, tier) {
+  quality = tier
+  const scale = half ? 0.5 : tier.scale
+  const w = Math.max(1, Math.round(innerWidth * scale)),
+    h = Math.max(1, Math.round(innerHeight * scale))
+  if (hdr.samples !== tier.samples) {
+    hdr.dispose()
+    hdr.samples = tier.samples
+  }
+  uniforms.shadowSteps.value = tier.shadows
   camera.aspect = w / h
   camera.updateProjectionMatrix()
   renderer.setSize(w, h, false)
   size.value.set(w, h)
   uniforms.resolution.value.copy(size.value)
   for (const rt of [refract, hdr]) rt.setSize(w, h)
-  water.getRenderTarget().setSize(Math.ceil(w / 2), Math.ceil(h / 2))
-  reflect.value = reflections
+  const factor = reflections ? tier.reflection : 0
+  water
+    .getRenderTarget()
+    .setSize(Math.max(1, Math.ceil(w * factor)), Math.max(1, Math.ceil(h * factor)))
+  reflect.value = factor > 0
 }
 
 // Reduce the resolved scene to 25 bytes of visible creature coverage.
@@ -205,9 +216,15 @@ export function draw(p, room) {
     environments.set(room, rt.texture)
     scene.environment = rt.texture
   }
-  const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock)
-  puddles(renderer, scene, camera, size.value, !dry && reflect.value && !deep && p.y < 3.5)
-  if (room >= 7 && !dry) reflectPanel(renderer, scene, camera, reflect.value)
+  const watching = renderOcean(renderer, camera, size.value, p, room, uniforms.clock, quality)
+  puddles(
+    renderer,
+    scene,
+    camera,
+    size.value,
+    !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
+  )
+  if (room >= 7 && !dry) reflectPanel(renderer, scene, camera, quality.mirrors && reflect.value)
   if (!dry && !deep && sub < 1) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)

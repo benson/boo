@@ -1,3 +1,4 @@
+import { FrameBudget, tiers } from './quality.js'
 import { spawn, tick, stare, atExit, retryPoint } from './game.js'
 import { renderer, resize, draw } from './view.js'
 import { pose, enter, stream } from './rooms.js'
@@ -26,12 +27,24 @@ let active = false,
   last = 0,
   acc = 0
 
+const budget = new FrameBudget()
+const quality = $('#quality')
+const preference = localStorage.getItem('boo.quality')
+if (Object.hasOwn(tiers, preference)) quality.value = preference
 function size() {
-  resize($('#half').checked, $('#mirror').checked)
+  const tier = tiers[quality.value] ?? tiers[budget.tier]
+  quality.options[0].textContent = 'Auto · ' + budget.tier
+  $('#mirror').disabled = !tier.reflection
+  resize($('#half').checked, $('#mirror').checked, tier)
   if (room && !active) started ? render(finished ? epilogue : p) : opening()
 }
 size()
 window.addEventListener('resize', size)
+quality.onchange = () => {
+  localStorage.setItem('boo.quality', quality.value)
+  budget.reset()
+  size()
+}
 $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
 function render(state = p) {
@@ -210,9 +223,20 @@ document.addEventListener('mousemove', (e) => {
   p.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, p.pitch - e.movementY * sensitivity))
 })
 const step = 1 / 120
+let previousFrame
 function frame(now) {
   requestAnimationFrame(frame)
+  const frameTime = now - previousFrame
+  previousFrame = now
   if (loading || (finished && active)) return
+  if (
+    !document.hidden &&
+    (!started || active) &&
+    quality.value === 'auto' &&
+    frameTime > 0 &&
+    budget.sample(frameTime)
+  )
+    size()
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000))
   if (finished || !started) {
     if (now - last >= 1000 / 61) {
