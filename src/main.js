@@ -1,6 +1,6 @@
 import { spawn, tick, stare, atExit, retryPoint } from './game.js'
 import { renderer, resize, draw } from './view.js'
-import { pose, enter } from './rooms.js'
+import { pose, enter, stream } from './rooms.js'
 import { levelSelect, levels, menuKeys, roomShortcut, startRoom } from './levels.js'
 import { startAudio, pauseAudio, resetAudio, setVolume, sound } from './audio.js'
 
@@ -13,6 +13,9 @@ const tallyKey = (n) => saves[zone(n)]
 const lastSave = () => saves.findLastIndex((k) => localStorage.getItem(k) !== null)
 const resume = () => 1 + 4 * Math.max(0, lastSave())
 const saved = () => lastSave() >= 0
+const wash = $('#wash')
+const title = { ...spawn(1), title: true }
+let epilogue, pending
 let p,
   room,
   loading = false,
@@ -25,15 +28,26 @@ let active = false,
 
 function size() {
   resize($('#half').checked, $('#mirror').checked)
-  if (room && !active) render()
+  if (room && !active) started ? render(finished ? epilogue : p) : opening()
 }
 size()
 window.addEventListener('resize', size)
 $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
-function render() {
-  pose(room, p)
-  return draw(p, room.n)
+function render(state = p) {
+  pose(room, state)
+  return draw(state, room.n)
+}
+
+function opening() {
+  if (room.n !== 1) return render()
+  const t = title.time
+  title.x = -2.1 + 0.58 * Math.sin(0.091 * t)
+  title.y = 1.7 + 0.13 * Math.sin(0.14 * t)
+  title.s = 5.6 + 1.2 * Math.sin(0.087 * t)
+  title.pitch = -0.49 - 0.04 * Math.sin(0.11 * t)
+  title.yaw = -0.53 + 0.11 * Math.sin(0.07 * t)
+  render(title)
 }
 if (levelSelect) {
   $('#rooms').hidden = false
@@ -46,6 +60,8 @@ if (levelSelect) {
 }
 function menu() {
   $('main').hidden = active
+  $('main').classList.toggle('paused', started && !finished)
+  $('main').classList.toggle('ending', finished)
   const level = levels[room.n - 1]
   $('#credits').hidden = !finished
   $('header span').textContent = finished ? 'The End' : level.name
@@ -68,64 +84,118 @@ function menu() {
     : started
       ? 'Resume'
       : saved()
-        ? 'Continue'
-        : 'Enter Lido'
+        ? 'Click to continue'
+        : 'Click to start'
   $('#new').hidden = !started && !saved()
   $('#play').disabled = loading
 }
 let retry
-async function change(n, restart = false) {
+async function fade(from, to, ms) {
+  wash.style.opacity = to
+  await wash.animate([{ opacity: from }, { opacity: to }], { duration: ms, easing: 'ease-in-out' })
+    .finished
+}
+
+function fail(err) {
+  wash.style.opacity = 0
+  wash.classList.remove('wait')
+  if (active) document.exitPointerLock()
+  $('#play').disabled = true
+  $('#play').textContent = 'Load failed · Reload to retry'
+  console.error(err)
+}
+
+async function change(n, restart = false, transition = false) {
   if (!restart) retry = undefined
   loading = true
   $('#play').disabled = true
   $('#rooms').inert = true
   acc = 0
+  if (transition) {
+    // Finish the plunge in the same colour the camera faded into.
+    if (restart) wash.style.opacity = 1
+    else await fade(0, 1, room.n === 4 && p.ride ? 460 : n === room.n ? 200 : 310)
+    $('main').hidden = active
+    wash.classList.add('wait')
+  }
   room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
   p = Object.assign(spawn(n), retry)
   if (n === 13) room.audio = { ...room, blocks: [] }
   resetAudio(n)
-  render()
+  if (started) render()
+  else opening()
+  document.body.classList.add('ready')
+  stream(n)
+  if (transition) {
+    wash.classList.remove('wait')
+    menu()
+    await fade(1, 0, restart ? 320 : 460)
+  }
   last = performance.now()
   loading = false
   $('#rooms').inert = false
   menu()
 }
+function travel(n, restart = false) {
+  return change(n, restart, true).catch(fail)
+}
+
 function play(reset, target) {
-  if (loading) return
+  if (loading || pending) return
+  pending = { reset, target }
   startAudio()
-  if (reset) {
-    for (const key of saves) localStorage.removeItem(key)
-  }
-  if (target) change(target)
-  else if (reset || finished) change(1)
-  else if (!started) resetAudio(room.n)
-  finished = false
-  started = true
-  canvas.requestPointerLock()
+  // A denied request leaves the title and saves intact.
+  canvas.requestPointerLock()?.catch(lockDenied)
 }
 $('#play').onclick = () => play(false)
+canvas.onclick = () => {
+  if (!started) play(false)
+}
 $('#new').onclick = () => play(true)
-document.addEventListener('pointerlockchange', () => {
-  active = document.pointerLockElement === canvas
+
+function capture(locked) {
+  active = locked
+  const request = pending
+  let transition
+  pending = undefined
   if (!active) {
     keys.clear()
     pauseAudio()
+  } else if (request) {
+    const fresh = !started || finished
+    const { reset, target } = request
+    if (reset) for (const key of saves) localStorage.removeItem(key)
+    const next = target || (reset || finished ? 1 : room.n)
+    finished = false
+    started = true
+    if (fresh || reset || target) transition = travel(next)
   }
   last = performance.now()
-  menu()
-})
+  if (!transition) menu()
+  return transition
+}
+document.addEventListener('pointerlockchange', () =>
+  capture(document.pointerLockElement === canvas),
+)
+function lockDenied() {
+  if (!pending) return
+  pending = undefined
+  pauseAudio()
+  $('#play').textContent = 'Click to retry mouse capture'
+}
+document.addEventListener('pointerlockerror', lockDenied)
 window.addEventListener('blur', () => {
   if (active) document.exitPointerLock()
 })
 document.addEventListener('keydown', (e) => {
-  if (loading) return
+  if (loading || pending) return
   if (levelSelect && !e.repeat && !e.altKey && !e.ctrlKey && !e.metaKey) {
-    if (active && e.code === 'KeyL') {
+    const target = roomShortcut(e.code, active, room.n)
+    if (target === 'list') {
       focusRooms = true
       return document.exitPointerLock()
     }
-    const target = roomShortcut(e.code, active, room.n)
-    if (target) return active ? change(target) : play(false, target)
+    if (target) return active ? travel(target) : play(false, target)
   }
   if (!active) return
   keys.add(e.code)
@@ -134,7 +204,7 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('keyup', (e) => keys.delete(e.code))
 document.addEventListener('mousemove', (e) => {
-  if (!active || p.death || p.ride) return
+  if (!active || loading || p.death || p.ride) return
   const sensitivity = 0.002 * Number($('#look').value)
   p.yaw -= e.movementX * sensitivity
   p.pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, p.pitch - e.movementY * sensitivity))
@@ -142,32 +212,64 @@ document.addEventListener('mousemove', (e) => {
 const step = 1 / 120
 function frame(now) {
   requestAnimationFrame(frame)
-  if (!active || loading || finished) return
+  if (loading || (finished && active)) return
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000))
+  if (finished || !started) {
+    if (now - last >= 1000 / 61) {
+      last = now
+      if (finished) {
+        epilogue.time += dt
+        epilogue.door += dt
+        render(epilogue)
+      } else {
+        title.time += dt
+        opening()
+      }
+    }
+    return
+  }
+  if (!active) return
   last = now
+  return advance(dt)
+}
+function simulate(input) {
+  tick(p, room.blocks, room.n, room.length, input, step)
+  retry ??= retryPoint(room.n, p.grounded)
+  const key = tallyKey(room.n)
+  if (p.grounded?.type === 'towel' && localStorage.getItem(key) === null)
+    localStorage.setItem(key, '0')
+}
+function advance(dt) {
   if (p.death) {
     p.death += dt
-    if (p.death >= 1.9) {
+    if (p.death >= 1.04) {
       const key = tallyKey(room.n)
       localStorage.setItem(key, String(Number(localStorage.getItem(key)) + 1))
       // Towels are persistent saves. A fall retries this room in the same session.
-      return change(room.n, true)
+      return travel(room.n, true)
     }
   } else {
     acc += dt
     while (acc >= step && !p.death) {
-      tick(p, room.blocks, room.n, room.length, keys, step)
-      retry ??= retryPoint(room.n, p.grounded)
+      simulate(keys)
       acc -= step
     }
-    const key = tallyKey(room.n)
-    if (p.grounded?.type === 'towel' && localStorage.getItem(key) === null)
-      localStorage.setItem(key, '0')
     if (atExit(p, room.n, room.length)) {
-      if (room.n < levels.length) return change(room.n + 1)
+      if (room.n < levels.length) return travel(room.n + 1)
       render()
+      epilogue = {
+        ...p,
+        fade: 0,
+        door: Math.max(12, p.door),
+        x: 0,
+        s: 8.1,
+        y: 0.5,
+        yaw: 0.32,
+        pitch: -0.1,
+      }
       finished = true
-      document.exitPointerLock()
+      if (document.pointerLockElement) document.exitPointerLock()
+      else capture(false)
       return
     }
   }
@@ -182,7 +284,4 @@ change(
     : resume(),
 )
   .then(() => requestAnimationFrame(frame))
-  .catch((err) => {
-    $('#play').textContent = 'Load failed · Reload to retry'
-    console.error(err)
-  })
+  .catch(fail)

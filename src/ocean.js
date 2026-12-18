@@ -1,3 +1,4 @@
+import { asset, model } from './assets.js'
 import * as T from 'three'
 import { hideShader } from './hide.js'
 
@@ -115,6 +116,7 @@ let body,
 const headDetail = 1,
   armDetail = 2
 const levels = []
+let hasClose = false
 const localEye = new T.Vector3()
 const highByEye = new WeakMap()
 export function detailMask(point, last = 0) {
@@ -129,53 +131,52 @@ export function detailMask(point, last = 0) {
 function drawAnimal(renderer, camera) {
   localEye.copy(camera.position)
   body.worldToLocal(localEye)
-  const mask = detailMask(localEye, highByEye.get(camera))
+  const mask = hasClose ? detailMask(localEye, highByEye.get(camera)) : 0
   highByEye.set(camera, mask)
   for (const { mesh, region, high } of levels) mesh.visible = Boolean(mask & region) === high
   renderer.render(ocean, camera)
 }
 
 export async function loadCreature(loader, focus, clock, swell) {
-  const asset = (name) =>
-    import.meta.env.BASE_URL + 'assets/' + name + '?v=' + __ASSET_VERSIONS__[name]
-  const [near, g, skin] = await Promise.all([
-    loader.loadAsync(asset('leviathan-near.glb')),
-    loader.loadAsync(asset('leviathan.glb')),
-    new T.TextureLoader().loadAsync(asset('dermis.png')),
+  const textures = new T.TextureLoader()
+  const [far, skin] = await Promise.all([
+    model(loader, 'leviathan.glb'),
+    textures.loadAsync(asset('dermis-far.png')),
   ])
-  skin.wrapS = skin.wrapT = T.RepeatWrapping
   body = new T.Group()
-  body.add(g.scene, near.scene)
   body.scale.setScalar(metresPerUnit)
-  body.traverse((o) => {
-    if (!o.isMesh) return
-    const { color, name } = o.material
-    levels.push({
-      mesh: o,
-      region: name === 'Arm' || name === 'Sucker' ? armDetail : headDetail,
-      high: o.parent === near.scene,
-    })
-    o.material = new T.ShaderMaterial({
-      side: T.DoubleSide,
-      uniforms: {
-        clock,
-        blink,
-        lid: { value: name === 'Fold' },
-        bend,
-        rakingLight,
-        panorama,
-        reveal,
-        daylight,
-        pupil: { value: pupil },
-        socket: { value: socket },
-        ocular: { value: name === 'Eye' || name === 'Iris' },
-        focus,
-        dermis: { value: skin },
-        albedo: { value: color },
-        iris: { value: name === 'Iris' },
-        cup: { value: !!o.geometry.attributes._cup },
-      },
-      vertexShader: `
+  const dermis = { value: skin }
+  function addLevel(scene, high) {
+    body.add(scene)
+    scene.traverse((o) => {
+      if (!o.isMesh) return
+      const { color, name } = o.material
+      levels.push({
+        mesh: o,
+        region: name === 'Arm' || name === 'Sucker' ? armDetail : headDetail,
+        high,
+      })
+      o.material = new T.ShaderMaterial({
+        side: T.DoubleSide,
+        uniforms: {
+          clock,
+          blink,
+          lid: { value: name === 'Fold' },
+          bend,
+          rakingLight,
+          panorama,
+          reveal,
+          daylight,
+          pupil: { value: pupil },
+          socket: { value: socket },
+          ocular: { value: name === 'Eye' || name === 'Iris' },
+          focus,
+          dermis,
+          albedo: { value: color },
+          iris: { value: name === 'Iris' },
+          cup: { value: !!o.geometry.attributes._cup },
+        },
+        vertexShader: `
       uniform float clock,bend,blink;
       uniform bool lid;
       uniform vec4 pupil;
@@ -232,11 +233,26 @@ export async function loadCreature(loader, focus, clock, swell) {
         world=(modelMatrix*vec4(p,1.)).xyz;
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
-      fragmentShader: hideShader,
+        fragmentShader: hideShader,
+      })
     })
-  })
+  }
+  skin.wrapS = skin.wrapT = T.RepeatWrapping
+  addLevel(far.scene, false)
   horizon.material.uniforms.swell = swell
   ocean.add(body)
+  // Keep the complete distance rig live if a refinement can't be loaded.
+  return async () => {
+    const [close, detail] = await Promise.all([
+      model(loader, 'leviathan-near.glb', 'low'),
+      textures.loadAsync(asset('dermis.png')),
+    ])
+    detail.wrapS = detail.wrapT = T.RepeatWrapping
+    addLevel(close.scene, true)
+    dermis.value = detail
+    hasClose = true
+    skin.dispose()
+  }
 }
 
 export const metresPerUnit = 24
@@ -335,6 +351,15 @@ export function renderOcean(renderer, camera, size, p, room, clock) {
   if (room === 2 || room === 6 || room === 12) {
     reveal.value = Math.max(reveal.value, passUnder(body, room, p))
     if (room === 2) blink.value = 1 - T.MathUtils.smoothstep(p.crossing, 7, 12)
+  }
+  if (p.title) {
+    // Look across the brow on the opening drift. No gaze accumulation.
+    body.rotation.set(-0.42, 1.12, 1.35 + 0.12 * Math.sin(time * 0.14), 'YXZ')
+    body.position.copy(socket).multiplyScalar(-metresPerUnit).applyQuaternion(body.quaternion)
+    body.position.add(
+      target.set(28 + 38 * Math.sin(time * 0.081), -61 + 9 * Math.cos(time * 0.12), -37),
+    )
+    reveal.value = 0.78
   }
   daylight.value = horizon.visible = room === 13
   if (daylight.value) {

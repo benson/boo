@@ -275,7 +275,10 @@ export function tick(p, blocks, room, length, keys, dt) {
     p.s = clamp(p.s, -3.45, 8.1)
     if (p.door || (p.s > 6.3 && abs(p.x) < 1.1)) p.door += dt
     if (p.door < 1.25 || abs(p.x) > 0.56) p.s = Math.min(p.s, 7.42)
-    if (p.fade || p.s >= 8 || p.door >= 30) p.fade += dt
+    // Walking straight through used to end before the breach began.
+    // A crossing commits the ending, even if the player steps back.
+    if (p.s >= 8) p.crossed = true
+    if ((p.crossed && p.door >= 11) || p.door >= 30) p.fade += dt
   } else if (room === 8) {
     if (p.s < 2 && abs(p.x) < 2.35 && (p.y >= 11.76 || p.y < 3.6)) {
       p.x = clamp(p.x, -2.04, 2.04)

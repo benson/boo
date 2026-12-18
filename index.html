@@ -1,17 +1,19 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#123f47" />
     <title>boo · Lido</title>
+    <link rel="icon" href="data:," />
     <style>
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
-        background: #0b333b;
+        overflow: hidden;
+        background: #061a24;
         color: #f7f5e6;
         font:
           16px Arial,
@@ -25,19 +27,16 @@
       main {
         position: absolute;
         inset: 0;
-        background: linear-gradient(90deg, #082f37ed, #082f3766 48%, transparent 85%);
+        z-index: 2;
+        background: linear-gradient(90deg, #042632f7, #082f37cc 29%, transparent 92%);
         padding: 9vh 8vw;
         overflow: auto;
       }
       section {
-        width: 340px;
+        width: 480px;
         max-width: 100%;
       }
-      h1 {
-        font: bold clamp(88px, 18vh, 176px)/0.94 Arial;
-        letter-spacing: -0.095em;
-        margin: 2vh 0 5vh -0.055em;
-      }
+
       header,
       small {
         font: bold 12px Arial;
@@ -75,23 +74,20 @@
       }
       #rooms {
         border-top: 1px solid #ffffff66;
-        padding: 1em 0;
+        padding: 12px 0;
       }
       @media (max-height: 900px) {
         main {
           padding: 4vh 6vw;
         }
-        h1 {
-          font-size: 12vh;
-          margin-bottom: 3vh;
-        }
+
         p {
           margin: 2vh 0;
         }
       }
       @media (min-width: 600px) {
         #rooms:not([hidden]) {
-          width: 460px;
+          width: 100%;
           display: grid;
           grid-template-columns: 1fr 1fr;
         }
@@ -110,19 +106,18 @@
         align-items: center;
         padding: 7px 6px;
         font-size: 14px;
-        background: #082f3770;
+        background: #05263199;
         color: inherit;
       }
       #rooms button[aria-current] {
-        color: #f2a7c3;
+        color: #ffc4d1;
+        background: #0a414c;
       }
       #rooms button:is(:hover, :focus-visible) {
         background: #fff6df;
         color: #13363c;
       }
-      #credits {
-        color: #fff6df;
-      }
+
       kbd {
         border: 1px solid currentColor;
         border-radius: 3px;
@@ -150,25 +145,250 @@
       input {
         accent-color: #f2a7c3;
       }
+      main:not([hidden]) {
+        display: flex;
+        align-items: safe center;
+      }
+      #play,
+      #new {
+        border-radius: 2px;
+      }
+      #play {
+        margin-top: 22px;
+      }
+      #credits {
+        color: inherit;
+      }
+      h1 {
+        margin: 22px 0 8px;
+        width: 126px;
+        font-size: 0;
+      }
+      h1 svg {
+        display: block;
+        width: 100%;
+        fill: currentColor;
+      }
+      main:not(.paused) :is(header, details, #rooms, #new, #shortcuts),
+      main.paused #controls,
+      main.ending #controls {
+        display: none;
+      }
+      main:not(.paused) {
+        pointer-events: none;
+        padding: 0 9vw;
+        background:
+          linear-gradient(to top, #011924ba, transparent 46%),
+          linear-gradient(90deg, #002333cf, transparent 76%);
+      }
+      main:not(.paused) section {
+        pointer-events: none;
+      }
+      main:not(.paused) :is(a, button) {
+        pointer-events: auto;
+      }
+      body.ready:has(main:not([hidden], .paused, .ending)) canvas {
+        cursor: pointer;
+      }
+      main:not(.paused) h1 {
+        width: min(30vw, 48vh, 420px);
+        min-width: 210px;
+        margin: 0 0 4vh;
+      }
+      main:not(.paused) #play {
+        background: transparent;
+        color: inherit;
+        font: 600 clamp(17px, 1.32vw, 25px) Arial;
+        display: flex;
+        align-items: center;
+        gap: 17px;
+        width: auto;
+        padding: 12px 0;
+        margin: 0;
+        letter-spacing: 0.04em;
+      }
+      main:not(.paused) #play:before {
+        content: '';
+        width: 52px;
+        height: 17px;
+        background: #ffa9bf;
+        clip-path: polygon(
+          0 44%,
+          88% 44%,
+          78% 4%,
+          84% 4%,
+          100% 50%,
+          84% 96%,
+          78% 96%,
+          88% 57%,
+          0 57%
+        );
+        transition: width 0.4s;
+      }
+      main:not(.paused) #play:enabled:hover:before {
+        width: 70px;
+      }
+      main:not(.paused) #play:disabled:before {
+        clip-path: inset(43% 0);
+        animation: tide 1.65s infinite ease-in-out alternate;
+      }
+      #play:disabled {
+        cursor: wait;
+      }
+      #controls {
+        position: absolute;
+        bottom: 6vh;
+        left: 9vw;
+        font-size: clamp(12px, 1vw, 16px);
+        letter-spacing: 0.04em;
+        color: #ecfaf6de;
+        margin: 0;
+      }
+      #controls b {
+        color: #fff9e9;
+      }
+      #controls i {
+        margin: 0 12px;
+        color: #ffa9bf;
+        font-style: normal;
+      }
+      #shortcuts {
+        margin: 12px 0;
+      }
+      #rooms small {
+        letter-spacing: 0.1em;
+      }
+      #room-id {
+        opacity: 0.6;
+        animation: reveal 1.1s 3s forwards;
+      }
+      #wash {
+        position: fixed;
+        inset: 0;
+        background: #03161f;
+        opacity: 0;
+        pointer-events: none;
+        z-index: 3;
+        display: grid;
+        place-items: center;
+        color: #f7f5e6;
+        letter-spacing: 0.22em;
+      }
+      #wash span {
+        opacity: 0;
+      }
+      #wash.wait span {
+        animation: tide 1s 0.35s infinite alternate;
+      }
+      @keyframes tide {
+        from {
+          opacity: 0.2;
+          transform: scaleX(0.82);
+        }
+        to {
+          opacity: 1;
+          transform: scaleX(1);
+        }
+      }
+      main.ending:not(.paused) {
+        pointer-events: auto;
+        color: #123a45;
+        background: linear-gradient(90deg, #fffffffa, #ffffffdc 24%, #ffffff17 73%);
+      }
+      main.ending:after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: white;
+        animation: reveal 2s ease-in-out both;
+      }
+      @keyframes reveal {
+        to {
+          opacity: 0;
+        }
+      }
+      #credits {
+        font-size: clamp(15px, 1.1vw, 20px);
+      }
+      #credits strong {
+        display: block;
+        text-transform: uppercase;
+        letter-spacing: 0.24em;
+        font-size: 0.72em;
+        margin: 0 0 14px;
+      }
+      .ending section {
+        animation: appear 1.8s ease-out both;
+      }
+      @keyframes appear {
+        from {
+          opacity: 0;
+          transform: translateY(14px);
+        }
+      }
+      body:not(.ready) {
+        background: radial-gradient(ellipse at 64% 0%, #206270, #082f3a 48%, #051b26);
+      }
+      canvas {
+        opacity: 0;
+        transition: opacity 1s;
+      }
+      body.ready canvas {
+        opacity: 1;
+      }
+      @media (max-height: 750px) {
+        main.paused h1 {
+          display: none;
+        }
+        main.paused {
+          padding-block: 14px;
+        }
+        #rooms button {
+          padding: 4px;
+        }
+      }
+      @media (max-width: 650px) {
+        #controls {
+          max-width: 80vw;
+        }
+        #controls i {
+          margin: 0 3px;
+        }
+      }
     </style>
   </head>
   <body>
     <main>
       <section>
         <header><span>Lido</span><span>01 / 13</span></header>
-        <h1>boo</h1>
+        <h1 aria-label="boo">
+          <svg viewBox="0 0 308 148" aria-hidden="true">
+            <path
+              fill-rule="evenodd"
+              d="M0 0h33v49.28A51 51 0 1 1 0 97ZM31 97a20 21 0 1 0 40 0a20 21 0 1 0-40 0M103 97a51 51 0 1 0 102 0a51 51 0 1 0-102 0M134 97a20 21 0 1 0 40 0a20 21 0 1 0-40 0M206 97a51 51 0 1 0 102 0a51 51 0 1 0-102 0M237 97a20 21 0 1 0 40 0a20 21 0 1 0-40 0"
+            />
+          </svg>
+        </h1>
         <p id="credits" hidden>
-          boo · A game by Benson Perry<br />Sound credits in
-          <a href="./audio/CREDITS.md" style="color: inherit">CREDITS.md</a>
+          <strong>The End</strong>A game by Benson Perry<br /><a
+            href="./audio/CREDITS.md"
+            style="color: inherit"
+            >Sound credits</a
+          >
         </p>
-        <button id="play" disabled>Loading…</button>
+        <button id="play" aria-live="polite" disabled>Loading…</button>
         <button id="new" hidden>New game</button>
-        <p>
-          WASD &nbsp; Move &nbsp; · &nbsp; Mouse &nbsp; Look &nbsp; · &nbsp; Space &nbsp; Jump<br />Shift
-          &nbsp; Walk slowly &nbsp; · &nbsp; Esc &nbsp; Pause
+        <p id="controls">
+          <b>WASD</b> Move <i>·</i> <b>Mouse</b> Look <i>·</i> <b>Space</b> Jump <i>·</i>
+          <b>Esc</b> Pause
+        </p>
+        <p id="shortcuts">
+          WASD move · Mouse look · Space jump · Shift walk<br />Esc pause · L room list · [ previous
+          · ] next
         </p>
         <div id="rooms" hidden>
-          <small>Rooms <span>L &nbsp; · &nbsp; [ Prev &nbsp; ] Next</span></small>
+          <small>Rooms <span>Press a key or choose a room</span></small>
         </div>
         <details>
           <summary><small>Settings</small></summary>
@@ -183,6 +403,7 @@
         </details>
       </section>
     </main>
+    <div id="wash" aria-hidden="true"><span>Loading…</span></div>
     <small id="room-id" hidden></small>
     <script type="module" src="/src/main.js"></script>
   </body>
