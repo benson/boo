@@ -60,15 +60,20 @@ export function gazeRate(samples, watching) {
   if (samples[12 * 4] < 22) return 0
   let coverage = 0
   for (let i = 0; i < 100; i += 4) coverage += samples[i]
-  return (coverage / (25 * 255)) * (watching ? 1.75 : 1)
+  // A distant eye can occupy just a few samples. A clear centre is
+  // decisive, but a faint sliver in the fog should accumulate slowly.
+  const centre = clamp((samples[48] - 22) / 80, 0, 1)
+  const area = coverage / (25 * 255)
+  const resolved = clamp((area - 0.021) / 0.065, 0, 1)
+  return (0.93 * centre * resolved + 0.07 * area) * (watching ? 1.06 : 1)
 }
 
 export function stare(p, rate, dt, room = 1) {
   // Keep effects and sound on the original six-unit scale.
   if (room === 13) return
-  const limit = room === 12 ? 9 : room >= 9 ? 11 : room >= 5 ? 13 : 16
+  const limit = room === 12 ? 17.5 : room >= 9 ? 18 : room >= 5 ? 18.5 : 19
   const previous = p.stare
-  p.stare = clamp(previous + dt * (rate ? (rate * 6) / limit : -0.25), 0, 6)
+  p.stare = clamp(previous + dt * (rate ? (Math.min(1.06, rate) * 6) / limit : -0.25), 0, 6)
   // Exact critically damped step. A glance away changes the meter at
   // once, but the shelf and its pressure front carry on before reversing.
   const omega = 5
@@ -79,6 +84,18 @@ export function stare(p, rate, dt, room = 1) {
   p.tide = p.stare + (error + c * dt) * decay
   p.tideVelocity = (velocity - omega * c * dt) * decay
   if (p.stare >= 6) p.death = 0.001
+}
+
+// Integrate the patrol clock on physics ticks so the water solver sees
+// smooth motion even when several ticks run between renders. Coast to
+// 8% of cruising speed, then resume from the same point on the route.
+export function advancePatrol(p, room, dt) {
+  if (room === 2 || room === 6 || room === 12) {
+    if (!p.crossing && p.s <= 2.5) return
+    p.crossing += dt
+  }
+  const brake = clamp((p.tide ?? p.stare) / 1.4, 0, 1)
+  p.driftDelay = (p.driftDelay ?? 0) + dt * 0.92 * brake * brake * (3 - 2 * brake)
 }
 
 // The visible steel aprons and their collision share one measurement.
@@ -205,7 +222,7 @@ function balance(p, b, side, moving, slow, dt) {
 const still = () => 0
 export function tick(p, blocks, room, length, keys, dt) {
   p.time += dt
-  if ((room === 2 || room === 6 || room === 12) && (p.crossing || p.s > 2.5)) p.crossing += dt
+  advancePatrol(p, room, dt)
   const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
   const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
   const slow = keys.has('ShiftLeft') || keys.has('ShiftRight')

@@ -645,7 +645,11 @@ export function poolMaterial(base) {
       vec3 ocean=form.rgb*mix(vec3(1.),vec3(.52,.85,.95),smoothstep(24.,150.,hit));
       vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
       float radial=length(local.xy);
-      float head=1.-smoothstep(9.,18.,length(local.xy*vec2(.91,1.13)));
+      // Scattering through the broken folds softens the far outline.
+      float remote=smoothstep(30.,80.,hit);
+      vec2 fold=local.xy+remote*(vec2(3.4*sin(.32*local.y),2.2*sin(.27*local.x))+
+        4.2*(texture2D(focus,local.xy*.024).rg-.5));
+      float head=1.-smoothstep(9.-5.*remote,18.+7.*remote,length(fold*vec2(.85,1.09)));
       // Black cornea retains contrast long after the porous shelf is lost
       // in backscatter. Keep the unfiltered metric hit for gaze and shadows.
       float contrast=max(head,(1.-smoothstep(16.,79.,hit))*(1.-smoothstep(24.,85.,radial)));

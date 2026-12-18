@@ -47,14 +47,16 @@ test('Lap Pool – ten ropes and nine transfers', () => {
   move(length + 2)
 })
 test('idle floats stay calm then roll as the head approaches', () => {
+  // Lap Pool crossing. The pressure now stays at the authored lane,
+  // even with the observer at the far end of the pool.
   const p = player(11)
-  const rope = platform({ type: 'rope', w: 0.15, l: 8, top: 0.32 }, 0, 8)
-  const raft = platform({ type: 'raft', w: 1.8, l: 2, top: 0.33 }, 0, 14)
+  const rope = platform({ type: 'rope', w: 0.15, l: 8, top: 0.32 }, 0, 38)
+  const raft = platform({ type: 'raft', w: 1.8, l: 2, top: 0.33 }, 0, 44)
   const input = new Set()
   function sample() {
     p.y = 5
     p.vy = 0
-    tick(p, [rope, raft], 2, 30, input, step)
+    tick(p, [rope, raft], 2, 108, input, step)
   }
   for (let i = 0; i < 120; i++) sample()
   assert.ok(Math.abs(rope.x) < 0.006)
@@ -98,7 +100,7 @@ test('Slide Tower – three chairs, ladder, slide and exit', () => {
 test('only centred creature coverage counts, with extra danger under the eye', () => {
   const samples = new Uint8Array(100).fill(255)
   assert.equal(gazeRate(samples, false), 1)
-  assert.equal(gazeRate(samples, true), 1.75)
+  assert.equal(gazeRate(samples, true), 1.06)
   samples[48] = 0
   assert.equal(gazeRate(samples, true), 0)
   samples.fill(0)
@@ -108,12 +110,12 @@ test('only centred creature coverage counts, with extra danger under the eye', (
 
 test('exposure accumulates proportionally, drains only at zero and attacks at six', () => {
   const p = player()
-  stare(p, 1 / 3, 16)
+  stare(p, 1 / 3, 19)
   stare(p, 0, 1)
   assert.equal(p.stare, 1.75)
-  stare(p, 1, 11.3)
+  stare(p, 1, 13.4)
   assert.equal(p.death, 0)
-  stare(p, 1, 0.11)
+  stare(p, 1, 0.1)
   assert.ok(p.death)
 })
 

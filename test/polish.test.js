@@ -37,7 +37,7 @@ test('the gaze probe ignores a faint, filtered sliver at centre', () => {
   samples[48] = 21
   assert.equal(gazeRate(samples, true), 0)
   samples[48] = 255
-  assert.equal(gazeRate(samples, true), 1.75)
+  assert.equal(gazeRate(samples, true), 1.06)
 })
 
 test('a slow pass waits for the deck, then brings the cornea to the surface without changing scale', () => {

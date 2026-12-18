@@ -47,7 +47,7 @@ export function dart(seconds) {
     0.11 * (flick(1, 0.37) - flick(1.44, 0.63)) -
     0.24 * (flick(5.1, 0.64) - flick(7.3, 0.52)) +
     0.029 * (flick(5.75, 0.4) - flick(7.82, 0.46)) +
-    0.17 * (flick(13, 0.48) - flick(14.2, 0.67)) +
+    0.23 * (flick(14.25, 0.48) - flick(15.48, 0.67)) +
     0.002 * sinTremor(seconds)
   )
 }
@@ -278,29 +278,25 @@ export async function loadCreature(loader, focus, clock, swell) {
 export const metresPerUnit = 1
 export const turnPeriod = 540
 export function rise(stare) {
-  const u = smooth(stare, 1.2, 6)
+  const u = smooth(stare, 0.45, 6)
   return 1 - (1 - u) ** 1.42
 }
 // Every camera and the pressure solver share the same rigid transform.
 // The corneal pole reaches y=0 at contact. Local +Z is vertical.
-function anchor(model, viewer, stare, phase, x, s, depth) {
+function anchor(model, stare, phase, x, s, depth) {
   const a = rise(stare)
   model.rotation.set(-Math.PI / 2, 0, 0.16 + (phase * 2 * Math.PI) / turnPeriod, 'YXZ')
-  model.position.set(
-    T.MathUtils.lerp(x, viewer.x, a),
-    -12 - depth * (1 - a),
-    T.MathUtils.lerp(-s, viewer.z, a),
-  )
+  model.position.set(x, -12 - depth * (1 - a), -s)
 }
 // Release the tracking lag over the final sixth of the meter so that
 // physical contact coincides with the attack on every difficulty.
 function approach(p) {
   return T.MathUtils.lerp(p.tide ?? p.stare, p.stare, smooth(p.stare, 5, 6))
 }
-const targetEye = new T.Vector3()
 export function passUnder(model, n, p) {
   const [x, z] = origins[n]
-  const t = p.crossing - 1.8 * (1 - Math.exp(-p.crossing / 1.8))
+  const travel = Math.max(0, p.crossing - (p.driftDelay ?? 0))
+  const t = travel - 1.8 * (1 - Math.exp(-travel / 1.8))
   const u = (t - (n === 2 ? 11.2 : n === 6 ? 5.2 : 2.7)) / (n === 2 ? 31 : 19)
   const stare = approach(p)
   const free = 1 - rise(stare)
@@ -308,36 +304,32 @@ export function passUnder(model, n, p) {
   const lane = n === 2 ? 42 : n === 6 ? 21 : 28
   const drift = Math.tanh(u)
   const offset = (n === 6 ? -1 : 1) * (4 + 8 * drift)
-  anchor(
-    model,
-    targetEye.set(x + p.x, 0, z - p.s),
-    stare,
-    t,
-    x + offset,
-    lane - z + 6 * drift,
-    18 + 105 * (1 - lift),
-  )
+  anchor(model, stare, t, x + offset, lane - z + 6 * drift, 18 + 105 * (1 - lift))
   return lift * free
 }
-export function swim(model, viewer, n, p) {
+export function swim(model, n, p) {
   if (n === 2 || n === 6 || n === 12) return passUnder(model, n, p)
   const [x, z] = origins[n]
-  const phase = (p.phase ?? 0) + p.time + p.death
   const t = p.time + p.death
-  const cycle = (t * 2 * Math.PI) / (n === 10 ? 45 : 80)
+  const patrol = t - (p.driftDelay ?? 0)
+  const phase = (p.phase ?? 0) + patrol
   const deep = n >= 9 && n <= 11
-  const offset = deep ? 6 * Math.sin(cycle) : 10 * Math.sin(0.072 * phase + n)
-  const lane = n === 8 ? 16 : 15 + Math.min(19, 0.64 * t) + 8 * Math.sin(phase * 0.043)
-  const depth = deep ? 43 + 14 * Math.cos(cycle) : 68 + 3 * Math.sin(0.255 * phase)
-  anchor(model, viewer, approach(p), phase, x + offset, lane - z, depth)
+  // Independent world track. The maximum horizontal derivative is
+  // hypot(.37, .22 + .14) m/s, even before the patrol slows down.
+  const offset = deep ? 6 * Math.sin(patrol * 0.06) : 10 * Math.sin(0.037 * phase + n)
+  const lane =
+    n === 8 ? 16 : 15 + 19 * Math.tanh((0.22 * patrol) / 19) + 5 * Math.sin(0.028 * phase)
+  const depth = deep
+    ? 43 + 14 * Math.cos((patrol * 2 * Math.PI) / (n === 10 ? 45 : 80))
+    : 68 + 3 * Math.sin(0.255 * phase)
+  anchor(model, approach(p), (p.phase ?? 0) + t, x + offset, lane - z, depth)
   return 0
 }
 
-const sampleBody = new T.Object3D(),
-  viewer = new T.Vector3()
+const sampleBody = new T.Object3D()
 export function waterSource(p, n, out) {
   const [x, z] = origins[n]
-  swim(sampleBody, viewer.set(x + p.x, p.y + 1.65, z - p.s), n, p)
+  swim(sampleBody, n, p)
   out.x = sampleBody.position.x - x
   out.s = z - sampleBody.position.z
   out.depth = Math.max(0, -sampleBody.position.y - 12)
@@ -359,21 +351,14 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
   eye.updateProjectionMatrix()
   p.phase ??= elapsed - time
   useDetail = hasClose && quality.grid > 112
-  const pass = swim(body, eye.position, room, p)
+  const pass = swim(body, room, p)
   // Leave the eye open for the few seconds the slide passes the socket.
-  const eyeTime = room === 4 ? p.ride + 14 : room === 13 ? p.door + 14 : time
+  const eyeTime =
+    room === 4 && p.ride ? p.ride + 14 : room === 13 ? p.door + 14 : room === 8 ? time + 5 : time
   blink.value = lidAt(eyeTime)
   reveal.value = Math.max(pass, smooth(p.stare, 1.2, 5))
   if (p.title) {
-    anchor(
-      body,
-      eye.position,
-      0,
-      time,
-      9 + 9 * Math.sin(time * 0.077),
-      23,
-      54 + 5 * Math.cos(0.17 * time),
-    )
+    anchor(body, 0, time, 9 + 9 * Math.sin(time * 0.077), 23, 54 + 5 * Math.cos(0.17 * time))
   }
   daylight.value = horizon.visible = room === 13
   if (daylight.value) {
@@ -448,11 +433,11 @@ export function renderOcean(renderer, camera, size, p, room, clock, quality) {
       sideEye.position.set(-10, 5, 32).applyMatrix4(body.matrixWorld)
       sideEye.lookAt(body.position)
     } else {
-      // Look along the roots descending from the underside of the shelf.
-      const sweep = 18 * Math.sin(0.082 * time)
-      sideEye.up.set(0, 0, 1).applyQuaternion(body.quaternion)
-      sideEye.position.set(-56 + sweep, 76, -140).applyMatrix4(body.matrixWorld)
-      sideEye.lookAt(target.set(-65 + sweep, 171, -134).applyMatrix4(body.matrixWorld))
+      // The shaft glazing cuts across one socket at close range.
+      const sweep = 7 * Math.sin(0.095 * time)
+      sideEye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
+      sideEye.position.set(-6 + sweep, 1, 33).applyMatrix4(body.matrixWorld)
+      sideEye.lookAt(target.set(-7 + 0.45 * sweep, -3, 6).applyMatrix4(body.matrixWorld))
     }
     renderer.setRenderTarget(side)
     panorama.value = room === 8

@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { tide } from './tide.mjs'
 import { lock } from './world-lock.mjs'
 import { turns } from './turns.mjs'
 import { surges } from './surges.mjs'
@@ -17,8 +18,8 @@ const server = await createServer({
       transform(code, id) {
         if (process.env.WORLD_LOCK && id.endsWith('/src/view.js'))
           return code + '\nwindow.probe={T,hdr,water};'
-        if (process.env.WORLD_LOCK && id.endsWith('/src/ocean.js'))
-          return code + '\nwindow.animal=()=>({body,hit,shadow,origins});'
+        if ((process.env.WORLD_LOCK || process.env.TIDE) && id.endsWith('/src/ocean.js'))
+          return code + '\nwindow.animal=()=>({body,hit,shadow,origins,source:waterSource});'
         if (process.env.TURNS === '1' && id.endsWith('/src/view.js'))
           return code + '\nwindow.lightProbe={hdr,water,decode:T.DataUtils.fromHalfFloat};'
         if (id.endsWith('/src/main.js'))
@@ -33,7 +34,8 @@ const server = await createServer({
       import {field} from './surface.js'
       import {DataUtils} from 'three'
       import {camera} from './view.js'
-      window.check={camera,
+      import {advancePatrol} from './game.js'
+      window.check={camera,advancePatrol,
         profile(s,channel=0,attachment=0){
           const rt=field.heights.value.renderTarget
           const row=new Uint16Array(4*rt.width)
@@ -94,19 +96,21 @@ try {
       window.check.renderer.domElement.width,
     ]),
   )
-  const review = process.env.WORLD_LOCK
-    ? lock
-    : process.env.TURNS === '1'
-      ? turns
-      : process.env.SURGES === '1'
-        ? surges
-        : process.env.WATERLINE === '1'
-          ? waterline
-          : process.env.PEEKS === '1'
-            ? inspect
-            : null
+  const review = process.env.TIDE
+    ? tide
+    : process.env.WORLD_LOCK
+      ? lock
+      : process.env.TURNS === '1'
+        ? turns
+        : process.env.SURGES === '1'
+          ? surges
+          : process.env.WATERLINE === '1'
+            ? waterline
+            : process.env.PEEKS === '1'
+              ? inspect
+              : null
   const rooms = process.argv.slice(2).map(Number)
-  if (review === lock && !rooms.length) rooms.push(2)
+  if ((review === lock || review === tide) && !rooms.length) rooms.push(2)
   if (review === turns && !rooms.length) rooms.push(1, 2, 11)
   if (review && !rooms.length) rooms.push(...Array.from({ length: 13 }, (_, i) => i + 1))
   const shot = (name) => page.screenshot({ path: out + '/' + name + '.png' })

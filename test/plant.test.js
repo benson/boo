@@ -64,7 +64,7 @@ test('Drain Shaft: descend all nineteen angled ledges to the Deep End portal', (
   finish()
 })
 
-test('Plant links and thirteen-second exposure', () => {
+test('Plant links and 18.5-second exposure', () => {
   assert.equal(startRoom('?room=2'), 5)
   for (let i = 1; i <= 4; i++) {
     const n = startRoom('?room=2-' + i)
@@ -72,7 +72,7 @@ test('Plant links and thirteen-second exposure', () => {
     const p = spawn(n)
     stare(p, 1, 2, n)
     stare(p, 0, 1, n)
-    stare(p, 1, 11.53, n)
+    stare(p, 1, 17.26, n)
     assert.equal(p.death, 0)
     stare(p, 1, 0.02, n)
     assert.ok(p.death)
