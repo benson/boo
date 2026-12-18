@@ -521,7 +521,13 @@ export function sound(p, room) {
       state.wind = loop('wind', { at: [0, 1.5, 12], gain: dB(-10), wet: 0.3, ref: 2 })
       state.waves = loop('waves', { at: [0, 0, 16], gain: dB(-12), wet: 0.2, ref: 3 })
     }
-    if (p.door > 5 && !state.called) {
+    if (p.door > 8 && !state.surfaced) {
+      // Far out, something very large breaks the surface: a slow, heavy wash.
+      state.surfaced = true
+      play(pick(bank.splash), { at: [0, 0, 140], gain: dB(-4), rate: 0.38, wet: 0.1, ref: 30, filter: { freq: 700 } })
+    }
+    if (p.door > 9.5 && !state.called) {
+      // As it turns toward you: one long, low call.
       state.called = true
       play(pick(bank.moan), { bus: below, at: [0, 0, 120], gain: dB(-8), rate: 0.22, wet: 0, ref: 40, filter: { freq: 260 } })
     }
