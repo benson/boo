@@ -76,21 +76,25 @@ test('each eye pass eases off the trigger and carries through the whole arc', ()
     const p = spawn(room)
     const last = new Vector3()
     const rotation = model.quaternion.clone()
-    let travel = 0
+    let travel = 0,
+      closest = -Infinity
     for (let i = 0; i <= 70 * 60; i++) {
       p.crossing = i / 60
       passUnder(model, room, p)
       if (i) {
         const step = model.position.distanceTo(last)
-        assert.ok(step < (i === 1 ? 0.003 : 0.3))
+        assert.ok(step < (i === 1 ? 0.0001 : 0.8 / 60))
         assert.ok(rotation.angleTo(model.quaternion) < 0.0004)
         travel += step
+        closest = Math.max(closest, model.position.y)
       }
       last.copy(model.position)
       rotation.copy(model.quaternion)
     }
-    assert.ok(travel > 105)
-    assert.ok(model.position.y <= -134)
+    // The 12 m globe cruises 6.8–14.4 m below the surface.
+    assert.ok(travel > 15 && travel < 20)
+    assert.ok(Math.abs(closest + 18.8) < 0.001)
+    assert.ok(Math.abs(model.position.y + 26.4) < 0.001)
   }
 })
 

@@ -72,7 +72,7 @@ test('Plant links and 18.5-second exposure', () => {
     const p = spawn(n)
     stare(p, 1, 2, n)
     stare(p, 0, 1, n)
-    stare(p, 1, 17.26, n)
+    stare(p, 1, 17.78, n)
     assert.equal(p.death, 0)
     stare(p, 1, 0.02, n)
     assert.ok(p.death)

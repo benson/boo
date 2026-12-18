@@ -1,4 +1,5 @@
 import { shortWave, serviceTexture } from './air.js'
+import { advanceSwell, longMode, L } from './swell.js'
 import { sweep, film } from './displacement.js'
 import * as T from 'three'
 import { grid, fluidStep, speed, maxSources } from './waves.js'
@@ -24,6 +25,9 @@ function pass(uniforms, fragmentShader) {
   return mesh
 }
 const u = {
+  ...longMode,
+  prior: { value: null },
+  elapsed: { value: 0 },
   state: { value: null },
   transport: { value: null },
   detail: { value: null },
@@ -173,6 +177,53 @@ const fine = [0, 1].map(
   () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false }),
 )
 const detailPass = pass(u, shortWave)
+// Compose once, so lighting, water, spray, buoyancy and swimming
+// consume one surface. Keep the modal states separate for integration.
+const resolved = [0, 1].map(
+  () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, count: 2, depthBuffer: false }),
+)
+const resolve = pass(
+  u,
+  `
+varying vec2 st;
+uniform sampler2D state,transport,surge,discharge,shell,prior,sweptBed;
+uniform float elapsed;
+uniform vec2 inset;
+uniform vec3 extent;
+layout(location=1) out vec4 current;
+void main(){
+ vec2 p=mix(inset,1.-inset,st);
+ vec4 local=texture2D(state,st),a=texture2D(surge,p),q=texture2D(discharge,p);
+ vec2 block=texture2D(shell,p).rg;
+ vec4 ph=texture2D(prior,st);
+ float bed=texture2D(sweptBed,st).b;
+ float gap=max(0.,min(block.x,a.r)-bed);
+ float depth=${L}*tanh(gap/${L});
+ vec2 flow=q.xy/max(.22,depth);
+ float level=a.r+local.r;
+ if(block.y<5.){
+   level=min(level,block.x);
+   if(a.y>.001){
+     level=block.y+a.y;
+     flow=q.zw/max(.025,a.y);
+   }
+ }
+ // At a drying front the remaining water is the film on the hide.
+ if(bed>-.6 && level-bed<.022)level=min(level,bed-.004);
+ float v=(level-ph.x)/elapsed;
+ // Wetting a deck switches the visible interface from below the slab
+ // to above it. Only sheet growth is vertical water velocity.
+ if(block.y<5.)v=(max(0.,level-block.y)-max(0.,ph.x-block.y))/elapsed;
+ float foam=local.z;
+ float breaking=smoothstep(.55,2.4,length(flow))*smoothstep(.04,.3,abs(v));
+ float trail=texture2D(prior,st-flow*elapsed/extent.yz).z;
+ foam=max(foam,min(1.,trail*exp(-elapsed*1.6)+breaking*elapsed*3.));
+ float wet=max(level,ph.w*exp(-elapsed*.18)-elapsed*.004);
+ gl_FragColor=vec4(level,v,foam,wet);
+ current=texture2D(transport,st)+vec4(clamp(flow,vec2(-4.),vec2(4.)),0.,0.);
+}`,
+)
+let output = targets[0]
 const eye = new T.Camera()
 export const field = {
   film,
@@ -245,8 +296,8 @@ void main(){
 u.spacing = { value: new T.Vector2() }
 let current, resolution, raster, buffer
 function feedback(renderer, sea) {
-  u.state.value = targets[0].texture
-  u.transport.value = targets[0].textures[1]
+  u.state.value = output.texture
+  u.transport.value = output.textures[1]
   renderer.setRenderTarget(samples)
   renderer.render(gather, eye)
   renderer.readRenderTargetPixels(samples, 0, 0, sea.nx, sea.ns * 2, buffer)
@@ -298,18 +349,22 @@ export function surface(renderer, sea, tier) {
     samples.setSize(sea.nx, sea.ns * 2)
     buffer = new Uint16Array(sea.h.length * 8)
     renderer.setRenderTarget(null)
-    for (const rt of targets) rt.setSize(nx, ns)
+    for (const rt of [...targets, ...resolved]) rt.setSize(nx, ns)
     const color = renderer.getClearColor(new T.Color()),
       alpha = renderer.getClearAlpha()
     renderer.setClearColor(0, 0)
     renderer.setRenderTarget(fine[0])
     renderer.clear()
+    renderer.setRenderTarget(resolved[0])
+    renderer.clear()
     renderer.setRenderTarget(targets[0])
     renderer.clear()
+    output = targets[0]
     renderer.setClearColor(color, alpha)
   }
   if (sea.frames.length) {
-    sweep(renderer, sea, targets[0], u.stepSize.value)
+    sweep(renderer, sea, output, u.stepSize.value)
+    advanceSwell(renderer, sea, tier)
     u.moving.value = !!film.value
     u.activePlant.value = !!sea.services && !sea.isolated
     raster.update(sea.frames.length)
@@ -359,12 +414,23 @@ export function surface(renderer, sea, tier) {
         fine.reverse()
       }
     }
+    output = targets[0]
+    if (longMode.active.value) {
+      u.prior.value = resolved[0].texture
+      u.elapsed.value = sea.frames.length / 60
+      u.state.value = output.texture
+      u.transport.value = output.textures[1]
+      renderer.setRenderTarget(resolved[1])
+      renderer.render(resolve, eye)
+      resolved.reverse()
+      output = resolved[0]
+    }
     feedback(renderer, sea)
     sea.frames.length = 0
   }
   field.ripples.value = fine[0].texture
-  field.heights.value = targets[0].texture
-  field.currents.value = targets[0].textures[1]
+  field.heights.value = output.texture
+  field.currents.value = output.textures[1]
   field.capillary.value = targets[0].textures[2]
   renderer.setRenderTarget(null)
 }

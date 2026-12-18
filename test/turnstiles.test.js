@@ -135,14 +135,14 @@ test('streamed shelf adds relief while globe and lid keep fixed tessellation', (
     else assert.ok(fine > 5 * coarse)
   }
 })
-test('lid closes for seconds while a dart settles in under a second', () => {
+test('lid closes for seconds while an eye dart takes over a second', () => {
   assert.equal(lidAt(8), 0)
   assert.ok(lidAt(9.4) > 0.5 && lidAt(9.4) < 0.7)
   assert.equal(lidAt(10.75), 1)
   assert.ok(lidAt(12.5) > 0.4)
   assert.equal(lidAt(14.7), 0)
-  assert.ok(dart(5.75) - dart(5.1) < -0.22)
-  assert.ok(Math.abs(dart(8.4)) < 0.004)
+  assert.ok(dart(5.75 * 2.55) - dart(5.1 * 2.55) < -0.22)
+  assert.ok(Math.abs(dart(8.4 * 2.55)) < 0.004)
 })
 test('the animal turns over nine minutes and drifts slowly between stares', () => {
   const model = new Object3D()

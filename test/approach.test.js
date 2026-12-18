@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn, stare, gazeRate, advancePatrol } from '../src/game.js'
 import { waterSource, expression } from '../src/ocean.js'
 
-test('a sustained look takes 15–20 seconds in every flooded hall, even with eye contact', () => {
+test('a sustained look takes 18–20 seconds in every flooded hall, even with eye contact', () => {
   for (let n = 1; n <= 12; n++)
     for (const watching of [false, true]) {
       const p = spawn(n)
@@ -12,7 +12,7 @@ test('a sustained look takes 15–20 seconds in every flooded hall, even with ey
         p.time += 1 / 60
         stare(p, rate, 1 / 60, n)
       }
-      assert.ok(p.death && p.time >= 15 && p.time <= 20, JSON.stringify({ n, watching, t: p.time }))
+      assert.ok(p.death && p.time >= 18 && p.time <= 20, JSON.stringify({ n, watching, t: p.time }))
       assert.equal(waterSource(p, n, {}).depth, 0)
     }
 })
@@ -40,7 +40,7 @@ test('recognition blink and refocus follow the stare even late in a room', () =>
     const glance = advance(16.1)
     assert.equal(glance.lid, 0)
     assert.ok(glance.shift > 0.18)
-    const settled = advance(17.5)
+    const settled = advance(17.8)
     assert.ok(Math.abs(settled.shift) < 0.004)
     assert.ok(settled.dilation > open.dilation + 0.6)
     assert.equal(p.death, 0)

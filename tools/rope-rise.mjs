@@ -81,7 +81,7 @@ export function ropeRise({ mode }) {
   )
   const observer = Object.create(p)
   if (rope) Object.assign(observer, { s: 6.6, x: line.x + 2.35, y: -0.7, yaw: 1.06, pitch: -0.29 })
-  const indices = rope ? [12, 62, 77, 85, 102, 147] : [555, 711, 830, 916, 1004, 1138]
+  const indices = rope ? [12, 62, 77, 85, 102, 147] : [180, 480, 720, 840, 1004, 1138]
   const start = rope ? 0 : 540,
     end = rope ? 240 : 1140
   let frame = 0,
@@ -94,7 +94,8 @@ export function ropeRise({ mode }) {
     ropeLift = 0,
     under,
     up = 0,
-    firstWet
+    firstWet,
+    returned = 0
   let t0 = 0,
     cost = 0,
     frames = 0
@@ -134,6 +135,15 @@ export function ropeRise({ mode }) {
         const k = Math.floor((rt.width * 12.8) / 17.6),
           l = Math.floor((rt.height * 38) / room.length)
         renderer.readRenderTargetPixels(rt, k, l, 1, 1, data)
+        // At emergence measure the donor flux back to the water around
+        // the crown, not just the residual film at a single pixel.
+        if (i >= 840) {
+          const pixels = new Uint16Array(4 * rt.width * 256)
+          renderer.readRenderTargetPixels(rt, 0, l - 128, rt.width, 256, pixels)
+          for (let j = 0; j < pixels.length; j += 4)
+            returned +=
+              DataUtils.fromHalfFloat(pixels[j]) * field.stepSize.value.x * field.stepSize.value.y
+        }
         samples.push({
           i,
           peak,
@@ -189,6 +199,7 @@ export function ropeRise({ mode }) {
     ropeLift,
     peakBefore,
     up,
+    returned,
     bursts: sea.burstId,
     under,
     ms: cost / frames,
@@ -196,17 +207,21 @@ export function ropeRise({ mode }) {
   if (rope && (!under || under < 63 || under > 140 || line.y < 0.18))
     throw Error(JSON.stringify(report))
   if (!rope) {
-    const [early, , , before, , last] = samples
+    const [early, swell, , before, , last] = samples
     if (!(
       early.h < 0.08 &&
+      swell.h > 0.4 &&
       before.h > 0.1 &&
-      up > 0.35 &&
-      wall > 0.22 &&
+      up > 0.85 &&
+      wall > 0.6 &&
       firstWet < 17 &&
       outward > 0.2 &&
       inward < -0.1 &&
       last.y > last.h &&
-      last.film < 1 &&
+      // Saturation is no longer fixed at 4 mm. Rising skin entrains
+      // 1 + 3*v film units before the exposed sheet starts draining.
+      last.film < 1 + 3 * last.v &&
+      returned > 0 &&
       last.film > 0 &&
       ropeLift > 0.6 &&
       sea.burstId > 0

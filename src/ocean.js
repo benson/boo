@@ -44,7 +44,7 @@ export function lidAt(seconds) {
   return smooth(t, 8, 10.6) * (1 - smooth(t, 11, 14.6))
 }
 export function dart(seconds) {
-  const t = seconds % 17
+  const t = (seconds / 2.55) % 17
   const flick = (start, duration) => smooth(t, start, start + duration)
   return (
     0.11 * (flick(1, 0.37) - flick(1.44, 0.63)) -
@@ -62,7 +62,7 @@ function sinTremor(t) {
 export function expression(time, stare, age) {
   const attention = smooth(stare, 1.5, 3)
   const closing = smooth(age, 0.04, 1.73) * (1 - smooth(age, 1.96, 3.93))
-  const glance = smooth(age, 3.45, 3.99) - smooth(age, 4.61, 5.23)
+  const glance = smooth(age, 2.82, 4.1) - smooth(age, 4.25, 5.62)
   return {
     lid: Math.max(closing, lidAt(time) * (1 - attention)),
     shift: (1 - attention) * dart(time) + attention * (0.194 * glance + 0.002 * sinTremor(time)),
@@ -84,7 +84,7 @@ export function follow(
   gaze.setFromUnitVectors(resting, direction.normalize())
   const swing = identity.angleTo(gaze)
   if (swing > 0.65) gaze.slerp(identity, 1 - 0.65 / swing)
-  pupil.slerp(gaze, 1 - Math.exp(-dt * 11))
+  pupil.slerp(gaze, 1 - Math.exp(-dt * 3.4))
   return angle < 0.7 && Math.abs(shift) < 0.16 && lid < 0.86
 }
 const hit = new T.WebGLRenderTarget(1, 1, {
@@ -112,7 +112,7 @@ plan.rotation.x = -Math.PI / 2
 // Use the same vertex program (including lid morphs) as the colour pass.
 function captureTop(renderer, rt, domain) {
   const { left, right, length } = domain
-  Object.assign(plan, { left, right, top: length })
+  Object.assign(plan, { left, right, top: length, bottom: domain.bottom ?? 0 })
   plan.position.copy(lighting.oceanOrigin.value)
   plan.position.y = 40
   plan.updateProjectionMatrix()
@@ -280,12 +280,16 @@ export async function loadCreature(loader, clock) {
           localView=observer+2.*cross(pupil.xyz,cross(pupil.xyz,observer)-pupil.w*observer)-position;
         }else if(lid){
           // Slide over the wet sphere, meeting along a shallow curved seam.
-          float band=1.-smoothstep(.0,.94,_rim);
+          // Only the supple inner margin slides. Moving the entire socket
+          // opens a multi-metre cavity behind it on each blink.
+          float band=1.-smoothstep(.0,.32,_rim);
           float envelope=1.-smoothstep(.73,1.,_rim);
           float closed=-.96+.011*p.x*p.x;
           float old=sqrt(max(.25,144.-dot(p.xy,p.xy))+3.);
           p.y=mix(p.y,closed,blink*band);
-          p.z+=envelope*(sqrt(max(.25,144.-dot(p.xy,p.xy))+3.)-old);
+          float shell=sqrt(max(.25,144.-dot(p.xy,p.xy))+3.);
+          float tissue=p.z-old;
+          p.z+=envelope*(shell-old)-blink*band*(tissue-.065);
           p.z=min(p.z,12.28);
         }else{
           float r=length(p.xy);
@@ -343,14 +347,15 @@ export function rise(stare) {
 // Every camera and the pressure solver share the same rigid transform.
 // The final metre of lift breaches the free surface. Local +Z is vertical.
 function anchor(model, stare, phase, x, s, depth) {
-  const a = rise(stare)
+  // Match a horizontal tangent at rest to a constant terminal speed.
+  // Blend out the distant patrol completely before the last two metres.
+  const y = T.MathUtils.lerp(-depth, 1.35 + 0.99 * (stare - 6), smooth(stare, 0.45, 3.15))
   model.rotation.set(-Math.PI / 2, 0, 0.16 + (phase * 2 * Math.PI) / turnPeriod, 'YXZ')
-  model.position.set(x, -12 - depth * (1 - a) + 1.35 * smooth(stare, 4.55, 6), -s)
+  model.position.set(x, -12 + y, -s)
 }
-// Release the tracking lag over the final sixth of the meter so that
-// physical contact coincides with the attack on every difficulty.
+// Never snap away the inertial lag, even at contact.
 function approach(p) {
-  return T.MathUtils.lerp(p.tide ?? p.stare, p.stare, smooth(p.stare, 5, 6))
+  return p.tide ?? p.stare
 }
 export function passUnder(model, n, p) {
   const [x, z] = origins[n]
@@ -363,7 +368,7 @@ export function passUnder(model, n, p) {
   const lane = n === 2 ? 37 : n === 6 ? 21 : 28
   const drift = Math.tanh(u)
   const offset = (n === 6 ? -1 : 1) * (4 + 8 * drift)
-  anchor(model, stare, t, x + offset, lane - z + 6 * drift, 18 + 105 * (1 - lift))
+  anchor(model, stare, t, x + offset, lane - z + 6 * drift, 6.8 + 7.6 * (1 - lift))
   return lift * free
 }
 export function swim(model, n, p) {
@@ -403,8 +408,8 @@ function patrol(model, n, p) {
   const lane =
     n === 8 ? 16 : 15 + 19 * Math.tanh((0.22 * patrol) / 19) + 5 * Math.sin(0.028 * phase)
   const depth = deep
-    ? 43 + 14 * Math.cos((patrol * 2 * Math.PI) / (n === 10 ? 45 : 80))
-    : 68 + 3 * Math.sin(0.255 * phase)
+    ? 10 + 2 * Math.cos((patrol * 2 * Math.PI) / (n === 10 ? 45 : 80))
+    : 11 + 1.6 * Math.sin(0.14 * phase)
   anchor(model, approach(p), (p.phase ?? 0) + t, x + offset, lane - z, depth)
   return 0
 }

@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { swell } from './deep.mjs'
 import { living } from './living.mjs'
 import { ropeRise } from './rope-rise.mjs'
 import { study } from './real-water.mjs'
@@ -123,6 +124,7 @@ try {
     ]),
   )
   const reviews = {
+    DEEP: swell,
     LIVING: living,
     ROPE_RISE: ropeRise,
     STUDY: study,

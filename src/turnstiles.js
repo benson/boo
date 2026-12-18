@@ -180,7 +180,7 @@ function glaze(material, lightMap, corners) {
       // wet vertical tile from the same fixtures seen in the mirror.
       vec3 glazedNormal=inverseTransformDirection(normal,viewMatrix);
       float upright=1.-smoothstep(.15,.72,abs(glazedNormal.y));
-      reflectedLight.directDiffuse *= .035+.56*upright*(1.-smoothstep(1.9,3.,bathPoint.y));`,
+      reflectedLight.directDiffuse *= mix(.035,1.,upright);`,
         )
         .replace('#include <envmap_physical_pars_fragment>', ibl)
         .replace(
@@ -542,7 +542,7 @@ export function poolMaterial(base) {
       vec3 color=mix(environment,textureLod(tDiffuse,planar,rough*3.65).rgb,border(planar));
       // Nearby decks and railings can lie well in front of that box.
       // Ray march only where the disturbed surface can see those hits.
-      if(rough>.065 && ray.y>.02){
+      if(rough>.065 && ray.y>.08){
         vec3 start=(viewMatrix*vec4(wp,1.)).xyz;
         vec3 dir=mat3(viewMatrix)*ray;
         float t=.09, front=0.;
@@ -682,7 +682,7 @@ export function poolMaterial(base) {
       float head=1.-smoothstep(9.,20.,length(local.xy));
       float visible=(1.-smoothstep(80.,145.,waterPath))*smoothstep(.18,.52,facing)*(1.-solid);
       float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
-      gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.27,.36,.35),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
+      gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.27,.36,.35),smoothstep(12.,65.,distance(cameraPosition,wp))*.68*(1.-fresnel)),1.-danger);
     }`,
   })
 }

@@ -4,7 +4,7 @@ import { platform, player, tick } from '../src/game.js'
 import { rigCable, stepCable, displaced, footing, radius } from '../src/cable.js'
 import { Basin } from '../src/waves.js'
 import { paddle, plunge } from '../src/swimming.js'
-import { column, penetration } from '../src/displacement.js'
+import { column, L as penetration } from '../src/swell.js'
 
 const line = () => platform({ type: 'rope', w: 0.15, l: 8, top: 0.32 }, 0, 8)
 test('elliptical floats balance their mass at draft, sink locally, reverse and settle', () => {
@@ -59,11 +59,11 @@ test('running transfers load along the wire, stopping or a hard landing starts s
   }
 })
 test('swept columns integrate exactly across partial emergence, depth and reversal', () => {
-  for (const y of [-30, -6, -2, -0.1]) {
+  for (const y of [-30, -6, -2.01, -1.99, -0.1, 0.5]) {
     const flux = (column(y + 0.001) - column(y - 0.001)) / 0.002
-    assert.ok(Math.abs(flux - (1 - y / penetration) ** -2) < 1e-6)
+    assert.ok(Math.abs(flux - Math.min(1, Math.exp((y + 2) / penetration))) < 1e-6)
   }
-  assert.equal(column(1), column(0))
+  assert.equal(column(1) - column(0), 1)
   let sum = 0
   for (let i = 0; i < 80; i++) sum += column(-6 + (i + 1) * 0.1) - column(-6 + i * 0.1)
   assert.ok(Math.abs(sum + column(-6) - column(2)) < 1e-10)

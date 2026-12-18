@@ -22,6 +22,52 @@ export function living({ mode }) {
   const wall = [2.12, 1.56, 2.15, -1.755, -0.75]
   const low = [3.78, 1.16, 0.136, -1.72, -0.066]
   const face = [5.12, 1.6, 0.5, 1.83, -0.21]
+  if (mode === 'wall-flux') {
+    // Measure diffuse ceramic only. Reject the bright pump lamp, metal
+    // grilles and the probe blend at the edge of the mirror frustum.
+    const { hdr, water } = window.probe,
+      m = water.material
+    set(3.78, 1.16, 0.05, -1.72, -0.03)
+    for (let i = 0; i < 120; i++) {
+      waterStep()
+      if (i % 3 === 2) render()
+    }
+    take('glance')
+    m.fragmentShader = m.fragmentShader
+      .replace('vec3 reflectedLight(vec3 ray', 'float incidentWall; vec3 reflectedLight(vec3 ray')
+      .replace(
+        'vec3 color=mix(environment,',
+        'incidentWall=border(planar)>.999?textureLod(tDiffuse,planar,rough*3.65).g:0.; vec3 color=mix(environment,',
+      )
+      .replace(
+        /gl_FragColor=vec4\(mix\(pool,.*;/,
+        `
+      vec3 tile=wp+ray*((-.18-wp.z)/ray.z);
+      bool ceramic=ray.z>.01 && tile.x>4.2 && tile.x<8.1 && abs(tile.x-5.73)>.61 &&
+          tile.y>.04 && tile.y<.7 && facing<.065 && incidentWall>.01 && incidentWall<.6;
+      gl_FragColor=ceramic?vec4(incidentWall,reflected.g,fresnel,-2.):vec4(0.);`,
+      )
+    m.needsUpdate = true
+    render()
+    const buf = new Uint16Array(4 * hdr.width * hdr.height)
+    renderer.readRenderTargetPixels(hdr, 0, 0, hdr.width, hdr.height, buf)
+    let input = 0,
+      output = 0,
+      transferred = 0,
+      count = 0
+    const half = c.DataUtils.fromHalfFloat
+    for (let i = 0; i < buf.length; i += 4)
+      if (half(buf[i + 3]) === -2) {
+        input += half(buf[i])
+        output += half(buf[i + 1])
+        transferred += half(buf[i + 2]) * half(buf[i + 1])
+        count++
+      }
+    const report = { count, mirror: output / input, afterFresnel: transferred / input }
+    if (!(count > 100 && report.mirror > 0.98 && report.afterFresnel > 0.67))
+      throw Error(JSON.stringify(report))
+    return { shots, ...report }
+  }
   if (mode === 'mirror') {
     const m = window.probe.water.material
     m.fragmentShader = m.fragmentShader.replace(
