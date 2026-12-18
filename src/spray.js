@@ -151,14 +151,17 @@ function plume(sheet) {
         ? `
    // A stretching film thins and perforates toward its free edge.
    vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
-   float q=v.x+.008*sin(v.y*8.+v.x*24.);
-   float lace=sin(q*227.+v.y*2.)*sin(v.y*14.+84.*q)+.4*sin(q*770.-v.y*5.);
+   // Infer sheet area per unit of emitted material from the two
+   // Jacobians. A stretched film transmits more light and ruptures.
+   vec2 a=dFdx(v),b=dFdy(v);
+   float area=length(cross(dFdx(point),dFdy(point)))/max(.00000001,abs(a.x*b.y-b.x*a.y));
    float rim=smoothstep(.92,1.,v.y);
-   float cover=smoothstep(-1.04,-.49,lace-.75*v.y+.3*rim);
-   vec2 bend=(mat3(viewMatrix)*normal).xy*(.002+.012*(1.-v.y)+.004*lace);
+   float film=min(.012,.0012/max(.05,area));
+   float cover=smoothstep(.00015,.0008,film);
+   vec2 bend=(mat3(viewMatrix)*normal).xy*film;
    vec3 through=texture2D(behind,gl_FragCoord.xy/resolution+bend).rgb;
    float grazing=pow(1.-abs(dot(view,normal)),3.);
-   float thickness=.012*(1.-v.y)/max(.2,abs(dot(view,normal)));
+   float thickness=film/max(.2,abs(dot(view,normal)));
    vec3 glass=throughWater(through,thickness)+vec3(.35,.54,.56)*energy*(.06+grazing+pow(abs(dot(normal,halfAngle)),42.));
    gl_FragColor=vec4(glass+vec3(.28,.4,.43)*rim*energy,alpha*cover*(.48+.38*rim));
   `

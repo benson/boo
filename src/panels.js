@@ -1,10 +1,12 @@
+import { transport } from './optics.js'
+import { incident, lighting } from './lighting.js'
 import { field, sampleField } from './surface.js'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
 // Keep a single live planar view. More distant mirrors use the room probe.
 // A simple water proxy avoids recursive mirrors and screen-space refraction
-// from the wrong eye. One changing-room panel sees a black pool.
+// from the wrong eye. Use the real field, fixture atlas and room probe.
 const pane = new T.PlaneGeometry(3.14, 1.89)
 const live = new Reflector(pane, {
   textureWidth: 768,
@@ -12,18 +14,38 @@ const live = new Reflector(pane, {
   multisample: 0,
   color: 0xb9c8c7,
 })
-const proxy = new T.MeshBasicMaterial()
-proxy.onBeforeCompile = (shader) => {
-  Object.assign(shader.uniforms, field)
-  shader.vertexShader =
+const proxy = new T.ShaderMaterial({
+  uniforms: { ...field, ...lighting, roomProbe: { value: null } },
+  vertexShader:
     sampleField +
-    shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `
-    vec3 transformed=position;
-    transformed.z+=elevation(basinUV((modelMatrix*vec4(position,1.)).xyz));`,
-    )
-}
+    `
+ varying vec3 world;
+ void main(){
+   world=(modelMatrix*vec4(position,1.)).xyz;
+   world.y+=elevation(basinUV(world));
+   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+ }`,
+  fragmentShader:
+    sampleField +
+    incident +
+    transport +
+    `
+ varying vec3 world;
+ uniform samplerCube roomProbe;
+ void main(){
+   vec2 n=slope(basinUV(world));
+   vec3 N=normalize(vec3(n.x,1.,n.y)),V=normalize(cameraPosition-world);
+   vec3 reflection=textureCube(roomProbe,reflect(-V,N)).rgb;
+   float fresnel=.021+.979*pow(1.-clamp(dot(V,N),0.,1.),5.);
+   vec3 ray=refract(-V,N,1./seaIOR);
+   vec3 deep=vec3(0.);
+   for(int i=0;i<6;i++){
+     float t=(float(i)+.5)*1.5;
+     deep+=1.5*scatterAt(incidentAt(world+t*ray),ray,t,-ray.y*t);
+   }
+   gl_FragColor=vec4(mix(deep,reflection,fresnel),1.);
+ }`,
+})
 const pool = new T.Mesh(new T.PlaneGeometry(34, 56, 160, 264), proxy)
 pool.rotation.x = -Math.PI / 2
 pool.position.set(0, 0, -19)
@@ -42,7 +64,6 @@ export function mountPanels(hall) {
       const panel = new T.Mesh(pane, silver)
       panel.position.copy(point.position)
       panel.rotation.set(0.22, point.userData.yaw, 0, 'YXZ')
-      panel.userData.dark = point.userData.dark
       const rim = new T.Mesh(new T.BoxGeometry(3.25, 2, 0.075), frame)
       rim.position.z = -0.045
       panel.add(rim)
@@ -70,7 +91,7 @@ export function reflectPanel(renderer, scene, camera, enabled) {
   live.position.copy(best.position)
   live.quaternion.copy(best.quaternion)
   live.updateMatrixWorld()
-  pool.material.color.setHex(best.userData.dark ? 0x03070c : 0x478c89)
+  proxy.uniforms.roomProbe.value = scene.environment
   scene.add(pool)
   best.visible = false
   live.onBeforeRender(renderer, scene, camera)

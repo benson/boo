@@ -223,16 +223,8 @@ export function solve(p, blocks, n, length, tide) {
   if (p.time + p.death < sea.time + dt - 1e-6) return
   sea.displace(p)
   if (sea.stream) tide = flat
-  if (n === 3) {
-    for (const x of [-4.35, 4.35])
-      for (const s of [12, 26, 41]) {
-        // Stratified quadrature over the 48 outlets of each shower rose.
-        const j = Math.floor(sea.random() * 48)
-        const a = (j * Math.PI) / 24,
-          r = 1.74 + 0.054 * Math.cos(j * 3)
-        sea.impulse(x + Math.cos(a) * r, s + Math.sin(a) * r, 0.19, -0.28)
-      }
-  }
+  // The fountain jets enter the surface grid directly, outside the
+  // limited transient impact queue.
   if (p.ride && p.s < 43) sea.impulse(0, p.s, 0.78, -0.24)
   if (!sea.stream && n === 6)
     for (const b of blocks)

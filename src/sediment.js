@@ -42,6 +42,18 @@ const advection = new T.Points(
   vec2 st=basinUV(vec3(p.x,0.,p.y));
   if(all(greaterThan(st,vec2(0.)))&&all(lessThan(st,vec2(1.))))
     p+=elapsed*textureLod(currents,st,0.).xy*vec2(1.,-1.)*exp(-.37*depth);
+  // Integrate unresolved horizontal dispersion in parcel space. Use
+  // two independent increments with variance 2 D dt per axis. Motion
+  // stops with the sim, and eddy diffusivity increases with current.
+  vec2 flow=textureLod(currents,st,0.).xy;
+  float diffusivity=.000006+.00022*length(flow)*exp(-.37*depth);
+  uvec2 h=uvec2(gl_VertexID,uint(round(seconds*60.)));
+  h=h*1664525u+1013904223u;
+  h.x+=h.y*747796405u;
+  h.y+=h.x*2891336453u;
+  h=(h^(h>>16u))*2246822519u;
+  h=(h^(h>>13u))*3266489917u;
+  p+=sqrt(24.*diffusivity*elapsed)*(vec2(h)/4294967295.-.5);
   nextPoint=vec3(p.x,-depth,p.y);
   gl_Position=vec4((vec2(c)+.5)/vec2(200.,180.)*2.-1.,0.,1.);
   gl_PointSize=1.;
@@ -55,7 +67,6 @@ const material = new T.ShaderMaterial({
     ...field,
     ...lighting,
     submerged: { value: null },
-    seconds,
     parcels: { value: null },
     pixels: { value: 0 },
   },
@@ -69,20 +80,13 @@ const material = new T.ShaderMaterial({
     transport +
     `
     uniform sampler2D parcels,submerged;
-    uniform float seconds,pixels;
+    uniform float pixels;
     varying vec3 energy;
     varying vec4 footprint;
-    vec3 jitter(float k){
-      return fract(sin(k+vec3(0.,2.,4.))*2134.5)-.5;
-    }
     void main(){
-      float t=seconds;
       vec3 p=texelFetch(parcels,ivec2(gl_VertexID%200,gl_VertexID/200),0).xyz;
       float depth=-p.y;
       float phase=dot(position,vec3(73.,151.,91.));
-      float frame=t*4.+phase;
-      float k=phase+floor(frame);
-      p+=.019*mix(jitter(k),jitter(k+1.),smoothstep(0.,1.,fract(frame)));
       // Vertical excursions follow the local surface and decay with depth.
       vec2 st=basinUV(p);
 

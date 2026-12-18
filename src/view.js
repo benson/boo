@@ -248,6 +248,8 @@ export function draw(p, room) {
     scene.fog.color.setHex(0x567982)
     scene.fog.density = room === 12 ? 0.027 : 0.022
   }
+  const { r, g, b } = scene.fog.color
+  uniforms.airFog.value.set(r, g, b, scene.fog.density)
   water.visible = false
   const length = uniforms.poolLength.value
   water.position.z = -length / 2
