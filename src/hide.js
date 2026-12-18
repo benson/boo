@@ -1,6 +1,9 @@
+import { incident } from './lighting.js'
 // Bind-space triplanar gradients keep the pattern attached to the moving hide.
 // A second, rotated octave breaks up long folds. Alpha carries pigment.
 export const hideShader = `
+${incident}
+uniform vec3 oceanOrigin;
 uniform mat4 modelMatrix;
 uniform bool rakingLight,daylight,panorama,ocular,iris,cup;
 uniform float reveal,clock;
@@ -51,28 +54,24 @@ void main(){
     occlusion=mix(.08,1.,smoothstep(.13,.86,cupUV.x));
     hide*=mix(.48,1.,cupUV.y);
   }
-  vec3 sun=normalize(vec3(.32,1.,-.21));
-  vec2 q=world.xz-world.y*sun.xz;
-  // In the glass views the camera travels with the body. Keep gravity
-  // vertical in that volume, even as the distant world-space rig turns.
-  vec3 localSun=normalize(rakingLight?vec3(-.23,-.54,1.):vec3(.18,1.,.31));
-  if(panorama){
-    sun=normalize(mat3(modelMatrix)*localSun);
-    q=24.*(rakingLight?p.xy-p.z*localSun.xy:p.xz-p.y*localSun.xz);
-  }
+  // Use the deformed world point, even in the two observation cameras.
+  vec3 hall=world-oceanOrigin;
+  vec4 light=incidentAt(hall);
+  float beam=light.x/(.28+light.x);
+  vec3 sun=normalize(vec3(-light.g,max(.001,light.r),light.b));
   float upper=smoothstep(.04,.67,dot(base,sun));
   float lambert=max(0.,dot(n,sun));
-  float lens=texture2D(focus,q*.0047+clock*vec2(.0008,.00035)).r;
-  float beam=smoothstep(.26,.68,texture2D(dermis,q*.0017+clock*.0003).a);
-  float caustic=upper*lens*(.25+.75*beam);
+  vec2 q=hall.xz+sun.xz*max(0.,-hall.y);
+  float lens=texture2D(focus,q*.056+clock*.00042).r;
+  float caustic=upper*light.a/(.23+light.a)*(.21+.94*lens);
   float rim=pow(1.-clamp(dot(base,v),0.,1.),3.);
-  float diffuse=(.075+lambert*(.72+.57*beam+1.17*caustic))*occlusion;
+  float diffuse=(.075+lambert*(.38+1.28*beam+1.17*caustic))*occlusion;
   vec3 water=vec3(.002,.023,.047);
   if(panorama){
     // The tunnel looks across the open sea, the shaft across the much
     // nearer arm crown. Absorb red first. Let the long arms disappear.
     float path=rakingLight?max(0.,d-105.):max(0.,d-430.);
-    float sinking=rakingLight?max(0.,-p.z-19.):max(0.,4.-p.y);
+    float sinking=max(0.,-world.y)*.029;
     vec3 trans=exp(-vec3(.0048,.0024,.0018)*path-sinking*.075);
     vec3 film=hide*diffuse*1.55+vec3(.017,.08,.095)*upper*(.25+caustic)*lambert;
     film+=vec3(.015,.08,.11)*upper*rim;
@@ -82,7 +81,7 @@ void main(){
     return;
   }
   float nearLight=max(.48*(1.-smoothstep(85.,235.,d)),reveal);
-  float rake=max(0.,dot(n,normalize(vec3(-.69,.45,-.42))));
+  float rake=lambert*(.34+.96*beam);
   vec3 film=hide*(diffuse+nearLight*(.23+2.65*rake));
   film+=nearLight*vec3(.034,.164,.205)*(.32+1.21*caustic)*(.24+.76*beam)*(upper*rim+rake);
   if(rakingLight)film+=vec3(.04,.19,.22)*(.17+caustic)*(rim*.3+lambert);
@@ -90,7 +89,7 @@ void main(){
     // A dark globe below the brow. Restrict the catchlight to the
     // reflecting part of the cornea, leaving the pupil black.
     float catchLight=pow(max(dot(base,normalize(v+sun)),0.),180.);
-    float reflection=pow(max(0.,dot(reflect(-v,base),normalize(vec3(.41,.87,-.26)))),24.);
+    float reflection=pow(max(0.,dot(reflect(-v,base),sun)),24.);
     vec3 eyeDelta=vec3(abs(p.x),p.yz)-socket;
     float theta=atan(eyeDelta.y-.05,dot(eyeDelta.xz,vec2(-.44,.9)));
     float radius=length(cross(eyeDelta,normalize(vec3(.902,.072,.43))));
@@ -98,10 +97,10 @@ void main(){
     float band=smoothstep(.255,.31,radius)*(1.-smoothstep(.3,.375,radius));
     vec3 irisColor=vec3(.074,.067,.049)*(.19+1.82*fibre);
     // Diffuse reflection of the lit surface through a cloudy cornea.
-    float skylight=pow(max(0.,dot(base,normalize(v+vec3(-.5,1.,.3)))),54.);
+    float skylight=pow(max(0.,dot(base,normalize(v+sun))),54.);
     vec3 globe=vec3(.002,.003,.004)*(.67+dye);
     film=(iris?mix(globe,irisColor,band):globe)*(.36+1.08*lambert);
-    film+=vec3(.31,.56,.62)*(.55*catchLight+.23*reflection+.046*rim+.117*skylight);
+    film+=vec3(.31,.56,.62)*(.22+.9*beam)*(.55*catchLight+.23*reflection+.046*rim+.117*skylight);
   }
   if(daylight){
     if(world.y<.5)discard;

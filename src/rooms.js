@@ -1,3 +1,4 @@
+import { fixtures } from './lighting.js'
 import { suspended } from './buoyancy.js'
 import { model } from './assets.js'
 import { dress, figures, screens } from './afterhours.js'
@@ -146,6 +147,7 @@ export async function enter(n, deaths) {
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
   current.trays = current.blocks.filter((b) => suspended(b, n))
+  fixtures(hall, n, current.blocks, current.trays)
   bindTrays(hall, current.trays)
   // Use the existing board pivot and locker stop audio hooks. Only the
   // sound adapter sees these events, never the collision list.
