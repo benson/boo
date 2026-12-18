@@ -77,7 +77,9 @@ export function lock() {
   const plain = frame(0)
   const composite = track(plain, frame(0.5), point(w * 0.64, h * 0.52, plain.c), 1)
   // Track the iris in the normal composite as well as the distant shelf.
-  p.stare = 4.4
+  // The rise no longer pulls the eye under the viewer. Observe the
+  // exposed iris between the lane ropes, as in the timed approach.
+  Object.assign(p, { stare: 4.4, s: 35, x: 1.85, pitch: -1.41 })
   const near = frame(0)
   // Project a point on the rotating globe, 4.2 m from the pupil axis.
   const globe = body
@@ -91,7 +93,7 @@ export function lock() {
   // The pupil sits near the yaw axis. Turn farther to keep the
   // displacement above 80 pixels even on the smallest render target.
   const iris = track(near, frame(0.8), landmark, 1, 32)
-  p.stare = 0
+  Object.assign(p, { stare: 0, s: 25, x: 0.4, pitch: -1 })
   // Isolate the actual caustic contribution in red, shafts in green,
   // diffuse skin in blue and obstruction depth in alpha.
   body.traverse((o) => {
