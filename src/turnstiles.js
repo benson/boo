@@ -522,7 +522,13 @@ export function poolMaterial(base) {
     uniform samplerCube enclosure;
     uniform mat4 toSculpt;
     uniform vec2 size;
+    #ifdef PARTICLE_PHASE
+    uniform sampler2D fluid,backdrop;
+    uniform mat4 inverseLens;
+    vec3 wp;
+    #else
     varying vec3 wp;
+    #endif
     float linearZ(float d){return .035/(1.-d*.9999);}
     float border(vec2 uv){
       vec2 d=min(uv,1.-uv);
@@ -571,16 +577,42 @@ export function poolMaterial(base) {
       return color;
     }
     void main(){
+      vec2 uv=gl_FragCoord.xy/size;
+      #ifdef PARTICLE_PHASE
+      vec4 layer=texture2D(fluid,uv);
+      if(layer.a<.08)discard;
+      float surface=layer.x/layer.a;
+      vec3 d=(inverseLens*vec4(uv*2.-1.,1.,1.)).xyz;
+      wp=cameraPosition+transpose(mat3(viewMatrix))*d*(surface/-d.z);
+      gl_FragDepth=(1.-.035/surface)/.9999;
+      #else
+      float surface=linearZ(gl_FragCoord.z);
+      #endif
       vec3 eye=normalize(cameraPosition-wp);
       vec2 p=wp.xz;
-      vec2 uv=gl_FragCoord.xy/size;
       vec2 st=basinUV(wp);
       vec4 state=texture2D(heights,st);
       vec2 n=slope(st);
       // Snell refraction to the first submerged solid. Estimate travel
       // from the undistorted depth then reproject the bent ray in metres.
       vec3 N=normalize(vec3(n.x,1.,n.y));
-      float surface=linearZ(gl_FragCoord.z);
+      #ifdef PARTICLE_PHASE
+      float rise=wp.y-elevation(st);
+      if(rise<=0.)discard;
+      // Reconstruct tangents from smoothed particle depths. Reject
+      // neighbours on other sheets or the empty background.
+      vec2 px=1./vec2(textureSize(fluid,0));
+      vec4 a=texture2D(fluid,uv+vec2(px.x,0.)), b=texture2D(fluid,uv-vec2(px.x,0.));
+      vec4 c=texture2D(fluid,uv+vec2(0.,px.y)), e=texture2D(fluid,uv-vec2(0.,px.y));
+      vec4 dz=vec4(a.x,b.x,c.x,e.x)/max(vec4(a.a,b.a,c.a,e.a),vec4(.001))-surface;
+      dz*=1.-smoothstep(vec4(.04),vec4(.16),abs(dz));
+      vec2 grad=(dz.xz-dz.yw)*vec2(lens[0][0],lens[1][1])/(4.*px*surface);
+      vec3 normal=transpose(mat3(viewMatrix))*normalize(vec3(grad.xy,1.+dot(grad,d.xy/d.z)));
+      float separate=smoothstep(.004,.095,rise);
+      N=normalize(mix(N,normal,separate));
+      float thickness=layer.b;
+      state.z=mix(state.z,layer.g,separate);
+      #endif
       float depth=linearZ(texture2D(depthTex,uv).r)-surface;
       vec2 glassUV=uv;
       if(depth>0.&&surface+depth<349.){
@@ -656,6 +688,15 @@ export function poolMaterial(base) {
       }
       // Bank dimming above affects transmitted radiance. The reflected
       // room already includes its own lights and shadows.
+      #ifdef PARTICLE_PHASE
+      // Detached sheets have a second interface. Use the actual
+      // lit scene (including water) at the refracted exit point.
+      vec3 exitPoint=wp+refract(-eye,N,1./ior)*thickness;
+      vec4 exitClip=lens*viewMatrix*vec4(exitPoint,1.);
+      vec2 outUV=.5+.5*exitClip.xy/max(.01,exitClip.w);
+      vec3 behind=texture2D(backdrop,mix(uv,outUV,border(outUV))).rgb;
+      pool=mix(pool,throughWater(behind,thickness),separate);
+      #endif
       pool=mix(pool,reflected,fresnel);
       // Comb material coordinates along the pressure front. Old foam
       // survives only in winding threads, with scattered bubble rims.
@@ -683,6 +724,9 @@ export function poolMaterial(base) {
       float visible=(1.-smoothstep(80.,145.,waterPath))*smoothstep(.18,.52,facing)*(1.-solid);
       float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
       gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.27,.36,.35),smoothstep(12.,65.,distance(cameraPosition,wp))*.68*(1.-fresnel)),1.-danger);
+      #ifdef PARTICLE_PHASE
+      gl_FragColor.a=layer.a*smoothstep(.0,.018,rise)*smoothstep(.0,.025,thickness);
+      #endif
     }`,
   })
 }

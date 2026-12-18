@@ -194,6 +194,7 @@ export function installSpray() {
     const time = sea.time
     if (sea.bursts.length) {
       for (const e of sea.bursts) {
+        if (e.resolved) continue
         const k = slot++ % capacity
         events.set([e.x, e.h, -e.s, e.time, e.nx, -e.ns, e.strength, slot], k * 8)
         const row = events.subarray(k * 8, k * 8 + 8)

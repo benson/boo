@@ -1,3 +1,4 @@
+import { dispatch, receive } from './mpm.js'
 import { shortWave, serviceTexture } from './air.js'
 import { advanceSwell, longMode, L } from './swell.js'
 import { sweep, film } from './displacement.js'
@@ -45,6 +46,8 @@ const u = {
   impacts: { value: new Float32Array(16) },
   impactCount: { value: 0 },
   exchange: { value: null },
+  patchCount: { value: 0 },
+  patchOrigin: { value: Array.from({ length: 4 }, () => new T.Vector2()) },
   linked: { value: false },
   moving: { value: false },
   sweptBed: film,
@@ -60,6 +63,18 @@ uniform vec2 stepSize;
 uniform int count;
 uniform bool first,waveRoom,moving;
 uniform sampler2D sweptBed,exchange;
+uniform int patchCount;
+uniform vec2 patchOrigin[4];
+vec4 packet(ivec2 c){
+ if(patchCount==0)return vec4(texelFetch(exchange,clamp(c,ivec2(0),textureSize(exchange,0)-1),0).rgb,0.);
+ vec4 q=vec4(0.);
+ for(int j=0;j<patchCount;j++){
+   ivec2 p=c-ivec2(patchOrigin[j]);
+   if(all(greaterThanEqual(p,ivec2(0)))&&all(lessThan(p,ivec2(192))))
+     q+=texelFetch(exchange,p+ivec2(0,j*192),0);
+ }
+ return q;
+}
 uniform bool linked,activePlant;
 uniform sampler2D services;
 uniform float clock;
@@ -124,9 +139,17 @@ void main(){
  // on both sides, including the reconstructed negative faces.
  vec3 delta=vec3(0.);
  if(linked){
-   delta=texelFetch(exchange,c,0).rgb;
-   pos+=delta.yz;
-   neg+=vec2(texture2D(exchange,st-dx).g,texture2D(exchange,st-dy).b);
+   // A downward parcel impulse raises local pressure. Its gradient
+   // spreads equal and opposite radial impulses on the face grid.
+   vec4 q=packet(c),west=packet(c-ivec2(1,0)),north=packet(c-ivec2(0,1));
+   delta=q.rgb;
+   vec2 ahead=vec2(packet(c+ivec2(1,0)).a,packet(c+ivec2(0,1)).a);
+   // Project vertical impulse onto the resolved gravity mode.
+   // tanh(kD)/(kD) at the grid cutoff, k=pi/dx. The remainder
+   // stays in the unresolved turbulent impact, not a second launch.
+   vec2 projection=tanh(3.14159*D/stepSize)/(3.14159*D);
+   pos+=(q.gb+(ahead-q.a)*projection)*(1.-step(.999,vec2(r.x,t.x)));
+   neg+=(vec2(west.g,north.b)+(q.a-vec2(west.a,north.a))*projection)*(1.-step(.999,vec2(l.x,b.x)));
  }
  vec2 speed=.5*(pos+neg);
  float div=dot(pos-neg,1./stepSize);
@@ -143,7 +166,7 @@ void main(){
  float mouth=(1.-smoothstep(1.6,2.,abs(p.x)))*max(0.,1.-min(p.y,extent.z-p.y)*.5);
  float loss=exp(-dt*(.23+32.*mouth*mouth));
  float h=clamp((prev.x+dt*v+.5*swept+delta.x)*loss,-.49,.93);
- v=(h-prev.x)/dt;
+ v=(h-prev.x-delta.x)/dt;
  vec2 upstream=st-dt*speed/extent.yz;
  flow=vec4(pos*loss,(texture2D(transport,upstream).zw+dt*speed)*exp(-dt*.65));
  // Dynamic contact angle relaxation, limited by water's capillary
@@ -324,7 +347,7 @@ function feedback(renderer, sea) {
     }
   }
 }
-export function surface(renderer, sea, tier) {
+export function surface(renderer, sea, tier, p) {
   if (current !== sea || resolution !== tier.grid) {
     const { left, right, length } = sea.d
     current = sea
@@ -382,7 +405,8 @@ export function surface(renderer, sea, tier) {
         // A zone consumes the previous immutable height and staggered
         // velocities. Return an aligned, zero-padded texture of integrated
         // [volume/area, east du, south du] in metres and m/s for this step.
-        // Exchange is optional and synchronous in this WebGL backend.
+        // Consume each completed GPU transfer on exactly one fluid tick.
+        u.patchCount.value = 0
         u.exchange.value =
           sea.exchange?.({
             height: u.state.value,
@@ -394,7 +418,7 @@ export function surface(renderer, sea, tier) {
             domain: sea.d,
             spacing: u.stepSize.value,
             depth: speed ** 2 / 9.81,
-          }) ?? null
+          }) ?? receive(sea, u)
         u.linked.value = !!u.exchange.value
         renderer.setRenderTarget(targets[1])
         renderer.render(quad, eye)
@@ -426,6 +450,15 @@ export function surface(renderer, sea, tier) {
       output = resolved[0]
     }
     feedback(renderer, sea)
+    dispatch(renderer, sea, p, tier, output, film.value, {
+      nx: output.width,
+      ns: output.height,
+      dx: u.stepSize.value.x,
+      ds: u.stepSize.value.y,
+      left: sea.d.left,
+      mask: raster.data,
+      texture: u.mask.value,
+    })
     sea.frames.length = 0
   }
   field.ripples.value = fine[0].texture
