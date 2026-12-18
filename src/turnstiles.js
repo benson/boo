@@ -1,3 +1,4 @@
+import { field, sampleField } from './surface.js'
 import * as T from 'three'
 import { submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
@@ -24,6 +25,9 @@ export function puddles(renderer, scene, camera, size, enabled) {
 }
 
 export const uniforms = {
+  ...field,
+  shift: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
+  lean: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
   plant: { value: false },
   hallId: { value: 1 },
   shadowSteps: { value: 44 },
@@ -36,7 +40,7 @@ export const uniforms = {
   // Footprints for the meniscus around shallow floating hulls.
   toys: { value: Array.from({ length: 6 }, () => new T.Vector4()) },
   toyCount: { value: 0 },
-  dividerRock: { value: 0 },
+  lines: { value: new Float32Array(30) },
   wetMatrix: deck.material.uniforms.textureMatrix,
   wetGlass: { value: null },
   wetEnabled: { value: false },
@@ -48,7 +52,9 @@ export const uniforms = {
 }
 const kits = new WeakMap()
 
-const projection = `
+const projection =
+  sampleField +
+  `
 uniform sampler2D submerged, waveA, waveB, focus;
 uniform float clock, poolLength, ceiling;
 uniform vec2 resolution;
@@ -133,6 +139,7 @@ vec2 ripple(vec2 p) {
 
 function glaze(material, lightMap, corners) {
   const m = material.clone()
+  m.userData.bath = true
   if (lightMap) {
     m.lightMap = lightMap
     // Cycles diffuse radiance, stored 2.5 stops down. Three expects irradiance.
@@ -159,20 +166,35 @@ function glaze(material, lightMap, corners) {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader =
       `varying vec3 bathPoint;
+      attribute vec4 rig;
+      uniform vec3 shift[17], lean[17];
       #ifdef CORNER_BAKE
         attribute vec4 _irradiance;
         varying vec3 bounce;
       #endif
       \n` +
-      shader.vertexShader.replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>
+      shader.vertexShader
+        .replace(
+          '#include <begin_vertex>',
+          `
+      #include <begin_vertex>
+      if(rig.w>0.){
+        int slot=int(rig.w);
+        vec3 tilt=lean[slot];
+        vec3 delta=shift[slot];
+        delta.y+=dot(tilt.xy,vec2(rig.x,-rig.y));
+        transformed+=delta*max(0.,1.-rig.z*tilt.z);
+      }`,
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
       bathPoint=(modelMatrix*vec4(transformed,1.)).xyz;
       #ifdef CORNER_BAKE
         bounce=_irradiance.rgb;
       #endif
       `,
-      )
+        )
     shader.fragmentShader =
       `varying vec3 bathPoint;
       #ifdef CORNER_BAKE
@@ -258,6 +280,21 @@ function glaze(material, lightMap, corners) {
         float streak=texture2D(waveA,st*vec2(7.,.63)).y;
         float crust=smoothstep(.49,.67,salt*.61+streak*.39);
         outgoingLight=mix(outgoingLight,vec3(.096,.128,.116),crust*.28);
+      }
+      if(hallId!=13 && bathPoint.y<2. && bathPoint.y>0.){
+        vec2 uvWater=basinUV(bathPoint);
+        vec4 waterState=texture2D(heights, uvWater);
+        vec2 normalWater=slope(uvWater);
+        float stain=waterState.w;
+        vec2 trail=vec2(dot(bathPoint.xz,vec2(1.,.93))*5.,bathPoint.y*.23+roomTime*.046);
+        float rivulet=texture2D(waveB,trail).x;
+        float tide=stain*(.81+rivulet*.59);
+        float damp=1.-smoothstep(tide,tide+.032,bathPoint.y);
+        float drip=smoothstep(.55,.65,rivulet)*damp;
+        outgoingLight*=1.-.28*damp;
+        outgoingLight+=vec3(.16,.31,.33)*(drip+.48*damp*abs(normalWater.x));
+        float caustic=texture2D(focus,.21*bathPoint.xz+normalWater*.25).r;
+        outgoingLight+=vec3(.14,.33,.36)*caustic*min(1.,length(normalWater)*3.);
       }
       outgoingLight+=haze(bathPoint);
       #include <opaque_fragment>`,
@@ -540,7 +577,7 @@ export function poolMaterial(base) {
     uniform bool reflectOn;
     uniform mat4 toSculpt;
     uniform int toyCount;
-    uniform float dividerRock;
+    uniform float lines[30];
     uniform vec4 toys[6];
     uniform vec2 size;
     varying vec4 proj;
@@ -551,12 +588,14 @@ export function poolMaterial(base) {
       vec2 p=wp.xz;
       vec2 uv=gl_FragCoord.xy/size;
       vec2 waves=ripple(p);
-      vec2 n=waves*.078;
+      vec2 st=basinUV(wp);
+      vec4 state=texture2D(heights,st);
+      vec2 n=waves*.078+slope(st);
       if(hallId==10){
         float phase=(roomTime-wp.z/8.)*.78539816;
-        n.y-=.3927*wp.y*sin(phase)/max(.1,cos(phase));
+        n.y-=.3927*(wp.y-state.x)*sin(phase)/max(.1,cos(phase));
       }
-      vec2 offset=n*.044*sqrt(abs(eye.y));
+      vec2 offset=clamp(n,vec2(-.85),vec2(.85))*.058*sqrt(abs(eye.y));
       float surface=linearZ(gl_FragCoord.z);
       float depth=linearZ(texture2D(depthTex,uv+offset).r)-surface;
       if(depth<0.){
@@ -578,6 +617,7 @@ export function poolMaterial(base) {
       // Keep the mirror at grazing angles, with clear transmission below.
       float facing=clamp(dot(eye,normalize(vec3(n.x,1.,n.y))),0.,1.);
       float mirror=(1.-smoothstep(.19,.53,facing))*pow(1.-facing,3.1);
+      mirror=max(mirror,min(.48,dot(n,n)*.38));
       if(mirror>0.){
         vec3 reflected=reflectOn ? texture2D(tDiffuse,proj.xy/proj.w+n*.055).rgb : vec3(.24,.47,.49);
         pool=mix(pool,reflected,mirror);
@@ -588,9 +628,9 @@ export function poolMaterial(base) {
       if(hallId==2 && p.y<=-4. && p.y>=-104.){
         float run=floor((-p.y-4.)*.1);
         float s=8.+10.*run;
-        float line=4.*round(p.x*.25)+(mod(run,2.)-.5)*.72+.005*sin(roomTime*.46+s)
-                    +dividerRock*sin(3.*roomTime+s);
-        if(abs(line)<5.) edge=length(max(abs(p-vec2(line,-s))-vec2(.047,3.99),0.));
+        int lane=int(clamp(round(p.x*.25)+1.,0.,2.));
+        float line=lines[lane*10+min(9,int(run))];
+         edge=length(max(abs(p-vec2(line,-s))-vec2(.047,3.99),0.));
       }
       for(int i=0;i<toyCount;i++){
         vec4 toy=toys[i];
@@ -616,6 +656,16 @@ export function poolMaterial(base) {
           pool+=vec3(.062,.26,.38)*wp.y*wp.y+vec3(.15,.48,.48)*crest*(.12+.82*lens);
         }
       }
+      vec3 N=normalize(vec3(n.x,1.,n.y));
+      float glint=pow(max(0.,dot(N,normalize(eye+vec3(.24,.91,-.32)))),90.);
+      float churn=clamp(length(n)*1.75+abs(state.y)*.09,0.,1.);
+      vec2 filmUV=p*.19+.012*n;
+      vec2 eddy=texture2D(waveA,filmUV+clock*.013).rg-.5;
+      vec2 spume=texture2D(waveB,p*.83+eddy*.12+n*.014).rg;
+      float lace=smoothstep(.44,.65,spume.x+.69*eddy.y);
+      float bubbles=smoothstep(.03,1.,state.z)*(.06+.55*lace+.27*smoothstep(.55,.67,spume.y));
+      pool+=churn*(vec3(.83,1.,1.)*glint*2.+vec3(.014,.044,.049)*lace);
+      pool=mix(pool,vec3(.66,.91,.96),min(.94,bubbles));
       pool+=haze(wp);
       // Opaque geometry leaves alpha at 1. Only visible water pixels
       // contribute exposure, independently of the final water colour.

@@ -1,3 +1,4 @@
+import { suspended } from './buoyancy.js'
 import { model } from './assets.js'
 import { dress, figures, screens } from './afterhours.js'
 import * as T from 'three'
@@ -144,6 +145,28 @@ export async function enter(n, deaths) {
     length: hall.getObjectByName('room').userData.length,
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
+  current.trays = current.blocks.filter((b) => suspended(b, n))
+  bindTrays(hall, current.trays)
+  // Use the existing board pivot and locker stop audio hooks. Only the
+  // sound adapter sees these events, never the collision list.
+  const sounds = current.trays.flatMap((b) =>
+    ['board', 'bank'].map((type) => ({
+      type,
+      get x() {
+        return b.x
+      },
+      get y() {
+        return b.y
+      },
+      get s() {
+        return b.s
+      },
+      get roll() {
+        return type === 'board' ? (b.rig?.creak ?? 0) : (b.rig?.stress ?? 0)
+      },
+    })),
+  )
+  current.audio = { ...current, blocks: [...current.blocks, ...sounds] }
   furnish(current)
   hall.userData.peekHistory = current.encounters.history
   current.trim = fitLandings(hall, n, current.blocks)
@@ -151,19 +174,55 @@ export async function enter(n, deaths) {
   return current
 }
 
+function bindTrays(hall, trays) {
+  if (hall.userData.bound) return
+  hall.userData.bound = true
+  hall.traverse((o) => {
+    if (!o.isMesh || !o.material.userData.bath) return
+    const pos = o.geometry.attributes.position
+    const rig = new Float32Array(pos.count * 4)
+    // Existing tiles, fasteners and rods share the baked batches. The
+    // upper ends stay pinned. No additional draw per cable or tile.
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i),
+        s = -pos.getZ(i),
+        y = pos.getY(i)
+      for (let j = 0; j < trays.length; j++) {
+        const b = trays[j],
+          dx = x - b.x0,
+          ds = s - b.s0
+        const w = b.type === 'beam' ? 0.68 : b.w
+        if (Math.abs(dx) > w / 2 + 0.17 || Math.abs(ds) > b.l / 2 + 0.08 || y < b.top - 0.95)
+          continue
+        if (
+          y > b.top + 0.32 &&
+          (Math.abs(dx) < w / 2 || Math.abs(Math.abs(ds) - b.l * 0.31) > 0.14)
+        )
+          continue
+        rig.set([dx, ds, Math.max(0, y - b.top), j + 1], 4 * i)
+        break
+      }
+    }
+    o.geometry.setAttribute('rig', new T.BufferAttribute(rig, 4))
+  })
+}
 const transform = new T.Object3D()
 export function pose(room, p) {
   const { hall } = room
   if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
   let index = 0
+  room.trays.forEach((b, i) => {
+    uniforms.shift.value[i + 1].set(b.x - b.x0, b.y - b.top, b.s0 - b.s)
+    uniforms.lean.value[i + 1].set(b.roll, b.tilt, 1 / (uniforms.ceiling.value - b.top))
+  })
   uniforms.toyCount.value = 0
-  uniforms.dividerRock.value = 0.26 * clamp((p.stare - 5.1) / 0.9, 0, 1)
   for (const b of room.blocks) {
     if (b.type === 'rope') {
+      uniforms.lines.value[index / 8] = b.x
       for (let i = 0; i < 8; i++) {
         const s = b.s - 3.5 + i
         const sag = b.drop * clamp(1 - Math.abs(s - p.s) / 3, 0, 1)
-        transform.position.set(b.x, b.top - 0.18 + 0.008 * Math.sin(p.time * 0.73 + b.s) - sag, -s)
+        transform.position.set(b.x, b.y + b.drop - 0.18 - sag - b.tilt * (s - b.s), -s)
         transform.rotation.x = (clamp(s - p.s, -1, 1) * b.drop) / 3
         transform.updateMatrix()
         for (const m of hall.userData.ropes) m.setMatrixAt(index, transform.matrix)
@@ -185,8 +244,7 @@ export function pose(room, p) {
           b.l * 0.48,
         )
       const h = { ring: 0.62, raft: 0.36, noodle: 0.12 }[b.type]
-      b.model.scale.y = 1 - b.drop * 0.65
-      b.model.position.set(b.x, b.y - h * b.model.scale.y, -b.s)
+      b.model.position.set(b.x, b.y - h, -b.s)
       b.model.rotation.set(-b.tilt, 0, b.roll)
     }
   }
@@ -201,6 +259,12 @@ export function pose(room, p) {
     -p.s,
   )
   camera.rotation.set(p.pitch, p.yaw, (-p.sway * Math.PI) / 15, 'YXZ')
+  if (p.sea && p.stare > 5.1) {
+    const t = p.sea
+    const motion = clamp(t.sample(p.x, p.s, t.v), -2, 2) * (p.stare - 5.1)
+    camera.position.y += 0.018 * motion
+    camera.rotation.z += 0.009 * motion
+  }
   camera.updateMatrixWorld()
   if (room.figures && !p.title) showPeeker(room, camera, p)
   for (const wheel of hall.userData.wheels) wheel.rotation.z = pumpClock(p.time) * 0.72

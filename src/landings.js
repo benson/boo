@@ -1,3 +1,4 @@
+import { suspended } from './buoyancy.js'
 import * as T from 'three'
 
 // A recessed tread with a luminous ceramic inset and rubber grip ribs.
@@ -111,7 +112,7 @@ export function fitLandings(hall, n, blocks) {
   }
   strips.forEach((strip, i) => {
     update(strip, i)
-    if (strip.b.model) moving.push(i)
+    if (strip.b.model || suspended(strip.b, n)) moving.push(i)
   })
   batch.instanceMatrix.needsUpdate = true
   return () => {

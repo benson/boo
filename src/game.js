@@ -1,3 +1,5 @@
+import { solve, land } from './buoyancy.js'
+
 // Metres, seconds. s increases into the hall (world -Z). y is foot height.
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 const { abs, hypot, sin, cos, max, sign } = Math
@@ -114,14 +116,9 @@ export function wake(time) {
 }
 
 function updateFloat(b, p, dt) {
-  const on = p.grounded === b,
-    t = p.time
-  // Keep the surface quiet until the final stare warning.
-  const rock = clamp((p.stare - 5.1) / 0.9, 0, 1)
+  const on = p.grounded === b
   if (b.type === 'rope') {
     b.drop = clamp(b.drop + (on ? 1 : -1) * dt, 0, 0.2)
-    b.x = b.x0 + 0.005 * sin(t * 0.46 + b.s) + 0.26 * rock * sin(t * 3 + b.s)
-    b.y = b.top - b.drop
     return
   }
   if (on) {
@@ -132,13 +129,6 @@ function updateFloat(b, p, dt) {
     if (b.age < b.sinkDelay || b.away >= b.resurfaceDelay) b.age = 0
   }
   b.drop = clamp(b.drop + (b.age >= b.sinkDelay ? 1.65 : -1) * dt, 0, 1)
-  b.y = b.top + 0.006 * sin(0.46 * t + b.s) - b.drop
-  const dx = on ? p.x - b.x : 0,
-    ds = on ? p.s - b.s : 0
-  const scale = b.type === 'noodle' ? 0 : 0.436 / max(1, hypot(dx, ds))
-  const follow = 1 - Math.exp(-7 * dt)
-  b.roll += (-dx * scale + rock * 0.14 * sin(5 * t) - b.roll) * follow
-  b.tilt += (ds * scale + rock * 0.12 * cos(4 * t) - b.tilt) * follow
 }
 
 // Integrate a smooth slowdown into a three-second stall at the passing wake.
@@ -162,22 +152,23 @@ export function machinery(b, p, dt) {
   const on = p.grounded === b
   if (b.type === 'board') {
     const phase = (p.time * Math.PI) / 3 - b.phase
-    b.roll = (0.095 + 0.1 * clamp((p.stare - 5.1) / 0.9, 0, 1)) * sin(phase)
+    b.roll = 0.095 * sin(phase)
     b.tilt = 0.061 * cos(phase)
   } else if (b.type === 'pad') {
     const a = pumpClock(p.time) * 0.72 + b.phase
-    const x = 2.12 * sin(a),
-      s = b.s0 - 3.1 * cos(a)
+    const x = 2.12 * sin(a) + (b.rig?.dx ?? 0),
+      s = b.s0 - 3.1 * cos(a) + (b.rig?.ds ?? 0)
     if (on) {
       p.x += x - b.x
       p.s += s - b.s
     }
     b.x = x
     b.s = s
-    b.y = b.top + 0.025 * sin(2 * a) + 0.09 * clamp((p.stare - 5.1) / 0.9, 0, 1) * sin(4 * p.time)
+    b.y = b.top + (b.rig?.dz ?? 0)
   } else if (b.type === 'grille') {
     if (on || b.age) b.age += dt
     b.drop = clamp((b.age - 0.88) * 2.2, 0, 1.34)
+    if (b.y > 0.16 && b.top - b.drop <= 0.16) p.sea?.impact(b.x, b.s, 4)
     b.y = b.top - b.drop
   } else if (b.type === 'bank') {
     b.roll += ((on ? clamp((b.x - p.x) * 0.53, -0.36, 0.36) : 0) - b.roll) * (1 - Math.exp(-5 * dt))
@@ -201,6 +192,7 @@ function balance(p, b, side, moving, slow, dt) {
   }
 }
 
+const still = () => 0
 export function tick(p, blocks, room, length, keys, dt) {
   p.time += dt
   if ((room === 2 || room === 6 || room === 12) && (p.crossing || p.s > 2.5)) p.crossing += dt
@@ -209,6 +201,7 @@ export function tick(p, blocks, room, length, keys, dt) {
   const slow = keys.has('ShiftLeft') || keys.has('ShiftRight')
   const speed = (slow ? 1.6 : 4) / max(1, hypot(side, forward))
   if (p.ride) {
+    solve(p, blocks, room, length, still)
     p.ride += dt
     p.x += (side * 0.78 - p.x) * dt * 6
     // Water brakes at the glass sleeve before the exit sluice.
@@ -222,6 +215,7 @@ export function tick(p, blocks, room, length, keys, dt) {
     if (b.floating) updateFloat(b, p, dt)
     else if (room >= 5) machinery(b, p, dt)
   }
+  if (room !== 13) solve(p, blocks, room, length, room === 10 ? crest : still)
   if (p.ladder) {
     const b = p.ladder
     if (b.type === 'down') {
@@ -362,6 +356,7 @@ export function tick(p, blocks, room, length, keys, dt) {
         0.95,
       )
     }
+    if (!p.grounded) land(p, support, -p.vy)
     p.y = top
     p.vy = 0
   }

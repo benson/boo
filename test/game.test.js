@@ -46,23 +46,29 @@ test('Lap Pool – ten ropes and nine transfers', () => {
   }
   move(length + 2)
 })
-test('idle floats stay calm through the rumble and rock during the final warning', () => {
-  const p = player(0)
+test('idle floats stay calm then roll as the head approaches', () => {
+  const p = player(11)
   const rope = platform({ type: 'rope', w: 0.15, l: 8, top: 0.32 }, 0, 8)
-  const raft = platform({ type: 'raft', w: 1.8, l: 2, top: 0.33 }, 0, 12)
-  const sample = () => {
-    p.time = 9
-    tick(p, [rope, raft], 2, 30, new Set(), step)
+  const raft = platform({ type: 'raft', w: 1.8, l: 2, top: 0.33 }, 0, 14)
+  const input = new Set()
+  function sample() {
+    p.y = 5
+    p.vy = 0
+    tick(p, [rope, raft], 2, 30, input, step)
   }
-  sample()
+  for (let i = 0; i < 120; i++) sample()
   assert.ok(Math.abs(rope.x) < 0.006)
   assert.ok(Math.abs(raft.y - raft.top) < 0.007)
-  assert.equal(raft.roll, 0)
-  assert.equal(raft.tilt, 0)
-  p.stare = 5.9
-  sample()
-  assert.ok(Math.abs(rope.x) > 0.05)
-  assert.ok(Math.abs(raft.roll) > 0.001)
+  assert.ok(Math.abs(raft.tilt) < 0.001)
+  let drift = 0,
+    tilt = 0
+  for (let i = 0; i < 720; i++) {
+    p.stare = i / 120
+    sample()
+    drift = Math.max(drift, Math.hypot(rope.x, rope.s - rope.s0))
+    tilt = Math.max(tilt, Math.abs(raft.tilt))
+  }
+  assert.ok(drift > 0.01 && tilt > 0.001, JSON.stringify({ drift, tilt }))
 })
 
 test('Kiddie Fountains – stairs, low drop, both rings, noodles and rafts', () => {
