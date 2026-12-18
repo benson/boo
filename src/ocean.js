@@ -327,6 +327,19 @@ export function passUnder(model, n, p) {
   return lift * free
 }
 export function swim(model, n, p) {
+  const pass = patrol(model, n, p)
+  // A splash gives the animal a target. The chase is independent of
+  // view orientation and both the solver and renderer see this transform.
+  if (p.hunt) {
+    const [x, z] = origins[n],
+      h = p.hunt
+    const u = smooth(h.weight, 0, 1)
+    model.position.x += (x + h.x - model.position.x) * u
+    model.position.z += (z - h.s - model.position.z) * u
+  }
+  return pass
+}
+function patrol(model, n, p) {
   if (n === 2 || n === 6 || n === 12) return passUnder(model, n, p)
   const [x, z] = origins[n]
   const t = p.time + p.death

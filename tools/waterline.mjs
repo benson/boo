@@ -34,12 +34,21 @@ export function waterline({ n }) {
   const { p, render, renderer } = window.check
   const shots = {}
   function take(name, [x, s, h, yaw, pitch]) {
-    Object.assign(p, { x, s, y: h - 1.65, yaw, pitch, time: 5 })
+    Object.assign(p, { x, s, y: h - 1.65, yaw, pitch, time: name === 'wash' ? p.time : 5 })
     render()
     shots[name] = renderer.domElement.toDataURL('image/webp', 0.95)
   }
+  if (n === 1) take('pillar', [-3.65, 9.19, 1.25, 1.12, -0.17])
   take('hall', route[n - 1])
   if (low[n - 1]) take('line', low[n - 1])
   if (n === 3) take('ring', [-1.2, 24.9, 0.54, -0.7, -0.13])
+  if (n === 1) {
+    p.time = 0
+    for (let i = 0; i < 58; i++) {
+      window.check.waterStep()
+      if (i % 10 === 9) render()
+    }
+    take('wash', [-5.76, 26.6, 0.235, 1.1, -0.12])
+  }
   return { shots }
 }

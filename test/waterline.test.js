@@ -28,7 +28,7 @@ function transform(node) {
   )
 }
 
-test('fixed fittings and shell finish above the ocean in all thirteen exports', async () => {
+test('every exported foundation seals the waterline without deep piers', async () => {
   await MeshoptDecoder.ready
   const templates = new Set([
     'Rope',
@@ -43,13 +43,32 @@ test('fixed fittings and shell finish above the ocean in all thirteen exports', 
   ])
   for (let n = 1; n <= 13; n++) {
     const doc = hall(n)
+    const bases = doc.nodes.find((o) => o.name === 'room').extras.foundations ?? []
+    assert.equal(
+      bases.length / 4,
+      [31, 44, 26, 22, 37, 28, 48, 0, 54, 8, 70, 20, 0][n - 1],
+      'foundation count ' + n,
+    )
+    const feet = []
+    for (let i = 0; i < bases.length; i += 4) {
+      const [x, s, w, l] = bases.slice(i, i + 4)
+      for (const dx of [-1, 1])
+        for (const ds of [-1, 1]) feet.push([x + (dx * w) / 2, s + (ds * l) / 2])
+    }
+    if (n === 8)
+      for (let j = 0; j < 20; j++) {
+        const a = (j * Math.PI) / 10
+        for (const d of [-1, 1])
+          feet.push([
+            15 * Math.sin(a) + d * 2.44 * Math.cos(a),
+            16 - 15 * Math.cos(a) + d * 2.44 * Math.sin(a),
+          ])
+      }
+    const vertices = []
     for (const node of doc.nodes) {
       if (node.mesh == null || templates.has(node.name)) continue
       const min = bounds(doc, node).min.y
       if (min >= -0.0005) continue
-      // The enclosed slide descends beyond the far wall. Inspect individual
-      // vertices there, since one batch spans both sides of the exit.
-      assert.equal(n, 4, `room ${n} ${node.name} reaches ${min} m`)
       const matrix = transform(node)
       const point = new Vector3()
       for (const p of doc.meshes[node.mesh].primitives) {
@@ -66,9 +85,17 @@ test('fixed fittings and shell finish above the ocean in all thirteen exports', 
         const xyz = new Float32Array(data.buffer)
         for (let i = 0; i < xyz.length; i += 3) {
           point.fromArray(xyz, i).applyMatrix4(matrix)
-          assert.ok(point.y >= -0.0005 || point.z < -43, node.name)
+          // The enclosed flume continues outside the last wall.
+          assert.ok(point.y >= -0.6 || (n === 4 && point.z < -43), node.name)
+          if (node.name === 'Bath' && point.y <= -0.5) vertices.push([point.x, -point.z])
         }
       }
+    }
+    for (const [x, s] of feet) {
+      assert.ok(
+        vertices.some(([u, v]) => Math.hypot(u - x, v - s) < 0.045),
+        `missing footing in room ${n} at ${x},${s}`,
+      )
     }
   }
 })

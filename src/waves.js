@@ -100,6 +100,9 @@ export class Basin {
       (Math.tanh((rise + 0.09 * travel) / 4.8) - this.momentum) * (1 - exp(-dt / 0.84))
     const speedFactor = this.momentum
     const load = near * (0.19 + speedFactor)
+    // Even the distant shelf moves water. Feed a low frequency
+    // oscillation into the same solver, well below the breaking threshold.
+    this.impulse(x, s, 6.4, (dt * 0.04 * Math.sin(this.time * 1.38)) / (1 + front.depth * 0.012))
     if (abs(load) < 0.001) return
     // The wide pressure footprint leads the bow. Two displaced shoulders
     // lift the approach before the local, short-wavelength forcing takes over.
@@ -219,6 +222,36 @@ export class Basin {
   impact(x, s, k) {
     this.impulse(x, s, 0.47, -k)
     this.splash(x, s, 0.04 + this.sample(x, s), k)
+  }
+  lap(tide) {
+    const { left, right, round, length } = this.d
+    const walls = this.access?.masonry
+    const i = Math.floor(this.time * 60 + 0.5)
+    // A short pressure packet against a wall or the exposed side of a
+    // column. Its reflected crest produces run-up in the wetness buffer.
+    if (!i || i % 17) return
+    let x, s, nx, ns
+    if (round) {
+      const a = i * 1.71
+      nx = Math.sin(a)
+      ns = Math.cos(a)
+      x = -14.66 * nx
+      s = 16 - 14.66 * ns
+    } else if (walls?.length && i % 2) {
+      const b = walls[Math.floor(this.random() * walls.length)]
+      nx = b.x < 0 ? 1 : -1
+      ns = 0
+      x = b.x + nx * (b.w * 0.5 + 0.065)
+      s = b.s + (this.random() - 0.5) * b.l
+      if (x < left || x > right || s < 0 || s > length) return
+    } else {
+      nx = i % 4 ? 1 : -1
+      ns = 0
+      x = nx > 0 ? left + 0.16 : right - 0.16
+      s = 0.5 + this.random() * (length - 1)
+    }
+    this.impulse(x, s, 0.38, 0.34 + 0.2 * this.random())
+    if (i % 3 === 0) this.splash(x, s, this.sample(x, s) + tide(this.time, s) + 0.022, 0.46, nx, ns)
   }
   walls(tide) {
     const { left, right, length, round } = this.d

@@ -54,8 +54,8 @@ test('the surge overtakes an occupied low ledge every eight seconds and builds n
   const { walk, jump, p, blocks, length } = route(10)
   walk(0, 3.6)
   jump(0, 7, 'wash')
-  while (!p.death && p.time < 8) tick(p, blocks, 10, length, new Set(), 1 / 120)
-  assert.ok(p.death)
+  while (!p.swimming && p.time < 8) tick(p, blocks, 10, length, new Set(), 1 / 120)
+  assert.ok(p.swimming && !p.death)
 })
 
 test('Light Hall: silhouettes lead all the way to the exit', () => {

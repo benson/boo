@@ -1,3 +1,4 @@
+import { paddle, plunge } from './swimming.js'
 import { solve, land } from './buoyancy.js'
 
 // Metres, seconds. s increases into the hall (world -Z). y is foot height.
@@ -73,7 +74,12 @@ export function stare(p, rate, dt, room = 1) {
   if (room === 13) return
   const limit = room === 12 ? 17.5 : room >= 9 ? 18 : room >= 5 ? 18.5 : 19
   const previous = p.stare
-  p.stare = clamp(previous + dt * (rate ? (Math.min(1.06, rate) * 6) / limit : -0.25), 0, 6)
+  const gain = p.swimming
+    ? p.panicRate
+    : rate && !p.escape
+      ? (Math.min(1.06, rate) * 6) / limit
+      : -0.25
+  p.stare = clamp(previous + dt * gain, 0, 6)
   // Start a single, real-time blink on recognition. Looking away
   // shouldn't reverse a half-closed lid or retrigger it on a short glance.
   if (previous < 3.8 && p.stare >= 3.8 && p.blinkAt == null) p.blinkAt = p.time
@@ -227,6 +233,10 @@ const still = () => 0
 export function tick(p, blocks, room, length, keys, dt) {
   p.time += dt
   advancePatrol(p, room, dt)
+  if (p.hunt && !p.swimming) {
+    p.hunt.weight -= dt / 12
+    if (p.hunt.weight <= 0) delete p.hunt
+  }
   const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'))
   const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'))
   const slow = keys.has('ShiftLeft') || keys.has('ShiftRight')
@@ -247,6 +257,18 @@ export function tick(p, blocks, room, length, keys, dt) {
     else if (room >= 5) machinery(b, p, dt)
   }
   if (room !== 13) solve(p, blocks, room, length, room === 10 ? crest : still)
+  if (p.swimming || p.escape) {
+    const norm = max(1, hypot(side, forward))
+    return paddle(
+      p,
+      blocks,
+      room,
+      (side * cos(p.yaw) - forward * sin(p.yaw)) / norm,
+      (forward * cos(p.yaw) + side * sin(p.yaw)) / norm,
+      room === 10 ? crest(p.time, p.s) : 0,
+      dt,
+    )
+  }
   if (p.ladder) {
     const b = p.ladder
     if (b.type === 'down') {
@@ -315,7 +337,7 @@ export function tick(p, blocks, room, length, keys, dt) {
     }
   } else {
     if (p.s < 0.5 || p.s > length - 0.5) p.x = clamp(p.x, -1.6, 1.6)
-    p.x = clamp(p.x, -6.3, 7.6)
+    p.x = clamp(p.x, room === 4 ? -7.6 : -6.3, room === 1 ? 8.44 : 7.6)
   }
   for (const b of blocks) {
     if (!overlaps(b, p.x, p.s)) continue
@@ -392,6 +414,5 @@ export function tick(p, blocks, room, length, keys, dt) {
     p.vy = 0
   }
   p.grounded = support
-  if (room === 10 && p.y <= crest(p.time, p.s)) p.death = 0.001
-  if (p.y <= -0.05) p.death = 0.001
+  if (room !== 13 && (p.y <= -0.05 || (room === 10 && p.y <= crest(p.time, p.s)))) plunge(p)
 }

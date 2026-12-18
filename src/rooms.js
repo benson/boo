@@ -1,3 +1,4 @@
+import { mountLadders } from './ladders.js'
 import { fixtures } from './lighting.js'
 import { suspended } from './buoyancy.js'
 import { model } from './assets.js'
@@ -146,6 +147,7 @@ export async function enter(n, deaths) {
     length: hall.getObjectByName('room').userData.length,
     blocks: hall.userData.blocks.map((b) => ({ ...b })),
   }
+  current.rails = mountLadders(current)
   current.trays = current.blocks.filter((b) => suspended(b, n))
   fixtures(hall, n, current.blocks, current.trays)
   bindTrays(hall, current.trays)
@@ -255,12 +257,14 @@ export function pose(room, p) {
     m.computeBoundingSphere()
   }
   room.trim()
+  room.rails()
   camera.position.set(
     p.x,
     T.MathUtils.lerp(p.y + 1.65, -1.35, clamp((p.death - 0.16) * 2.3, 0, 1)),
     -p.s,
   )
   camera.rotation.set(p.pitch, p.yaw, (-p.sway * Math.PI) / 15, 'YXZ')
+  if (p.swimming) camera.rotateX(0.022 * Math.sin(2 * Math.PI * p.stroke))
   if (p.sea && p.stare > 5.1) {
     const t = p.sea
     const motion = clamp(t.sample(p.x, p.s, t.v), -2, 2) * (p.stare - 5.1)

@@ -85,7 +85,7 @@ test('a dropped grille takes its rider into the water', () => {
   jump(0, 10, 'grille')
   const grille = p.grounded
   for (let i = 0; i < 180 && !p.death; i++) tick(p, blocks, 5, 39, new Set(), 1 / 120)
-  assert.ok(grille.drop > 0.53 && p.death)
+  assert.ok(grille.drop > 0.53 && p.swimming && !p.death)
 })
 
 test('zone entrances and exits are distinct even where the shaft portals overlap', () => {

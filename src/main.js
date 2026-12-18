@@ -134,7 +134,9 @@ async function change(n, restart = false, transition = false) {
   }
   room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
   p = Object.assign(spawn(n), retry)
-  basinFor(p, n, room.length, room.blocks).stream = true
+  const basin = basinFor(p, n, room.length, room.blocks)
+  basin.stream = true
+  basin.access = room.access
   if (n === 13) room.audio = { ...room, blocks: [] }
   resetAudio(n)
   if (started) render()
