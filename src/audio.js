@@ -455,12 +455,16 @@ export function sound(p, room) {
     if (b.type !== 'rope') play(pick(bank.steps.splash), { ...o, gain: dB(-28 + 8 * rock) * vary(0.3), rate: vary(0.1) })
   }
 
-  // A peeker at the waterline: when it slips back under, a small wet sound
-  // where it was, at the edge of hearing.
+  // A peeker withdrawing, at the edge of hearing: a small wet sound when one
+  // slips back under the waterline, one soft bare step when a figure in a
+  // doorway or behind a screen pulls away.
   const peeker = room.encounters?.active || null
   if (state.peeker && !peeker) {
-    const { x, z } = state.peeker.point
-    play(pick(bank.steps.splash), { at: [x, -0.1, -z], gain: dB(-26), rate: 0.75 * vary(0.1), wet: 0.5, ref: 1, filter: { freq: 2500 } })
+    const { x, y, z } = state.peeker.point
+    if (!state.peeker.pose || state.peeker.pose === 'Water')
+      play(pick(bank.steps.splash), { at: [x, -0.1, -z], gain: dB(-26), rate: 0.75 * vary(0.1), wet: 0.5, ref: 1, filter: { freq: 2500 } })
+    else
+      play(pick(bank.steps.tile), { at: [x, Math.max(0, y - 1), -z], gain: dB(-27), rate: 0.85 * vary(0.08), wet: 0.6, ref: 1, filter: { freq: 1800 } })
   }
   state.peeker = peeker
 
