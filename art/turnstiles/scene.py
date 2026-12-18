@@ -34,8 +34,9 @@ scene.cycles.device = "GPU"
 scene.cycles.max_bounces = 4
 scene.cycles.sample_clamp_indirect = 3
 scene.world = bpy.data.worlds.new("Overcast")
-scene.world.color = (0.35, 0.42, 0.46)
+scene.world.color = (0.14, 0.17, 0.20)
 
+foundations = []
 materials = {}
 images = {}
 
@@ -62,7 +63,7 @@ def material(name, color="ffffff", rough=0.4, metal=0, emit=0, maps=None):
     bs.inputs["Roughness"].default_value = rough
     if emit:
         bs.inputs["Emission Color"].default_value = m.diffuse_color
-        bs.inputs["Emission Strength"].default_value = emit
+        bs.inputs["Emission Strength"].default_value = emit * 0.72
     if maps:
         m["finish"] = maps
         color_tex = texture(nodes, maps)
@@ -143,6 +144,14 @@ def box(x, y, z, w, l, h, mat="Porcelain", r=0.012, batch="Detail", seg=1):
 
 
 def wall(x, y, z, w, l, h, mat="Porcelain", r=0.014):
+    # Keep hung decks clear. Carry masonry through the solver's -49 cm trough.
+    bottom = z - h / 2
+    equipment_base = room in (1, 5, 6, 7, 9, 11) and abs(x) > 3.45 and w > .5 and l > .35
+    if room != 13 and -0.01 <= bottom <= 0.31 and (h >= 1 or bottom < 0.02 or equipment_base):
+        drop = bottom + 0.56
+        z -= drop / 2
+        h += drop
+        foundations.extend([x, y, w, l])
     box(x, y, z, w, l, h, mat, r, "Bath")
 
 
@@ -205,7 +214,7 @@ emitters = []
 def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1), spin=0):
     light = bpy.data.lights.new("Fill", "AREA")
     light.shape, light.size, light.size_y = "RECTANGLE", w, l
-    light.energy, light.color = watts, color
+    light.energy, light.color = watts * 0.76, color
     light.spread = radians(156)
     obj = bpy.data.objects.new("Fill", light)
     obj.visible_transmission = False
@@ -300,6 +309,8 @@ def hall():
         s = y + 8 / 3
         arcade(s)
         for side in [-1, 1]:
+            if i != 1 and side == (-1 if i % 2 else 1):
+                continue
             x = side * 2.48
             box(x, s, 3.8, 0.38, 3.5, 0.14, "Steel")
             box(x, s, 3.72, 0.33, 3.4, 0.04, "Coal")
@@ -393,7 +404,7 @@ def deck(x, y, w, l, wet=False, island=False):
     if island:
         suspend(x, y, w, l, 0.2, 3.88)
         # Low, shielded spill onto the next jump face.
-        for t in [-1, 1]:
+        for t in [1 if round(y / 3.65) % 2 else -1]:
             area((x + t * .69, y - 1.03, .204), 4.5, .21, .046, (.23, .82, 1), (0, -1, -.46))
             box(x + t * 0.69, y - 0.987, 0.204, 0.21, 0.035, 0.046, "Blue")
 
@@ -401,13 +412,15 @@ def deck(x, y, w, l, wet=False, island=False):
 def fittings():
     for s in [3.1, 14.2, 26]:
         for y in (s - 0.32, s + 0.32):
-            path = [(7.2, y, 0.18), (7.2, y, 0.9)]
+            path = [(7.2, y, -0.54), (7.2, y, 0.9)]
             path += [
                 (7.59 - 0.39 * cos(i * pi / 16), y, 0.9 + 0.39 * sin(i * pi / 16)) for i in range(1, 17)
             ]
             pipe(path + [(7.98, y, 0.35)], 0.044, axis=(0, 1, 0))
             rod((7.98, y, 0.34), (7.98, y, 0.41), 0.098, "Steel")
         box(7.2, s, 0.34, 0.135, 0.64, 0.048, "Steel")
+        for h in [-.4, -.14, .12]:
+            box(7.2, s, h, .09, .64, .047, "Steel")
         wall(8.35, s, 0.24, 1.24, 2.12, 0.24)
 
     # School pool pace clock, two hands and raised minute marks.
@@ -629,6 +642,8 @@ else:
         views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
 assemble()
 bpy.data.objects["room"]["emitters"] = emitters
+if foundations:
+    bpy.data.objects["room"]["foundations"] = foundations
 if "--preview" in sys.argv and room < 5:
     preview()
 

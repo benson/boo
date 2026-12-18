@@ -109,6 +109,8 @@ def gallery(height, bays, title, accent):
         y = (k + 0.5) * length / bays
         wall(0, y, height - 0.12, 17.7, 0.32, 0.29, "Terrazzo")
         for d in D:
+            if k and d == (-1 if k % 2 else 1):
+                continue
             lamp(d * (2 if room != 6 else 3), y, height - 0.2, pi / 2, 268 if room == 6 else 145)
         if k % 2 == 0:
             sign(0, y, height - 1.04, title)
@@ -147,7 +149,7 @@ def filter_route():
             rod((4.91 * d, y, 3.49), (4.91 * d, y, 4.85), 0.17, "Petrol")
             rod((4.91 * d, y, 3.84), (3 * d, y, 3.84), 0.14, "Petrol")
     kit(45, -4.1, 8.91, 0.33, 0.4)
-    box(-6.3, 8.91, 0.237, 4.72, 0.56, 0.196, "Petrol")
+    wall(-6.3, 8.91, 0.237, 4.72, 0.56, 0.196, "Petrol")
     marker("sfx_underwater_pa", -1.52, 10, -0.19)
     box(-3.57, 9, .233, .032, .5, .088, "Blue")
     area((-3.53, 9, .233), 24, .5, .088, (.3, 1, .82), (1, 0, -.31))
@@ -206,7 +208,7 @@ def pumps():
                 a = y + (1 if z == 4 else 2.9)
                 rod((x, a, z), (x, a, z + 0.15), 0.366, "Steel", 24)
         kit(15, -5.2 * d, y, 0.36, pi / 2, scale=(1.52,) * 3)
-        box(-5.2 * d, y, 0.28, 1.19, 6.8, 0.17, "Steel")
+        wall(-5.2 * d, y, 0.28, 1.19, 6.8, 0.17, "Steel")
         suspend(-5.2 * d, y, 1.19, 6.8, 0.195, 9.4)
         kit(46, -5.2 * d, y - 2, 0.38)
         sign(5.38 * d, y - 2.39, 0.92, "PUMP   /   0" + str(i + 1), w=2.8)
@@ -286,6 +288,9 @@ def shaft():
             kit(lambda: studio.box(0, 0, 0, 4.84, 0.06, 6.3, "coal"), x, y, 6.85, a, batch="Glass")
         if i == 0:
             spans = [(3.65, 11.77), (15.26, 17)]
+        # Full circumference including the exit sill.
+        kit(lambda: studio.box(0, 0, 0, 4.88, .36, .61, "slab"),
+            x + .18*u, y + .18*v, -.255, a, batch="Bath")
         for z0, z1 in spans:
             if z1 > z0:
                 kit(
@@ -300,13 +305,13 @@ def shaft():
             # Narrow service risers flank the panels and disappear into the concrete.
             for d in D:
                 rx, ry = 14.8 * u + 1.97 * d * cos(a), 16 + 14.8 * v + 1.97 * d * sin(a)
-                rod((rx, ry, 0.21), (rx, ry, 17), 0.064, "Petrol", 12)
+                rod((rx, ry, -0.54), (rx, ry, 17), 0.064, "Petrol", 12)
                 box(rx, ry, 0.23, 0.49, 0.49, 0.13, "Steel")
                 for z in (1, 5, 9, 13):
                     rod((rx, ry, z), (rx, ry, z + 0.11), 0.11, "Steel")
-        if i % 2 == 0:
+        if i % 4 == 0:
             lamp(11 * u, 16 + 11 * v, 16.85, a, 420)
-        if i and not opening:
+        if i and not opening and i not in (2, 6, 14, 18):
             lamp(14 * u, 16 + 14 * v, top + 4.25, a, 85)
             for d in D:
                 rod(

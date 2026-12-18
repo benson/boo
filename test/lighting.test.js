@@ -14,6 +14,11 @@ test('each shipped room includes usable, one-sided Cycles rectangles', () => {
       `room ${n}`,
     )
     const lamps = decode(emitters)
+    const previous = [40, 82, 43, 100, 19, 19, 18, 31, 49, 31, 44, 20, 4][n - 1]
+    assert.ok(
+      lamps.length >= previous * 0.65 && lamps.length <= previous * 0.75,
+      `room ${n} has ${lamps.length} lights`,
+    )
     for (const l of lamps) {
       assert.ok(l.power > 0 && l.width > 0 && l.height > 0 && l.color.g > 0)
       assert.ok(Math.abs(l.quaternion.length() - 1) < 0.001)
@@ -34,7 +39,7 @@ test('the paired Turnstiles tubes face down across the swimming route', () => {
   const lights = decode(doc.nodes.find((o) => o.name === 'room').extras.emitters)
   for (const x of [-2.48, 2.48]) {
     const l = lights.find((l) => l.position.distanceTo(new Vector3(x, 3.59, -8)) < 0.001)
-    assert.equal(l.power, 307)
+    assert.ok(Math.abs(l.power - 307 * 0.76) < 0.001)
     assert.ok(l.normal.y < -0.999)
     assert.ok(Math.abs(l.height - 3.2) < 0.001)
   }

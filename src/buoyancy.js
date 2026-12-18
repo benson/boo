@@ -212,6 +212,7 @@ export function solve(p, blocks, n, length, tide) {
   const sea = basinFor(p, n, length, blocks)
   if (p.time + p.death < sea.time + dt - 1e-6) return
   sea.displace(waterSource(p, n, {}))
+  sea.lap(tide)
   if (n === 3) {
     for (const x of [-4.35, 4.35])
       for (const s of [12, 26, 41]) {

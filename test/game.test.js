@@ -156,7 +156,7 @@ test('ground speed, instant stop, slow walk, coyote jump and buffered landing', 
   assert.ok(p.vy > 4.3)
 })
 
-test('falling below the surface kills and an expired coyote jump cannot rescue it', () => {
+test('falling below the surface starts swimming and an expired coyote jump cannot rescue it', () => {
   const p = player(0)
   p.coyote = 0.08
   for (let i = 0; i < 48; i++) {
@@ -164,7 +164,7 @@ test('falling below the surface kills and an expired coyote jump cannot rescue i
     tick(p, [], 1, 30, new Set(), step)
     if (p.death) break
   }
-  assert.ok(p.death && p.y <= -0.05)
+  assert.ok(p.swimming && !p.death && !p.coyote && p.y <= -0.05)
 })
 
 test('a full-speed jump peaks 1.25 m up and carries 4.1 m on level ground', () => {

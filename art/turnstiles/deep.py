@@ -79,7 +79,7 @@ def service_strip(s, h, power):
 def natatorium():
     shell(9, 6.45)
     station()
-    for s in range(6, 41, 8):
+    for s in (6, 22, 38):
         service_strip(s, 6.45, 54)
     for x in range(-8, 9, 2):
         box(x, 22, 6.37, 0.04, 44, 0.07, "Steel")
@@ -93,7 +93,8 @@ def natatorium():
             rigging.span(box, d * 7.81, s, 0.15, 2.44)
             for h, m in [(1.24, "Pink"), (5.92, "Iris")]:
                 box(d * 6.96, s, h, 0.77, 0.77, 0.21, m)
-            uplight(6.59 * d, s, d, 175)
+            if d == (1 if i%2 else -1):
+                uplight(6.59 * d, s, d, 175)
             if i != 10:
                 kit(12, 7 * d, s + 2, 0.42, -d * pi / 2, (1.27, 1, 1.62))
             if i % 2 == 0:
@@ -115,14 +116,16 @@ def natatorium():
 def waves():
     shell(10, 8.2)
     for i in range(6):
-        service_strip(3.63 + i * 7.65, 8.2, 106)
+        if i % 2:
+            service_strip(3.63 + i * 7.65, 8.2, 106)
     for d in D:
         for i in range(6):
             s = 3.63 + i * 7.65
             wall(8.15 * d, s, 1.01, 3.7, 7.61, 0.31)
             for j in D:
                 kit(9, 8.52 * d, s + j * 1.89, 1.16, -d * pi / 2)
-            uplight(6.76 * d, s, d, 210)
+            if d == (1 if i%2 else -1):
+                uplight(6.76 * d, s, d, 210)
             kit(58, d * 6.46, s, 1.16, -d * pi / 2)
             wall(d * 7.02, s + 3.71, 4.6, 0.32, 0.4, 7.2)
             label(d * 6.84, s + 3.71, 2.5, str(i + 1).zfill(2), 0.3, "Petrol", -d * pi / 2)
@@ -175,7 +178,8 @@ def light_hall():
             wall(4 * d, s, 2.46, 0.49, 0.36, 4.92, "Lane")
             wall(3.69 * d, s, 2.5, 0.22, 0.38, 4.8)
             box(3.56 * d, s, 1.26, 0.065, 0.42, 0.24, "Pink")
-            uplight(3.55 * d, s, d, 106)
+            if d == (1 if j%2 else -1):
+                uplight(3.55 * d, s, d, 106)
             strip(
                 [
                     [(d * x, y, z) for x, z in [(2.06, 4.84), (2.57, 4.84), (3.68, 3.42), (3.68, 2.88)]]
@@ -206,7 +210,7 @@ def light_hall():
         box(x, s - .708, top - .17, .74, .042, .061, "Blue")
         area((x, s - .75, top - .17), 48, .74, .061, (.46, .86, 1), (0, -1, -.72))
     for d in D:
-        box(d * 3.97, 12.4, 0.17, 0.63, 0.44, 0.18, "Steel")
+        wall(d * 3.97, 12.4, 0.17, 0.63, 0.44, 0.18, "Steel")
         kit(45, d * 3.81, 12.4, 0.26, -d * pi / 2)
 
 
@@ -220,7 +224,8 @@ def dive():
             for z in (1, 5, 9, 13, 17):
                 box(8.82 * d, s, z, 1.22, 1.14, 0.19, "Iris")
             label(8.212 * d, s, 9.9, str(6 - j), 1.08, "Milk", -d * pi / 2)
-            uplight(8.19 * d, s, d, 340)
+            if d == (1 if j%2 else -1):
+                uplight(8.19 * d, s, d, 340)
             for z in (3.7, 7.7, 11.7):
                 wall(9.24 * d, s, z, 1.52, 7.95, 0.29, "Lane")
                 rod((d * 8.5, s - 4, z + 1), (d * 8.5, s + 4, z + 1), 0.041)
@@ -284,7 +289,7 @@ def dry():
         box(0.77, -0.046, z, 1.34, 0.023, 0.54, "Bone", 0.01, "Leaf")
     box(1.28, -0.061, 1.08, 0.18, 0.04, 0.43, "Steel", 0.01, "Leaf")
     box(1.28, -0.1, 1.08, 0.057, 0.11, 0.3, "Chrome", 0.018, "Leaf")
-    for s in (-1, 2.5, 6):
+    for s in (-1, 6):
         box(0, s, 4.115, 1.58, 1.58, 0.14, "Exit")
         area((0, s, 3.98), 116, 1.66, 1.66, (1, 0.71, 0.44))
     area((0, 8.75, 1.84), 184, 1.58, 2.4, (1, 0.89, 0.69), (0, -1, 0))

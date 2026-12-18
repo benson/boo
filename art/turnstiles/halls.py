@@ -157,6 +157,8 @@ def basin(h, bays, accent):
         y = (i + 0.5) * pitch
         wall(0, y - pitch / 2, h - 0.17, 18, 0.32, 0.38, "Terrazzo")
         for x in [-5, 0, 5]:
+            if x == (5 if i % 2 else -5) or (not x and i % 2):
+                continue
             width = 2.45 if not x else 0.48
             box(x, y, h - 0.097, width + 0.2, pitch - 0.52, 0.19, "Milk")
             box(x, y, h - 0.21, width, pitch - 0.65, 0.065, "Exit" if not x else "Tube")
@@ -560,6 +562,8 @@ def tower():
             for h in [0.55, 0.98]:
                 rod((7.43 * d, 0.22, z + h), (7.43 * d, 42.78, z + h), 0.038, "Steel")
             for y in [4, 14, 24, 34]:
+                if (y // 10 + i) % 4 == 1:
+                    continue
                 box(8.1 * d, y, z - 0.51, 0.4, 7, 0.084, "Tube")
                 area((8.1 * d, y, z - .61), 38, .4, 7, (.84, .97, 1))
                 wall(8.72 * d, y, z + 1.63, 0.18, 5, 1.06, "Exit")

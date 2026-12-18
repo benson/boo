@@ -2,7 +2,7 @@ import { lighting, incident } from './lighting.js'
 import { transport } from './hide.js'
 import { sediment } from './sediment.js'
 import { foamMap } from './foam.js'
-import { field, sampleField } from './surface.js'
+import { field, sampleField, breaker } from './surface.js'
 import * as T from 'three'
 import { hideDepth, submerged, aperture, toSculpt, smoothSampling } from './ocean.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
@@ -60,6 +60,7 @@ const kits = new WeakMap()
 
 const projection =
   sampleField +
+  breaker +
   incident +
   `
 uniform sampler2D submerged, waveA, waveB, focus;
@@ -260,11 +261,12 @@ function glaze(material, lightMap, corners) {
         float crust=smoothstep(.49,.67,salt*.61+streak*.39);
         outgoingLight=mix(outgoingLight,vec3(.096,.128,.116),crust*.28);
       }
-      if(hallId!=13 && bathPoint.y<2. && bathPoint.y>0.){
+      if(hallId!=13 && bathPoint.y<2. && bathPoint.y>-.65){
         vec2 uvWater=basinUV(bathPoint);
         vec4 waterState=texture2D(heights, uvWater);
         vec2 normalWater=slope(uvWater);
-        float runup=waterState.w;
+        float level=waterState.x+(hallId==10?wavePool(roomTime,-bathPoint.z):0.);
+        float runup=max(level,waterState.w);
         float along=dot(bathPoint.xz,vec2(1.,.93));
         vec2 trail=vec2(along*1.4,bathPoint.y*.24+roomTime*.16);
         vec2 bead=texture2D(waveB,trail).rg;
@@ -274,6 +276,13 @@ function glaze(material, lightMap, corners) {
         float glisten=exp(-abs(depth)*124.)*smoothstep(.035,.2,runup);
         float streak=smoothstep(.55,.72,bead.x+.09*bead.y);
         outgoingLight*=1.-film*(.18+.19*streak);
+        // A wet skirt and a broken bright meniscus follow the actual
+        // displaced intersection, including negative troughs.
+        // Capillary rise is strongest on wet grout and the windward face.
+        float lap=.007+.014*bead.x+.011*sin(5.4*along+roomTime*2.1+bead.y*2.);
+        float contact=bathPoint.y-level-lap+clamp(dot(normalWater,inverseTransformDirection(normal,viewMatrix).xz)*.13,-.03,.03);
+        outgoingLight*=mix(vec3(.28,.48,.5),vec3(1.),smoothstep(-.08,.115,contact));
+        outgoingLight+=vec3(.165,.34,.35)*exp(-abs(contact)*158.)*(.16+1.1*bead.y);
         outgoingLight+=vec3(.37,.56,.58)*(glisten+.58*streak*film)*(.25+.75*bead.y);
 
       }
@@ -671,13 +680,13 @@ export function poolMaterial(base) {
       pool+=downlight*vec3(.012,.144,.135)*crest*(.28+.72*(1.-facing));
       // A thin broken meniscus hugs the actual draft. The divider runs
       // repeat every ten metres, with a two metre opening at the joists.
-      float edge=1.;
+      float edge=clamp(path*sqrt(max(.02,1.-eye.y*eye.y)),0.,1.);
       if(hallId==2 && p.y<=-4. && p.y>=-104.){
         float run=floor((-p.y-4.)*.1);
         float s=8.+10.*run;
         int lane=int(clamp(round(p.x*.25)+1.,0.,2.));
         float line=lines[lane*10+min(9,int(run))];
-         edge=length(max(abs(p-vec2(line,-s))-vec2(.047,3.99),0.));
+         edge=min(edge,length(max(abs(p-vec2(line,-s))-vec2(.047,3.99),0.)));
       }
       for(int i=0;i<toyCount;i++){
         vec4 toy=toys[i];
@@ -728,7 +737,7 @@ export function poolMaterial(base) {
       float head=1.-smoothstep(9.,20.,length(local.xy));
       float visible=(1.-smoothstep(80.,145.,waterPath))*smoothstep(.18,.52,facing)*(1.-trans.g);
       float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
-      gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.71,.8,.73),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
+      gl_FragColor=vec4(mix(pool,hallId>=9?vec3(.089,.19,.22):vec3(.27,.36,.35),smoothstep(12.,65.,distance(cameraPosition,wp))*.68),1.-danger);
     }`,
   })
 }

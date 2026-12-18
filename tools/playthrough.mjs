@@ -5,6 +5,7 @@ import { tide } from './tide.mjs'
 import { lock } from './world-lock.mjs'
 import { turns } from './turns.mjs'
 import { surges } from './surges.mjs'
+import { rescue } from './swim.mjs'
 import { waterline } from './waterline.mjs'
 import { inspect } from './encounters.mjs'
 import { createServer } from 'vite'
@@ -12,7 +13,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const server = await createServer({
-  server: { host: '127.0.0.1', open: false },
+  server: { host: '127.0.0.1', open: false, watch: null, hmr: false },
   plugins: [
     {
       name: 'route-probe',
@@ -39,7 +40,8 @@ const server = await createServer({
       import {DataUtils} from 'three'
       import {camera} from './view.js'
       import {advancePatrol} from './game.js'
-      window.check={camera,advancePatrol,
+      import {grip} from './swimming.js'
+      window.check={grip,camera,advancePatrol,
         profile(s,channel=0,attachment=0){
           const rt=field.heights.value.renderTarget
           const row=new Uint16Array(4*rt.width)
@@ -107,11 +109,13 @@ try {
     WORLD_LOCK: lock,
     TURNS: turns,
     SURGES: surges,
+    SWIM: rescue,
     WATERLINE: waterline,
     PEEKS: inspect,
   }
   const review = reviews[Object.keys(reviews).find((key) => process.env[key] === '1')]
   const rooms = process.argv.slice(2).map(Number)
+  if (review === rescue && !rooms.length) rooms.push(1, 2, 9)
   if ((review === lock || review === tide || review === contrast) && !rooms.length) rooms.push(2)
   if (review === turns && !rooms.length) rooms.push(1, 2, 11)
   if (review && !rooms.length) rooms.push(...Array.from({ length: 13 }, (_, i) => i + 1))
@@ -128,8 +132,16 @@ try {
       await c.start()
       const player = c.p
       const forward = new Set(['KeyW'])
-      while (!player.death && player.time < 6) c.simulate(forward)
-      if (!player.death) throw Error('Missed edge did not trigger death')
+      while (!player.swimming && !player.death && player.time < 6) c.simulate(forward)
+      if (!player.swimming || player.death) throw Error('Missed edge did not start swim')
+      const rest = new Set()
+      while (!player.death && player.time < 19) {
+        c.simulate(rest)
+        c.simulate(rest)
+        c.stare(player, 0, 1 / 60, 1)
+        if (Math.round(player.time * 60) % 10 === 0) c.render()
+      }
+      if (!player.death) throw Error('No attack on idle swimmer')
       for (let i = 0; i < 14; i++) c.advance(1 / 60)
     })
     await shot('01-plunge')

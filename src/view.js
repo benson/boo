@@ -1,5 +1,7 @@
 import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, breaker } from './surface.js'
+import { sediment } from './sediment.js'
+import { crest } from './game.js'
 import { transport } from './hide.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
@@ -75,7 +77,10 @@ const quad = new T.Mesh(
       frame: { value: hdr.texture },
       submerged,
       waves: uniforms.waveA,
-      toneMappingExposure: { value: 0.55 },
+      toneMappingExposure: { value: 0.46 },
+      immersion: { value: 2 },
+      sediment,
+      roomDepth: { value: refract.depthTexture },
       size,
       white: { value: 0 },
       pressure: { value: 0 },
@@ -85,7 +90,8 @@ const quad = new T.Mesh(
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
     #include <tonemapping_pars_fragment>
-    uniform sampler2D frame,submerged,waves;
+    uniform sampler2D frame,submerged,waves,sediment,roomDepth;
+    uniform float immersion;
     uniform float time,fade,sub,white,pressure;
     uniform mat4 cameraWorld,unproject;
     ${incident}
@@ -103,6 +109,36 @@ const quad = new T.Mesh(
         float a=float(i)*2.4;
         vec3 halo=texture2D(frame,uv+vec2(cos(a),sin(a))*(2.+float(i)*1.8)/size).rgb;
         col+=clamp(halo-1.05,0.,4.)*.024;
+      }
+      // At the stroke trough the near plane can straddle the surface.
+      // Keep the same world-space shafts, particles and first opaque hit
+      // below the moving interface. Retain ladders through the dip.
+      if(immersion<.08){
+        vec3 local=normalize((unproject*vec4(uv*2.-1.,1.,1.)).xyz);
+        vec3 dir=mat3(cameraWorld)*local;
+        float ripple=texture2D(waves,dir.xz*.93+vec2(.043,.073)*time).r-.5;
+        float edge=-immersion-.074*dir.y+.006*ripple;
+        if(edge>-.012){
+          vec4 hit=textureLod(submerged,uv,0.);
+          float solid=.035/(1.-texture2D(roomDepth,uv).r*.9999)/max(.01,-local.z);
+          float path=min(solid,600.-hit.a);
+          float sky=smoothstep(.01,.26,dir.y);
+          path=min(path,max(0.,-immersion)/max(.0001,dir.y)+.01);
+          if(dir.y<=0.)path=min(solid,600.-hit.a);
+          vec3 radiance=solid<600.-hit.a?col:hit.rgb;
+          vec3 sea=throughWater(radiance,path);
+          float lengthWet=min(path,52.);
+          float beams=0.;
+          for(int i=0;i<16;i++){
+            float d=(float(i)+.5)*lengthWet/16.;
+            float light=incidentAt(cameraWorld[3].xyz+dir*d).a;
+            beams+=exp(-.026*d)*light/(.41+light)*lengthWet/16.;
+          }
+          sea+=vec3(.001,.006,.008)*beams+vec3(.35,.73,.81)*texture2D(sediment,uv).r;
+          sea=mix(sea,col*.59+vec3(.006,.063,.074),sky);
+          col=mix(col,sea,smoothstep(-.012,.012,edge));
+          col+=vec3(.083,.145,.16)*exp(-abs(edge)*1300.);
+        }
       }
       // Roll off broad pools of light, retaining detail in the toe.
       col=ACESFilmicToneMapping(col/(1.+.19*col));
@@ -202,8 +238,13 @@ export function draw(p, room) {
   const sub = T.MathUtils.smoothstep(p.death, 0.055, 0.35)
   quad.material.uniforms.sub.value = sub
   quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, 0.35, 1.04)
-  const deep = room === 4 && p.s > 41
-  const descent = room === 4 ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
+  const immersion =
+    p.swimming || p.escape
+      ? camera.position.y - sea.sample(p.x, p.s) - (room === 10 ? crest(p.time, p.s) : 0)
+      : 2
+  quad.material.uniforms.immersion.value = immersion
+  const deep = room === 4 && p.ride && p.s > 41
+  const descent = room === 4 && p.ride ? T.MathUtils.smoothstep(p.s, 36, 48) : 0
   uniforms.roomTime.value = p.time
   uniforms.doorLight.value = T.MathUtils.smoothstep(p.door || 0, 0, 1.45)
   quad.material.uniforms.white.value = T.MathUtils.smoothstep(p.fade || 0, 0, 2)
@@ -211,7 +252,10 @@ export function draw(p, room) {
     deepEnd = room >= 9 && !dry
   const plant = room >= 5 && room <= 8
   illuminate(renderer, scene, camera, quality, time.value)
-  scene.fog.color.copy(plant ? plantAir : air).lerp(scene.background, descent)
+  scene.fog.color
+    .copy(plant ? plantAir : air)
+    .multiplyScalar(0.51)
+    .lerp(scene.background, descent)
   scene.fog.density = room === 2 ? 0.014 : 0.021 + 0.042 * descent
   if (deepEnd) {
     scene.fog.color.setHex(0x567982)
@@ -245,7 +289,7 @@ export function draw(p, room) {
   if (!dry && !deep && sub < 1) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
-    water.visible = true
+    water.visible = immersion > 0
   }
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
@@ -257,7 +301,13 @@ export function draw(p, room) {
   camera.layers.disable(1)
   scene.background = skyColor
   const rate =
-    !dry && !p.title && !p.ride && !p.death && camera.matrixWorld.elements[9] > 0.18
+    !dry &&
+    !p.title &&
+    !p.ride &&
+    !p.death &&
+    !p.swimming &&
+    !p.escape &&
+    camera.matrixWorld.elements[9] > 0.18
       ? exposure(watching)
       : 0
   renderer.setRenderTarget(null)
