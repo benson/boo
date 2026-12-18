@@ -178,7 +178,7 @@ export function pumpClock(t) {
 }
 
 // The swell runs toward the entrance. Its amplitude builds over the last
-// pair of ledges. Keep the water vertex displacement in view.js in phase.
+// pair of ledges. The wave machine in surface.js follows the same cycle.
 export function crest(time, s) {
   const envelope = clamp((s - 3) / 3, 0, 1) * clamp((43 - s) / 3, 0, 1)
   const amplitude = 0.5 + 0.28 * clamp((s - 33) / 5, 0, 1)
@@ -256,7 +256,7 @@ export function tick(p, blocks, room, length, keys, dt) {
     if (b.floating) updateFloat(b, p, dt)
     else if (room >= 5) machinery(b, p, dt)
   }
-  if (room !== 13) solve(p, blocks, room, length, room === 10 ? crest : still)
+  if (room !== 13 || p.sea?.stream) solve(p, blocks, room, length, room === 10 ? crest : still)
   if (p.swimming || p.escape) {
     const norm = max(1, hypot(side, forward))
     return paddle(
@@ -265,7 +265,7 @@ export function tick(p, blocks, room, length, keys, dt) {
       room,
       (side * cos(p.yaw) - forward * sin(p.yaw)) / norm,
       (forward * cos(p.yaw) + side * sin(p.yaw)) / norm,
-      room === 10 ? crest(p.time, p.s) : 0,
+      room === 10 && !p.sea.stream ? crest(p.time, p.s) : 0,
       dt,
     )
   }
@@ -414,5 +414,10 @@ export function tick(p, blocks, room, length, keys, dt) {
     p.vy = 0
   }
   p.grounded = support
-  if (room !== 13 && (p.y <= -0.05 || (room === 10 && p.y <= crest(p.time, p.s)))) plunge(p)
+  if (
+    room !== 13 &&
+    (p.y <= -0.05 ||
+      (room === 10 && p.y <= (p.sea.stream ? p.sea.sample(p.x, p.s) : crest(p.time, p.s))))
+  )
+    plunge(p)
 }

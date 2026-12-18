@@ -20,7 +20,7 @@ uniform vec3 oceanOrigin,lampX[8],lampY[8];
 uniform vec4 eyeshine[8];
 uniform bool depthOnly,ocular,lid,vault,daylight;
 uniform float reveal,clock;
-uniform sampler2D dermis,focus;
+uniform sampler2D dermis;
 varying vec3 world,N,objectPoint,localView;
 varying float seam;
 
@@ -149,7 +149,7 @@ void main(){
  float angle=max(dot(normal,sun),0.);
  vec2 footprint=hall.xz+sun.xz*max(0.,-hall.y);
  float caustic=smoothstep(.12,.61,angle)*light.a/(.23+light.a)*
-    (.52+texture2D(focus,footprint*.064+clock*.00042).r);
+    clamp(light.a/max(.02,light.r),.45,1.65);
  vec3 reflected=reflect(-v,normal);
  if(daylight){
    if(world.y<.5)discard;

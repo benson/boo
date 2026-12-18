@@ -1,3 +1,4 @@
+import { field, sampleField } from './surface.js'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 
@@ -11,7 +12,19 @@ const live = new Reflector(pane, {
   multisample: 0,
   color: 0xb9c8c7,
 })
-const pool = new T.Mesh(new T.PlaneGeometry(34, 56), new T.MeshBasicMaterial())
+const proxy = new T.MeshBasicMaterial()
+proxy.onBeforeCompile = (shader) => {
+  Object.assign(shader.uniforms, field)
+  shader.vertexShader =
+    sampleField +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+    vec3 transformed=position;
+    transformed.z+=elevation(basinUV((modelMatrix*vec4(position,1.)).xyz));`,
+    )
+}
+const pool = new T.Mesh(new T.PlaneGeometry(34, 56, 160, 264), proxy)
 pool.rotation.x = -Math.PI / 2
 pool.position.set(0, 0, -19)
 const silver = new T.MeshStandardMaterial({ color: 0xb9cece, metalness: 0.93, roughness: 0.13 })

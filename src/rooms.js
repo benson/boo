@@ -17,7 +17,7 @@ import { levels } from './levels.js'
 
 const cache = new Map(),
   loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-const animal = loadCreature(loader, uniforms.focus, uniforms.clock, uniforms.waveA)
+const animal = loadCreature(loader, uniforms.clock)
 let details
 function furnish(room) {
   if (!details) return
@@ -219,10 +219,8 @@ export function pose(room, p) {
     uniforms.shift.value[i + 1].set(b.x - b.x0, b.y - b.top, b.s0 - b.s)
     uniforms.lean.value[i + 1].set(b.roll, b.tilt, 1 / (uniforms.ceiling.value - b.top))
   })
-  uniforms.toyCount.value = 0
   for (const b of room.blocks) {
     if (b.type === 'rope') {
-      uniforms.lines.value[index / 8] = b.x
       for (let i = 0; i < 8; i++) {
         const s = b.s - 3.5 + i
         const sag = b.drop * clamp(1 - Math.abs(s - p.s) / 3, 0, 1)
@@ -233,20 +231,9 @@ export function pose(room, p) {
         index++
       }
     } else if (b.model && !b.floating) {
-      if (b.type === 'pad') {
-        for (const side of [-1, 1])
-          uniforms.toys.value[uniforms.toyCount.value++].set(b.x + side * 0.514, -b.s, 0.2, 0.52)
-      }
       b.model.position.set(b.x, b.y, -b.s)
       b.model.rotation.set(-b.tilt, 0, b.roll)
     } else if (b.model) {
-      if (b.drop < 0.25)
-        uniforms.toys.value[uniforms.toyCount.value++].set(
-          b.x,
-          -b.s,
-          b.type === 'ring' ? -1 : b.w * 0.48,
-          b.l * 0.48,
-        )
       const h = { ring: 0.62, raft: 0.36, noodle: 0.12 }[b.type]
       b.model.position.set(b.x, b.y - h, -b.s)
       b.model.rotation.set(-b.tilt, 0, b.roll)

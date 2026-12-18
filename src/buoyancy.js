@@ -187,8 +187,10 @@ function body(b, p, sea, tide) {
   const contact = sea.sample(b.x, b.s) + tide(p.time, b.s) - draft - r.dz + b.drop
   const downward = (b.drop - (r.drop ?? 0)) / dt - r.vz
   r.drop = b.drop
-  if (contact > 0 && r.contact <= 0 && downward > 0.12) sea.impact(b.x, b.s, downward)
-  else if (contact > 0 && abs(downward) > 0.06) sea.impulse(b.x, b.s, 0.44, -dt * downward * 0.35)
+  if (!sea.stream && contact > 0 && r.contact <= 0 && downward > 0.12)
+    sea.impact(b.x, b.s, downward)
+  else if (!sea.stream && contact > 0 && abs(downward) > 0.06)
+    sea.impulse(b.x, b.s, 0.44, -dt * downward * 0.35)
   r.contact = contact
 }
 
@@ -208,20 +210,24 @@ function breaks(sea, p, tide) {
   }
 }
 
+const flat = () => 0
 export function solve(p, blocks, n, length, tide) {
   const sea = basinFor(p, n, length, blocks)
   if (p.time + p.death < sea.time + dt - 1e-6) return
-  sea.displace(waterSource(p, n, {}))
-  sea.lap(tide)
+  sea.displace(waterSource(p, n, {}), p)
+  if (sea.stream) tide = flat
   if (n === 3) {
     for (const x of [-4.35, 4.35])
       for (const s of [12, 26, 41]) {
-        const a = sea.random() * Math.PI * 2
-        sea.impulse(x + Math.sin(a) * 1.74, s + Math.cos(a) * 1.74, 0.24, -0.18)
+        // Stratified quadrature over the 48 outlets of each shower rose.
+        const j = Math.floor(sea.random() * 48)
+        const a = (j * Math.PI) / 24,
+          r = 1.74 + 0.054 * Math.cos(j * 3)
+        sea.impulse(x + Math.cos(a) * r, s + Math.sin(a) * r, 0.19, -0.28)
       }
   }
   if (p.ride && p.s < 43) sea.impulse(0, p.s, 0.78, -0.24)
-  if (n === 6)
+  if (!sea.stream && n === 6)
     for (const b of blocks)
       if (b.type === 'pad' && b.rig.lastX != null) {
         const speed = hypot(b.x - b.rig.lastX, b.s - b.rig.lastS) / dt
@@ -229,7 +235,7 @@ export function solve(p, blocks, n, length, tide) {
       }
   // Keep the wave pool's timed breaker as the route hazard. Feed the
   // edge wash back into the free field as it overtops each low tray.
-  if (n === 10)
+  if (!sea.stream && n === 10)
     for (const b of sea.bodies)
       if (b.type === 'wash') {
         const z = tide(p.time, b.s)
@@ -244,7 +250,7 @@ export function solve(p, blocks, n, length, tide) {
     }
     body(b, p, sea, tide)
   }
-  breaks(sea, p, tide)
+  if (!sea.stream) breaks(sea, p, tide)
 }
 
 export function land(p, b, v) {
@@ -257,7 +263,7 @@ export function land(p, b, v) {
     r.vx += 0.049 * p.vx * energy
     r.vs += 0.049 * p.vs * energy
   }
-  if (b.top < 1.5) {
+  if (b.top < 1.5 && (!sea.stream || (b.rig && !b.rig.hung))) {
     const s = b.s - bound(b.l * 0.5, 1.2)
     sea.impact(p.x, s, energy * (b.floating || b.type === 'pad' ? 2.6 : 0.88))
   }

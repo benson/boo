@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { study } from './real-water.mjs'
 import { survey, contrast } from './unify.mjs'
 import { tide } from './tide.mjs'
 import { lock } from './world-lock.mjs'
@@ -42,6 +43,19 @@ const server = await createServer({
       import {advancePatrol} from './game.js'
       import {grip} from './swimming.js'
       window.check={grip,camera,advancePatrol,
+        energy(){
+          const rt=field.heights.value.renderTarget
+          const pixels=new Uint16Array(4*rt.width*rt.height)
+          let e=0
+          for(const attachment of [0,1]){
+            renderer.readRenderTargetPixels(rt,0,0,rt.width,rt.height,pixels,0,attachment)
+            for(let i=0;i<pixels.length;i+=4){
+              const x=DataUtils.fromHalfFloat(pixels[i]),y=DataUtils.fromHalfFloat(pixels[i+1])
+              e+=attachment===0?9.81*x*x:.612*(x*x+y*y)
+            }
+          }
+          return e*field.stepSize.value.x*field.stepSize.value.y*.5
+        },
         profile(s,channel=0,attachment=0){
           const rt=field.heights.value.renderTarget
           const row=new Uint16Array(4*rt.width)
@@ -103,6 +117,7 @@ try {
     ]),
   )
   const reviews = {
+    STUDY: study,
     CONTRAST: contrast,
     UNIFY: survey,
     TIDE: tide,
@@ -115,6 +130,7 @@ try {
   }
   const review = reviews[Object.keys(reviews).find((key) => process.env[key] === '1')]
   const rooms = process.argv.slice(2).map(Number)
+  if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
   if (review === rescue && !rooms.length) rooms.push(1, 2, 9)
   if ((review === lock || review === tide || review === contrast) && !rooms.length) rooms.push(2)
   if (review === turns && !rooms.length) rooms.push(1, 2, 11)
@@ -161,6 +177,7 @@ try {
     if (rooms.length) await page.evaluate((n) => window.check.start(n), n)
     const { shots, ...report } = await page.evaluate(review ?? run, {
       n,
+      mode: process.env.STUDY_MODE,
       stride: Number(process.env.STRIDE || 2),
     })
     for (const [name, data] of Object.entries(shots))
