@@ -184,7 +184,11 @@ fn contact(v:vec3f,normal:vec3f,obstacle:vec3f,d:f32)->vec3f{
  let height=a.pos.y-h.water.x;
  a.fill=smoothstep(.25,3.,density);
  let air=1.-smoothstep(.4,4.,density);
- a.foam=clamp(a.foam*exp(-sim.dt*1.7)+sim.dt*air*(abs(div)*.48+max(0.,length(v)-.7)),0.,1.);
+ // Aeration requires a deforming free surface. Ballistic motion
+ // alone carries existing bubbles without generating new ones.
+ let strain=abs(div)+.5*length(vec3f(C[1].x+C[0].y,C[2].x+C[0].z,C[2].y+C[1].z));
+ let entrain=air*smoothstep(.1,1.2,density)*min(12.,.31*strain);
+ a.foam=clamp(a.foam*exp(-sim.dt*3.4)+sim.dt*entrain*(1.-a.foam),0.,1.);
  let q=a.pos/sim.dx;
  let leaving=any(q<vec3f(2.))||any(q>vec3f(45.));
  if(leaving || (height<0. && v.y<=h.water.w && a.age>.032) || a.age>1.6){

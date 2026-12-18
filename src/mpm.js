@@ -144,7 +144,7 @@ function populate(data, origins, sea, p, dx, raw) {
 
 // Use the existing peak detector, moving volumes and measured skin
 // velocities. A zone stays fixed until its final parcel has returned.
-function locate(m, sea, p) {
+export function locate(m, sea, p) {
   const { dx, zones } = m.config
   const proposals = []
   const propose = (x, s, energy) => {
@@ -191,7 +191,9 @@ function locate(m, sea, p) {
     }
   proposals.sort((a, b) => b.score - a.score)
   for (const o of m.origins) o.feed = false
-  let assigned = 0
+  // Draining zones still hold mass and cannot be reassigned. Counting
+  // only this tick's feeds let distant swell crowd out the player splash.
+  let occupied = m.origins.filter((o) => o.count).length
   for (const hit of proposals) {
     let { x, s } = hit
     x = T.MathUtils.clamp(x, sea.d.left + 0.85, sea.d.right - 0.85)
@@ -204,16 +206,16 @@ function locate(m, sea, p) {
     const slot = m.origins.find(
       (o) => Math.max(Math.abs(o.cx - x), Math.abs(o.cs - s)) < side * dx * 0.78,
     )
+    // Keep one patch available at the feet for abrupt plunge events.
+    if (!slot?.feed && !slot?.count && hit.d > 3 && occupied >= zones - 1 && zones > 1) continue
     if (slot) {
-      if (!slot.feed) assigned++
+      if (!slot.feed && !slot.count) occupied++
       slot.feed = true
       continue
     }
-    // Keep one patch available at the feet for abrupt plunge events.
-    if (hit.d > 3 && assigned >= zones - 1 && zones > 1) continue
     const free = m.origins.findIndex((o) => !o.feed && !o.count)
     if (free < 0 && m.origins.length >= zones) continue
-    assigned++
+    occupied++
     m.origins[free < 0 ? m.origins.length : free] = {
       cx: x,
       cs: s,

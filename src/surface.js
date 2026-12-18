@@ -184,10 +184,10 @@ void main(){
  float bump=clamp(texture2D(detail,upstream).z+dt*az,-.004,.004);
  aux=vec4(impulse,climb,bump,az);
  float compression=smoothstep(.55,4.,-div);
- float breaking=smoothstep(.34,1.62,abs(v))*(compression+.25*contact);
+ float breaking=smoothstep(.65,2.25,abs(v))*(compression+.14*contact);
  float impact=smoothstep(1.4,6.,abs(impulse));
- float foam=texture2D(state,upstream).z*exp(-dt*(1.47+max(0.,-intake)/.015));
- foam+=dt*(1.-foam)*(12.*breaking+8.*impact);
+ float foam=texture2D(state,upstream).z*exp(-dt*(3.45+max(0.,-intake)/.015));
+ foam+=dt*(1.-foam)*(4.*breaking+3.*impact);
  float wet=max(h+climb+bump,max(0.,prev.w*exp(-dt*.97)-dt*.012));
  gl_FragColor=vec4(h,v,foam,wet);
 }`,
@@ -238,9 +238,14 @@ void main(){
  // to above it. Only sheet growth is vertical water velocity.
  if(block.y<5.)v=(max(0.,level-block.y)-max(0.,ph.x-block.y))/elapsed;
  float foam=local.z;
- float breaking=smoothstep(.55,2.4,length(flow))*smoothstep(.04,.3,abs(v));
- float trail=texture2D(prior,st-flow*elapsed/extent.yz).z;
- foam=max(foam,min(1.,trail*exp(-elapsed*1.6)+breaking*elapsed*3.));
+ // A translating flood carries bubbles but only the front and
+ // overturning shoulders entrain fresh air. Use cross-crest velocity.
+ vec2 slope=vec2(dFdx(level),dFdy(level))*vec2(textureSize(state,0))/extent.yz;
+ float launch=abs(dot(flow,slope));
+ float breaking=smoothstep(.16,1.1,launch)*smoothstep(.18,1.,abs(v));
+ vec2 total=texture2D(transport,st).xy+flow;
+ float trail=texture2D(prior,st-total*elapsed/extent.yz).z;
+ foam=max(foam,trail*exp(-elapsed*3.1)+(1.-trail)*breaking*elapsed*3.);
  float wet=max(level,ph.w*exp(-elapsed*.18)-elapsed*.004);
  gl_FragColor=vec4(level,v,foam,wet);
  current=texture2D(transport,st)+vec4(clamp(flow,vec2(-4.),vec2(4.)),0.,0.);

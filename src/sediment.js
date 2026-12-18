@@ -1,10 +1,11 @@
+import { transport } from './optics.js'
 import * as T from 'three'
 import { field, sampleField } from './surface.js'
 import { lighting, incident } from './lighting.js'
 
-// A single-channel light buffer, sampled through the same bent ray as
+// A spectral light buffer, sampled through the same bent ray as
 // the animal. Room-space seeds never recycle at a frustum boundary.
-const light = new T.WebGLRenderTarget(1, 1, { format: T.RedFormat, depthBuffer: false })
+const light = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
 export const sediment = { value: light.texture }
 const geometry = new T.BufferGeometry()
 let seed = 817
@@ -13,12 +14,49 @@ const data = Float32Array.from({ length: 36000 * 3 }, () => {
   return seed / 4294967296
 })
 geometry.setAttribute('position', new T.BufferAttribute(data, 3))
+// Integrate world positions in a fixed atlas. Recycle only at depth.
+const drift = [0, 1].map(
+  () => new T.WebGLRenderTarget(200, 180, { type: T.FloatType, depthBuffer: false }),
+)
+const seconds = { value: 0 }
+const advection = new T.Points(
+  geometry,
+  new T.ShaderMaterial({
+    uniforms: { ...field, ...lighting, seconds, elapsed: { value: 0 }, last: { value: null } },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader:
+      sampleField +
+      `
+ uniform vec3 bounds;
+ uniform sampler2D currents,last;
+ uniform float seconds,elapsed;
+ varying vec3 nextPoint;
+ void main(){
+  ivec2 c=ivec2(gl_VertexID%200,gl_VertexID/200);
+  vec2 origin=vec2(bounds.x+.5*bounds.y,-.5*bounds.z)+(position.xz-.5)*(bounds.yz+4.);
+  float rate=.003+.014*fract(position.x*711.);
+  float depth=.14+mod(12.*position.y+rate*seconds,12.);
+  vec3 old=texelFetch(last,c,0).xyz;
+  vec2 p=elapsed<=0.||-old.y>depth?origin:old.xz;
+  vec2 st=basinUV(vec3(p.x,0.,p.y));
+  if(all(greaterThan(st,vec2(0.)))&&all(lessThan(st,vec2(1.))))
+    p+=elapsed*textureLod(currents,st,0.).xy*vec2(1.,-1.)*exp(-.37*depth);
+  nextPoint=vec3(p.x,-depth,p.y);
+  gl_Position=vec4((vec2(c)+.5)/vec2(200.,180.)*2.-1.,0.,1.);
+  gl_PointSize=1.;
+ }`,
+    fragmentShader: 'varying vec3 nextPoint; void main(){gl_FragColor=vec4(nextPoint,1.);}',
+  }),
+)
+advection.frustumCulled = false
 const material = new T.ShaderMaterial({
   uniforms: {
     ...field,
     ...lighting,
     submerged: { value: null },
-    seconds: { value: 0 },
+    seconds,
+    parcels: { value: null },
     pixels: { value: 0 },
   },
   transparent: true,
@@ -28,73 +66,82 @@ const material = new T.ShaderMaterial({
   vertexShader:
     sampleField +
     incident +
+    transport +
     `
-    uniform sampler2D currents,submerged;
+    uniform sampler2D parcels,submerged;
     uniform float seconds,pixels;
-    varying float energy;
+    varying vec3 energy;
     varying vec4 footprint;
     vec3 jitter(float k){
       return fract(sin(k+vec3(0.,2.,4.))*2134.5)-.5;
     }
     void main(){
       float t=seconds;
-      float depth=.52+54.*position.y*position.y;
-      vec2 centre=vec2(bounds.x+.5*bounds.y,-.5*bounds.z);
-      vec2 rest=centre+(position.xz-.5)*(bounds.yz+6.+1.25*depth);
-      vec3 p=vec3(rest.x,-depth,rest.y);
-      // Slow eddies, with a shorter independent random walk per flake.
+      vec3 p=texelFetch(parcels,ivec2(gl_VertexID%200,gl_VertexID/200),0).xyz;
+      float depth=-p.y;
       float phase=dot(position,vec3(73.,151.,91.));
-      p.xz+=1.08*sin(rest.yx*.19+vec2(.071,-.088)*t+depth*.23);
-      p+=vec3(.23,.14,.19)*sin(phase+p.zxy*.64+vec3(.42,.53,.34)*t);
       float frame=t*4.+phase;
       float k=phase+floor(frame);
       p+=.019*mix(jitter(k),jitter(k+1.),smoothstep(0.,1.,fract(frame)));
-      // The solver advects material coordinates with the pressure wave
-      // and splash impulses. Orbital motion dies away with depth.
+      // Vertical excursions follow the local surface and decay with depth.
       vec2 st=basinUV(p);
-      vec4 flow=textureLod(currents,st,0.);
+
       vec4 wave=textureLod(heights,st,0.);
       float coupling=exp(-.37*depth);
-      p.xz+=flow.zw*vec2(1.,-1.)*coupling;
+
       p.y+=coupling*(wave.x+.035*wave.y);
       gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       vec2 uv=.5+.5*gl_Position.xy/max(.01,gl_Position.w);
       float path=length(cameraPosition-p);
       float end=600.-textureLod(submerged,uv,0.).a;
-      float beam=incidentAt(p).r;
+      vec4 flux=incidentAt(p);
+      float beam=flux.a;
+      float wet=path*clamp((wave.x-p.y)/max(.01,cameraPosition.y-p.y),0.,1.);
       float size=fract(phase*1.73);
       // Keep a consistent *angular* footprint as a mote crosses the
       // lens. Stretch the sprite off axis and filter subpixel points
       // over several samples, conserving their integrated brightness.
-      float diameter=clamp((.012+.013*size)*pixels/path,1.85,5.);
+      float diameter=clamp((.004+.009*size)*pixels/path,1.25,5.5);
       float filterWidth=max(3.6,diameter);
       vec3 dir=normalize(mat3(viewMatrix)*(p-cameraPosition));
       float axial=max(.35,-dir.z);
       gl_PointSize=filterWidth/(axial*axial)+1.;
       footprint=vec4(dir,gl_PointSize*axial/filterWidth);
       float area=diameter/filterWidth;
-      energy=area*area*(.12+.88*beam/(beam+.62))*(.35+.65*size)*exp(-.038*path)
-             *smoothstep(0.,.4,end-path);
+      energy=area*area*(.2+size*size)*beam/(beam+.31)
+        *transmission(wet+max(0.,wave.x-p.y)/toEmitter(flux).y)
+        *smoothstep(.1,.54,depth)*smoothstep(0.,.4,end-path);
     }`,
   fragmentShader: `
-    varying float energy;
+    varying vec3 energy;
     varying vec4 footprint;
     void main(){
       vec3 offset=vec3((gl_PointCoord-.5)*vec2(1.,-1.),0.);
       float r=length(offset-footprint.xyz*dot(offset,footprint.xyz))*footprint.w;
-      gl_FragColor=vec4(energy*(1.-smoothstep(.055,.5,r)),0.,0.,1.);
+      gl_FragColor=vec4(energy*(1.-smoothstep(.055,.5,r)),1.);
     }`,
 })
 const dust = new T.Points(geometry, material)
 dust.frustumCulled = false
 const clear = new T.Color()
-export function renderSediment(renderer, camera, hit, time) {
+let basin
+export function renderSediment(renderer, camera, hit, time, room) {
   const u = material.uniforms
-  u.seconds.value = time
+  const { y: w, z: l } = lighting.bounds.value
+  geometry.setDrawRange(0, Math.min(data.length / 3, Math.round((w + 6) * (l + 6) * 5)))
+  if (room !== basin || seconds.value !== time || !u.parcels.value) {
+    const a = advection.material.uniforms
+    a.elapsed.value = room === basin ? Math.max(0, Math.min(0.08, time - seconds.value)) : 0
+    basin = room
+    seconds.value = time
+    a.last.value = drift[0].texture
+    renderer.setRenderTarget(drift[1])
+    renderer.render(advection, camera)
+    drift.reverse()
+    u.parcels.value = drift[0].texture
+  }
   u.pixels.value = hit.height
   u.submerged.value = hit.texture
-  const { y: w, z: l } = lighting.bounds.value
-  geometry.setDrawRange(0, Math.min(data.length / 3, Math.round((w + 6) * (l + 6) * 11)))
   light.setSize(hit.width, hit.height)
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)

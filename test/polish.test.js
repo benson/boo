@@ -91,10 +91,10 @@ test('each eye pass eases off the trigger and carries through the whole arc', ()
       last.copy(model.position)
       rotation.copy(model.quaternion)
     }
-    // The 12 m globe cruises 6.8–14.4 m below the surface.
+    // Keep the full arc, with the near end in the 4–6 m visibility range.
     assert.ok(travel > 15 && travel < 20)
-    assert.ok(Math.abs(closest + 18.8) < 0.001)
-    assert.ok(Math.abs(model.position.y + 26.4) < 0.001)
+    assert.ok(Math.abs(closest + 16.15) < 0.001)
+    assert.ok(Math.abs(model.position.y + 23.75) < 0.001)
   }
 })
 

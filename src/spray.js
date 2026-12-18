@@ -1,3 +1,4 @@
+import { transport } from './optics.js'
 import { incident, lighting } from './lighting.js'
 import * as T from 'three'
 import { field, sampleField } from './surface.js'
@@ -135,13 +136,14 @@ function plume(sheet) {
   }`),
     fragmentShader:
       incident +
+      transport +
       `varying float alpha; varying vec2 v;
     varying vec3 point;
     uniform sampler2D behind;
     uniform vec2 resolution;
   void main(){
     vec4 light=incidentAt(vec3(point.x,0.,point.z));
-    float energy=.33+.77*light.r/(.22+light.r);
+    float energy=light.r/(.24+light.r);
     vec3 toward=normalize(vec3(-light.g,max(.001,light.r),light.b));
     vec3 view=normalize(cameraPosition-point);
     vec3 halfAngle=normalize(view+toward);` +
@@ -156,8 +158,9 @@ function plume(sheet) {
    vec2 bend=(mat3(viewMatrix)*normal).xy*(.002+.012*(1.-v.y)+.004*lace);
    vec3 through=texture2D(behind,gl_FragCoord.xy/resolution+bend).rgb;
    float grazing=pow(1.-abs(dot(view,normal)),3.);
-   vec3 glass=through*vec3(.87,.97,1.)+vec3(.35,.54,.56)*energy*(.1+grazing+pow(abs(dot(normal,halfAngle)),42.));
-   gl_FragColor=vec4(glass+vec3(.93,1.11,1.13)*rim*energy,alpha*cover*(.48+.38*rim));
+   float thickness=.012*(1.-v.y)/max(.2,abs(dot(view,normal)));
+   vec3 glass=throughWater(through,thickness)+vec3(.35,.54,.56)*energy*(.06+grazing+pow(abs(dot(normal,halfAngle)),42.));
+   gl_FragColor=vec4(glass+vec3(.28,.4,.43)*rim*energy,alpha*cover*(.48+.38*rim));
   `
         : `
    vec2 uv=gl_PointCoord-.5;

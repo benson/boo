@@ -1,15 +1,6 @@
 import { incident } from './lighting.js'
 
-// Transmission along a segment wholly in water, in metres. The incident
-// and returning legs use the same extinction, including through glass.
-export const transport = `
-vec3 transmission(float metres){
-  return exp(-max(0.,metres)*vec3(.032,.014,.011));
-}
-vec3 throughWater(vec3 radiance,float metres){
-  return mix(vec3(.001,.012,.025),radiance,transmission(metres));
-}
-`
+import { transport } from './optics.js'
 
 // Pigment and strata stay in the rest frame. Light, shadows and the
 // reflected rectangles use the displaced world point.
@@ -21,7 +12,7 @@ uniform vec4 eyeshine[8];
 uniform vec3 bathSize;
 uniform sampler2D filmMap,freeSurface;
 uniform bool sectionOnly,exposed,depthOnly,ocular,lid,vault,daylight;
-uniform float reveal,clock;
+uniform float reveal,clock,glazing;
 uniform sampler2D dermis;
 varying vec3 world,N,objectPoint,localView;
 varying float seam;
@@ -123,7 +114,7 @@ void main(){
  float d=length(cameraPosition-world);
  vec4 light=incidentAt(hall);
  float beam=light.r/(.28+light.r);
- vec3 sun=normalize(vec3(-light.g,max(.001,light.r),light.b));
+ vec3 sun=toEmitter(light);
  vec3 n=normalize(N);
  if(lid)n=normalize(cross(dFdx(world),dFdy(world)));
  if(dot(n,v)<0.)n=-n;
@@ -174,9 +165,20 @@ void main(){
    float line=exp(-abs(seam-.018)*69.);
    spec=glints(hall,reflect(-v,wet),.06)*line*(.56+grit);
  }
- vec3 irradiance=transmission(-hall.y);
- float diffuse=.14+.26*beam+angle*(.23+.85*beam+.43*caustic);
- vec3 film=irradiance*(albedo*diffuse+vec3(.6,.74,.77)*spec);
+ float depth=max(0.,texture2D(freeSurface,cell).r-hall.y);
+ vec3 irradiance=transmission(depth/sun.y);
+ vec3 diffuse=downwelling(depth)*(.14+.26*beam+angle*(.23+.85*beam));
+ vec3 film=albedo*diffuse+irradiance*(albedo*angle*.43*caustic+vec3(.6,.74,.77)*spec);
+ // In the observation captures the room lamps also illuminate the
+ // water from the dry side. Treat the lit port as one diffuse disk,
+ // with the solid angle of its opening and the nearby cluster's power.
+ if(glazing>0.){
+   float axis=max(.1,(viewMatrix*vec4(v,0.)).z);
+   float air=glazing>2.?glazing/axis:glazing/max(.1,sqrt(max(0.,1.-axis*axis)));
+   float path=max(0.,d-air);
+   float energy=portLight(glazing>2.,path);
+   film+=albedo*max(0.,dot(normal,v))*energy*transmission(path);
+ }
  if(exposed){
    vec2 px=1./vec2(textureSize(filmMap,0));
    float sheet=texture2D(filmMap,cell).g;
