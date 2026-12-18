@@ -1,16 +1,8 @@
 import * as T from 'three'
 import { dt } from './waves.js'
 
-// Signed swept volume per unit area, positive into the fluid. The mesh
-// is an upper envelope (single valued bed). Approximate the fraction
-// coupled to the shallow mode by integrating exp(-k*depth) over a
-// spectrum of scales. A gamma(2,L) spectrum gives (1+d/L)^-2.
-// Integrate analytically over the stroke, including partial immersion.
-export const penetration = 1.2
-export function column(y) {
-  const d = Math.max(0, -y)
-  return penetration ** 2 / (penetration + d)
-}
+// Bulk displacement is integrated by the open-ocean mode. This fine
+// section handles film exchange on the exposed part of the same mesh.
 // Unilateral contact with the shell and constrained decks. Store an
 // upper bound on skin height on a coarse metric grid. The quadratic
 // shoulder distributes the indentation into neighbouring soft tissue.
@@ -98,8 +90,7 @@ const runoff = new T.Mesh(
  uniform float elapsed;
  uniform vec2 spacing;
  uniform bool init;
- const float L=${penetration};
- float column(float y){return L*L/(L+max(0.,-y));}
+
  // Positive flux goes out. Upwind thickness on shared faces conserves
  // film, with a quarter-cell CFL bound for the four outflows.
  float transfer(ivec2 b,float y,float thickness,float dx,float level){
@@ -108,7 +99,10 @@ const runoff = new T.Mesh(
    // Both faces use the same donor. Only an exposed donor can shed a sheet.
    if((h>y && h<texelFetch(water,b,0).r)||(y>=h && y<level))return 0.;
    float slope=(y-h)/dx;
-   float velocity=1.7*slope/sqrt(1.+slope*slope);
+   // Accelerate down the local gradient over a gravity head set by
+   // the drop and available film. Include lid motion at the donor.
+   float fall=abs(y-h)+.004*thickness;
+   float velocity=sign(slope)*sqrt(2.*9.81*fall)*min(1.,abs(slope)*5.);
    float upstream=velocity>0.?thickness:texelFetch(lastSheet,b,0).g;
    return clamp(velocity*elapsed/dx,-.24,.24)*upstream;
  }
@@ -117,9 +111,6 @@ const runoff = new T.Mesh(
    float y=texelFetch(topNow,c,0).r-300.;
    float old=init?y:texelFetch(topThen,c,0).r-300.;
    float freeY=texelFetch(water,c,0).r;
-   // Hold the free surface constant across the difference. Its own
-   // motion must not generate a second displacement.
-   float rate=(column(y-freeY)-column(old-freeY))/elapsed;
    float thickness=init?0.:texelFetch(lastSheet,c,0).g;
    float q=0.;
    if(!init && y>-.75){
@@ -128,11 +119,12 @@ const runoff = new T.Mesh(
    }
    // Units of 4 mm. Flooded cells supply film to the next exposed
    // surface. Return excess at the lower edge to the wave solver.
-   float wet=y<freeY?1.:0.;
+   float wet=y<freeY-.003?1.:0.;
    float carried=max(0.,thickness-q);
    float drain=wet*max(0.,-q)*.004/elapsed;
-   float sheet=mix(carried*exp(-.31*elapsed),1.,wet);
-   gl_FragColor=vec4(rate+drain,min(6.,sheet),y,(y-old)/elapsed);
+   float lift=clamp((y-old)/elapsed,0.,2.);
+   float sheet=mix(carried*exp(-.31*elapsed),1.+lift*3.,wet);
+   gl_FragColor=vec4(drain,min(6.,sheet),y,(y-old)/elapsed);
  }`,
   }),
 )

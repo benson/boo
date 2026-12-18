@@ -73,12 +73,12 @@ export function gazeRate(samples, watching) {
 export function stare(p, rate, dt, room = 1) {
   // Keep effects and sound on the original six-unit scale.
   if (room === 13) return
-  const limit = room === 12 ? 17.5 : room >= 9 ? 18 : room >= 5 ? 18.5 : 19
+  const limit = room >= 9 ? 18.5 : 19
   const previous = p.stare
   const gain = p.swimming
     ? p.panicRate
     : rate && !p.escape
-      ? (Math.min(1.06, rate) * 6) / limit
+      ? (Math.min(limit / 18.1, rate) * 6) / limit
       : -0.25
   p.stare = clamp(previous + dt * gain, 0, 6)
   // Start a single, real-time blink on recognition. Looking away
@@ -87,7 +87,7 @@ export function stare(p, rate, dt, room = 1) {
   if (p.stare < 1.5) p.blinkAt = undefined
   // Exact critically damped step. A glance away changes the meter at
   // once, but the shelf and its pressure front carry on before reversing.
-  const omega = 5
+  const omega = 2.2
   const error = (p.tide ?? previous) - p.stare
   const velocity = p.tideVelocity ?? 0
   const c = velocity + omega * error

@@ -1,0 +1,268 @@
+import * as T from 'three'
+import { fluidStep } from './waves.js'
+
+// Long gravity mode, k = 1/L. The open-ocean transport depth is
+// tanh(kH)/k. It approaches H over the rising body and L in deep water.
+// L is a penetration length, never a collision plane.
+export const L = 7.5
+export const draft = 0.56
+export const pad = 24
+export function column(y) {
+  return y >= -2 ? L + 2 + y : L * Math.exp((y + 2) / L)
+}
+export function geometry(sea, cell) {
+  const { left, right, length, round } = sea.d
+  const width = right - left + 2 * pad,
+    height = length + 2 * pad
+  const nx = Math.ceil(width / cell),
+    ns = Math.ceil(height / cell)
+  const data = new Float32Array(nx * ns * 2)
+  // R = underside elevation (m), G = walkable crest. A wall is
+  // impermeable above its keel, but deep flow can go underneath it.
+  for (let i = 0; i < data.length; i += 2) {
+    data[i] = 8
+    data[i + 1] = 8
+  }
+  const stamp = (x, s, w, l, bottom, top, a = 0) => {
+    const co = Math.cos(a),
+      si = Math.sin(a)
+    const X = Math.abs(w * co) + Math.abs(l * si),
+      S = Math.abs(l * co) + Math.abs(w * si)
+    for (
+      let j = Math.max(0, Math.floor(((s + pad - S / 2) * ns) / height));
+      j < Math.min(ns, ((s + pad + S / 2) * ns) / height);
+      j++
+    )
+      for (
+        let i = Math.max(0, Math.floor(((x - left + pad - X / 2) * nx) / width));
+        i < Math.min(nx, ((x - left + pad + X / 2) * nx) / width);
+        i++
+      ) {
+        const dx = ((i + 0.5) * width) / nx + left - pad - x,
+          ds = ((j + 0.5) * height) / ns - pad - s
+        if (Math.abs(dx * co + ds * si) > w / 2 || Math.abs(ds * co - dx * si) > l / 2) continue
+        const k = 2 * (j * nx + i)
+        if (bottom < data[k]) {
+          data[k] = bottom
+          data[k + 1] = top
+        }
+      }
+  }
+  if (round)
+    for (let i = 0; i < 20; i++) {
+      const a = (i * Math.PI) / 10
+      stamp(15 * Math.cos(a), 16 + 15 * Math.sin(a), 0.45, 4.92, -draft, 8, a)
+    }
+  else {
+    for (const x of [left, right]) stamp(x, length / 2, 0.36, length, -draft, 8)
+    for (const s of [0, length]) stamp((right + left) / 2, s, right - left, 0.36, -draft, 8)
+  }
+  for (const b of sea.access?.masonry ?? []) stamp(b.x, b.s, b.w, b.l, -draft, 8)
+  for (const b of sea.edges ?? []) {
+    if (b.floating || ['pad', 'noodle', 'ring', 'raft', 'rope'].includes(b.type)) continue
+    stamp(b.x0 ?? b.x, b.s0 ?? b.s, b.w, b.l, b.top - 0.36, b.top, b.angle)
+  }
+  return { nx, ns, width, height, data }
+}
+
+const u = {
+  shape: {},
+  now: {},
+  then: {},
+  old: {},
+  flux: {},
+  dx: { value: new T.Vector2() },
+  fraction: {},
+  span: {},
+  reset: {},
+  pressure: {},
+  walls: {},
+}
+const shared = `
+uniform sampler2D shape,now,then,old,flux;
+uniform vec2 dx;
+uniform float fraction,span,pressure;
+uniform bool reset,walls;
+const float L=${L},dt=${fluidStep},g=9.81;
+const ivec2 X=ivec2(1,0),Y=ivec2(0,1);
+vec2 profile(ivec2 i){
+ vec2 q=texelFetch(shape,i,0).rg;
+ if(!walls&&q.y>5.)q.x=8.;
+ return q;
+}
+float bed(ivec2 i,float a){
+ float y=texelFetch(now,i,0).r;
+ return (reset?y:mix(texelFetch(then,i,0).r,y,a))-300.;
+}
+float displaced(float y){return y>=-2.?L+2.+y:L*exp((y+2.)/L);}
+float reach(float h){return L*tanh(max(0.,h)/L);}
+`
+function program(code) {
+  const m = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.ShaderMaterial({
+      uniforms: u,
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: shared + code,
+    }),
+  )
+  m.frustumCulled = false
+  return m
+}
+// Staggered local-inertia equations. Each face carries two signed
+// discharges (m²/s), one through the opening below the slab and one
+// over the crest. Both neighbours use exactly the same two numbers.
+const faces = program(`
+vec2 advance(ivec2 i,ivec2 j,vec2 q,float ds){
+ vec4 a=texelFetch(old,i,0),b=texelFetch(old,j,0);
+ vec2 A=profile(i),B=profile(j);
+ float sill=max(bed(i,fraction),bed(j,fraction));
+ float h=reach(min(min(A.x,B.x),max(a.x,b.x))-sill);
+ float slope=(a.x-b.x+pressure*(a.w-b.w))/ds;
+ float discharge=(q.x+dt*g*h*slope)/(1.+dt*(.12+.024*abs(q.x)/max(.00001,h*h)));
+ float limit=h*min(5.,1.6*sqrt(g*h));
+ discharge=clamp(discharge,-limit,limit);
+ // Upwind wetting limiter, including a face exposed on just one side.
+ discharge=clamp(discharge,-max(0.,b.x-sill)*.23*ds/dt,max(0.,a.x-sill)*.23*ds/dt);
+ float sheet=0.;
+ if(min(A.y,B.y)<5. && min(A.x,B.x)>-.55){
+   float crest=max(A.y<5.?A.y:-1.,B.y<5.?B.y:-1.);
+   float left=A.y<5.?A.y+a.y:a.x, right=B.y<5.?B.y+b.y:b.x;
+   float d=max(0.,max(left,right)-crest);
+   sheet=(q.y+dt*g*d*(max(crest,left)-max(crest,right))/ds)/
+      (1.+dt*(.45+.018*abs(q.y)/max(1.e-6,d*d)));
+   // Positivity bound on four outgoing faces of a draining cell.
+   sheet=clamp(sheet,-max(0.,right-crest)*.24*ds/dt,max(0.,left-crest)*.24*ds/dt);
+ }
+ return vec2(discharge,sheet);
+}
+void main(){
+ ivec2 i=ivec2(gl_FragCoord.xy);
+ if(any(greaterThanEqual(i,textureSize(old,0)-1))){gl_FragColor=vec4(0.);return;}
+ vec4 q=texelFetch(flux,i,0);
+ vec2 e=advance(i,i+X,q.xz,dx.x),s=advance(i,i+Y,q.yw,dx.y);
+ gl_FragColor=vec4(e.x,s.x,e.y,s.y);
+}`)
+const balance = program(`
+// Local Lax-Friedrichs flux for steep fronts. Apply only to the
+// continuity update, never accumulate this as momentum. Reconstruct
+// both sides over the higher bed so a dry cell cannot donate water.
+float front(ivec2 i,ivec2 j,float a){
+ float b=texelFetch(old,j,0).x;
+ float sill=max(bed(i,fraction),bed(j,fraction));
+ float h=reach(min(min(profile(i).x,profile(j).x),max(a,b))-sill);
+ return .38*sqrt(g*h)*(max(a,sill)-max(b,sill));
+}
+void main(){
+ ivec2 i=ivec2(gl_FragCoord.xy);
+ vec2 margin=vec2(min(i,textureSize(old,0)-1-i))*dx;
+ float edge=min(margin.x,margin.y);
+ if(edge<.01){gl_FragColor=vec4(0.);return;}
+ vec4 a=texelFetch(old,i,0),q=texelFetch(flux,i,0);
+ vec2 div=(q.xz-texelFetch(flux,i-X,0).xz)/dx.x+(q.yw-texelFetch(flux,i-Y,0).yw)/dx.y;
+ div.x+=(front(i,i-X,a.x)+front(i,i+X,a.x))/dx.x
+       +(front(i,i-Y,a.x)+front(i,i+Y,a.x))/dx.y;
+ float y=bed(i,fraction),last=bed(i,fraction-dt/span);
+ vec2 cap=profile(i);
+ bool deck=cap.y<5.;
+ float source=displaced(y)-displaced(last);
+ // Weakly compressible pressure head in a roofed column. Its storage
+ // coefficient bounds the fast pressure mode at the grid CFL limit.
+ float capacity=cap.x<1.8?.68:1.;
+ float h=a.x+(source-dt*(div.x+(deck?0.:div.y)))/capacity;
+ float water=deck?max(0.,a.y-dt*div.y):0.;
+ // Outgoing-wave sponge is entirely outside the playable footprint.
+ h*=exp(-dt*7.*pow(1.-smoothstep(0.,17.,edge),2.));
+ // Resolve the stagnation pressure of vertical squeeze flow. The
+ // lateral escape velocity of a circular patch is R*w/(2*gap).
+ float w=mix(a.z,source/dt,1.-exp(-dt/.38));
+ float gap=max(0.,h-y);
+ float speed=2.6*tanh(w*L/(5.2*max(.95,gap)));
+ float head=mix(a.w,speed*abs(speed)/(2.*g),1.-exp(-dt/.26));
+ gl_FragColor=vec4(max(y,h),water,w,head);
+}`)
+const pair = () =>
+  [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false }))
+const state = pair(),
+  q = pair(),
+  eye = new T.Camera()
+const top = [0, 1].map(
+  () =>
+    new T.WebGLRenderTarget(1, 1, {
+      type: T.FloatType,
+      minFilter: T.NearestFilter,
+      magFilter: T.NearestFilter,
+    }),
+)
+let previous
+export const longMode = {
+  surge: { value: null },
+  discharge: { value: null },
+  shell: { value: null },
+  inset: { value: new T.Vector2() },
+  active: { value: false },
+}
+export function advanceSwell(renderer, sea, tier) {
+  const enabled = !!sea.captureTop && !sea.isolated
+  longMode.active.value = enabled
+  if (!enabled) {
+    previous = null
+    return
+  }
+  const reset = sea !== previous || tier.grid !== sea.swellTier
+  const { left, right, length } = sea.d
+  if (reset) {
+    const { nx, ns, width, height, data } = geometry(
+      sea,
+      tier.grid > 400 ? 0.24 : tier.grid > 200 ? 0.28 : 0.34,
+    )
+    u.shape.value?.dispose()
+    u.shape.value = new T.DataTexture(data, nx, ns, T.RGFormat, T.FloatType)
+    u.shape.value.needsUpdate = true
+    longMode.shell.value = u.shape.value
+    longMode.inset.value.set(pad / width, pad / height)
+    u.dx.value.set(width / nx, height / ns)
+    const color = renderer.getClearColor(new T.Color()),
+      alpha = renderer.getClearAlpha()
+    renderer.setClearColor(0, 0)
+    for (const rt of [...state, ...q, ...top]) {
+      rt.setSize(nx, ns)
+      renderer.setRenderTarget(rt)
+      renderer.clear()
+    }
+    renderer.setClearColor(color, alpha)
+    sea.swellTier = tier.grid
+  }
+  previous = sea
+  sea.captureTop(renderer, top[1], {
+    left: left - pad,
+    right: right + pad,
+    bottom: -pad,
+    length: length + pad,
+  })
+  u.reset.value = reset
+  u.now.value = top[1].texture
+  u.then.value = top[0].texture
+  u.span.value = sea.frames.length / 60
+  u.pressure.value = sea.pressure ?? 1
+  u.walls.value = sea.confined ?? true
+  const steps = sea.frames.length * 2
+  for (let i = 1; i <= steps; i++) {
+    u.fraction.value = i / steps
+    u.old.value = state[0].texture
+    u.flux.value = q[0].texture
+    renderer.setRenderTarget(q[1])
+    renderer.render(faces, eye)
+    q.reverse()
+    u.flux.value = q[0].texture
+    renderer.setRenderTarget(state[1])
+    renderer.render(balance, eye)
+    state.reverse()
+  }
+  top.reverse()
+  longMode.surge.value = state[0].texture
+  longMode.discharge.value = q[0].texture
+  sea.longMode = { L, pad, state: state[0], top: top[0], shape: u.shape.value, dx: u.dx.value }
+}

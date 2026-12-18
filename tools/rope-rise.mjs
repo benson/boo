@@ -81,7 +81,7 @@ export function ropeRise({ mode }) {
   )
   const observer = Object.create(p)
   if (rope) Object.assign(observer, { s: 6.6, x: line.x + 2.35, y: -0.7, yaw: 1.06, pitch: -0.29 })
-  const indices = rope ? [12, 62, 77, 85, 102, 147] : [555, 711, 830, 916, 1004, 1138]
+  const indices = rope ? [12, 62, 77, 85, 102, 147] : [180, 480, 720, 840, 1004, 1138]
   const start = rope ? 0 : 540,
     end = rope ? 240 : 1140
   let frame = 0,
@@ -196,12 +196,13 @@ export function ropeRise({ mode }) {
   if (rope && (!under || under < 63 || under > 140 || line.y < 0.18))
     throw Error(JSON.stringify(report))
   if (!rope) {
-    const [early, , , before, , last] = samples
+    const [early, swell, , before, , last] = samples
     if (!(
       early.h < 0.08 &&
+      swell.h > 0.4 &&
       before.h > 0.1 &&
-      up > 0.35 &&
-      wall > 0.22 &&
+      up > 0.85 &&
+      wall > 0.6 &&
       firstWet < 17 &&
       outward > 0.2 &&
       inward < -0.1 &&

@@ -79,14 +79,14 @@ export function lock() {
   // Track the iris in the normal composite as well as the distant shelf.
   // The rise no longer pulls the eye under the viewer. Observe the
   // exposed iris between the lane ropes, as in the timed approach.
-  Object.assign(p, { stare: 4.4, s: 35, x: 1.85, pitch: -1.41 })
+  Object.assign(p, { stare: 1.65, s: 35, x: 1.85, pitch: -1.41 })
   const near = frame(0)
-  // Project a point on the rotating globe, 4.2 m from the pupil axis.
+  // Project a point on the rotating globe, 1.79 m from the pupil axis.
   const globe = body
     .getObjectsByProperty('isMesh', true)
     .find((o) => o.material.uniforms.ocular.value)
   const attitude = globe.material.uniforms.pupil.value
-  const landmark = new T.Vector3(3.7, 2, Math.sqrt(144 - 3.7 ** 2 - 2 ** 2))
+  const landmark = new T.Vector3(1.6, 0.8, Math.sqrt(144 - 1.6 ** 2 - 0.8 ** 2))
   body.localToWorld(landmark.applyQuaternion(attitude))
   const [ox, oz] = origins[room.n]
   landmark.sub(new T.Vector3(ox, 0, oz))
@@ -148,7 +148,7 @@ export function lock() {
   }
   const depthsAtRim = [sampleDepth(a), sampleDepth(b)]
   if (!(
-    Math.abs(depthsAtRim[0] - depthsAtRim[1]) < 2 && depthsAtRim.every((d) => d > 100 && d < 200)
+    Math.abs(depthsAtRim[0] - depthsAtRim[1]) < 2 && depthsAtRim.every((d) => d > 12 && d < 65)
   ))
     throw Error('Inconsistent depth on the brow: ' + depthsAtRim)
   const report = {

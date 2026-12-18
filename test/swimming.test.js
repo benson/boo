@@ -67,8 +67,8 @@ test('looking away cannot stop pursuit in water, contact occurs under the swimme
   for (const hot of [0, 5.5]) {
     const { p, step } = pool(2)
     Object.assign(p, { x: 6, s: 82, y: 0, vy: -3, stare: hot, grounded: null })
-    for (let i = 0; !p.death && i < 1450; i++) step(swim)
-    assert.ok(p.death && Math.abs(p.swimTime - (hot ? 5.5 : 11)) < 0.025)
+    for (let i = 0; !p.death && i < 2000; i++) step(swim)
+    assert.ok(p.death && Math.abs(p.swimTime - (hot ? 5.5 : 15.5)) < 0.025)
     const source = waterSource(p, 2, {})
     assert.ok(
       source.depth < 0.01 && Math.hypot(source.x - p.x, source.s - p.s) < 0.7,

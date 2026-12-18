@@ -52,7 +52,7 @@ export function plunge(p) {
   p.grounded = null
   p.coyote = p.buffer = p.sway = 0
   p.swimTime = 0
-  p.swimLimit = max(5.5, 11 * (1 - p.stare / 6))
+  p.swimLimit = max(5.5, 15.5 * (1 - p.stare / 6))
   p.panicRate = (6 - p.stare) / p.swimLimit
   p.stroke = 0
   p.vy = -max(6, min(11, -p.vy))
