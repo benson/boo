@@ -75,8 +75,10 @@ export function stare(p, rate, dt, room = 1) {
   if (room === 13) return
   const limit = room >= 9 ? 18.5 : 19
   const previous = p.stare
+  // A deliberate dive trades a slower pursuit clock for finite air and
+  // actual collision with the approaching mesh. Treading still draws it.
   const gain = p.swimming
-    ? p.panicRate
+    ? p.panicRate * (p.diving ? 0.31 : 1)
     : rate && !p.escape
       ? (Math.min(limit / 18.1, rate) * 6) / limit
       : -0.25
@@ -235,6 +237,7 @@ function balance(p, b, side, moving, slow, dt) {
 const still = () => 0
 export function tick(p, blocks, room, length, keys, dt) {
   p.time += dt
+  if (!p.swimming && p.air != null) p.air = Math.min(1, p.air + dt / 4)
   advancePatrol(p, room, dt)
   if (p.hunt && !p.swimming) {
     p.hunt.weight -= dt / 12
@@ -261,15 +264,20 @@ export function tick(p, blocks, room, length, keys, dt) {
   }
   if (room !== 13 || p.sea?.stream) solve(p, blocks, room, length, room === 10 ? crest : still)
   if (p.swimming || p.escape) {
-    const norm = max(1, hypot(side, forward))
+    const dive = keys.has('ControlLeft') || keys.has('ControlRight') || keys.has('KeyC')
+    const vertical = +keys.has('Space') - Number(dive)
+    const thrust = forward * cos(p.pitch)
+    const rise = vertical || forward * sin(p.pitch)
+    const norm = max(1, hypot(side, thrust, rise))
     return paddle(
       p,
       blocks,
       room,
-      (side * cos(p.yaw) - forward * sin(p.yaw)) / norm,
-      (forward * cos(p.yaw) + side * sin(p.yaw)) / norm,
+      (side * cos(p.yaw) - thrust * sin(p.yaw)) / norm,
+      (thrust * cos(p.yaw) + side * sin(p.yaw)) / norm,
       room === 10 && !p.sea.stream ? crest(p.time, p.s) : 0,
       dt,
+      rise / norm,
     )
   }
   if (p.ladder) {
@@ -422,7 +430,7 @@ export function tick(p, blocks, room, length, keys, dt) {
   p.grounded = support
   if (
     room !== 13 &&
-    ((support?.floats ? p.y < p.sea.sample(p.x, p.s) : p.y <= -0.05) ||
+    ((!support || support.floats ? p.y <= p.sea.sample(p.x, p.s) : p.y <= -0.05) ||
       (room === 10 && p.y <= (p.sea.stream ? p.sea.sample(p.x, p.s) : crest(p.time, p.s))))
   )
     plunge(p)

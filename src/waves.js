@@ -98,9 +98,12 @@ export class Basin {
     this.swimmer = p.swimming ? p : null
     const volume = this.volumes
     volume.copyWithin(4, 0, 4)
-    const immersed = p.swimming || p.escape ? Math.min(1, Math.max(0, -p.y / 1.35)) : 0
+    const immersed =
+      p.swimming || p.escape ? Math.min(1, Math.max(0, (this.sample(p.x, p.s) - p.y) / 1.35)) : 0
     // Elliptic torso approximated by a Gaussian column of ~75 litres.
-    volume.set([p.x ?? 0, p.s ?? 0, 10, 0.24 * immersed], 0)
+    // A deeper wake spreads out. Preserve the integral of the column.
+    const width2 = 0.1 + max(0, -p.y - 1.8) ** 2
+    volume.set([p.x ?? 0, p.s ?? 0, 1 / width2, (0.075 * immersed) / (Math.PI * width2)], 0)
   }
   sample(x, s, field = this.h) {
     const u = max(0, min(this.nx - 1.001, (x - this.d.left) / this.dx - 0.5))

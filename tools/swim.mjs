@@ -28,9 +28,9 @@ export function rescue({ n }) {
   }
   const go = new Set(['KeyW']),
     stop = new Set()
-  function step(move) {
+  function step(move, ascend = false) {
     const start = performance.now()
-    const keys = move ? go : stop
+    const keys = ascend ? new Set(['Space', ...(move ? go : stop)]) : move ? go : stop
     simulate(keys)
     simulate(keys)
     if (frame++ > 1100 || p.death)
@@ -45,23 +45,24 @@ export function rescue({ n }) {
   }
   while (p.grounded || p.y > 0.29) step(true)
   grab('fall', 0)
-  while (!p.swimming || p.swimTime < 0.3) step(true)
+  while (!p.swimming || p.swimTime < 0.4) step(true)
+  while (p.vy < 0) step(false)
   grab('dip')
   p.pitch = -0.04
-  while (p.swimTime < 1.08) step(true)
+  while (p.y + 1.65 < p.sea.sample(p.x, p.s)) step(false, true)
   grab('surface', 1)
   p.yaw = Math.PI / 2
   p.pitch = 0.06
-  while (p.swimTime < 2.2) step(false)
+  while (p.swimTime < 3.0) step(false)
   grab('swim', 2)
   p.pitch = -1.38
-  while (p.swimTime < 7.5) step(false)
+  while (p.swimTime < 3.85) step(false)
   grab('rising', 3)
   p.pitch = 0.13
   while (p.swimming) {
     p.yaw = -Math.atan2(g.x - p.x, g.s - p.s)
     if (!shots.ladder && p.x - g.x < 1.85) grab('ladder', 4)
-    step(true)
+    step(true, p.y + 1.65 < p.sea.sample(p.x, p.s) - 0.15)
   }
   while (p.escape) step(false)
   if (p.grounded !== l.b || p.death || !shots.ladder) throw Error('Expected a clean climb')
