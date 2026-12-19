@@ -14,6 +14,7 @@ const scenarios = {
   ],
   idle1: [[['wait', 60]], 60],
   pa1: [[['wait', 100]], 100],
+  pa2: [[['wait', 60]], 60],
   idle: [[['walk', 2], ['wait', 30]], 30],
   still: [[['wait', 25]], 25],
   door: [[['walk', 6.6], ['walk', 7.6], ['wait', 22]], 26],
