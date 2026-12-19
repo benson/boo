@@ -1,3 +1,4 @@
+import { showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
 import { entrain, beads, wetLens } from './entrainment.js'
 import { drawFluid } from './particle-view.js'
@@ -113,7 +114,6 @@ const quad = new T.Mesh(
       size,
       white: { value: 0 },
       fade: { value: 0 },
-      sub: { value: 0 },
     },
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: `
@@ -126,7 +126,7 @@ const quad = new T.Mesh(
     uniform samplerCube airBox;
     uniform sampler2D skyView,returnRay;
     uniform mat4 airProject,returnView;
-    uniform float time,fade,sub,white;
+    uniform float time,fade,white;
     uniform mat4 cameraWorld,unproject;
     ${incident}
     ${sampleField}
@@ -218,19 +218,6 @@ const quad = new T.Mesh(
       col=max(min(.20*col,vec3(.035)),mapped);
       col*=1.-d*.52;
       col*=1.-breathStress*smoothstep(.035,.33,d)*.86;
-      // Cover the lens before it passes the underside of the deck. Keep
-      // the same moving ocean behind the meniscus all the way down.
-      if(sub>0.){
-        vec3 ray=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
-        vec3 atLens=cameraWorld[3].xyz+.15*ray;
-        vec2 drift=slope(basinUV(atLens));
-        float depth=sub;
-        vec4 hit=smoothLod(submerged,uv+.1*drift,2.+2.*depth);
-        vec3 below=throughWater(hit.rgb,600.-hit.a);
-        vec3 dir=normalize(mat3(cameraWorld)*(unproject*vec4(2.*uv-1.,1.,1.)).xyz);
-        vec3 water=below+scatter(cameraWorld[3].xyz,dir,600.-hit.a,elevation(basinUV(atLens)));
-        col=mix(col,ACESFilmicToneMapping(water),sub);
-      }
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(mix(mix(col,vec3(.001,.008,.014),fade),vec3(1.),white),1.);
       #include <colorspace_fragment>
@@ -341,10 +328,9 @@ export function draw(p, room, hall) {
     water.geometry = new T.PlaneGeometry(18, 110, quality.grid, quality.grid * 2)
     water.geometry.userData.grid = quality.grid
   }
-  const sub = T.MathUtils.smoothstep(p.death, 0.055, 0.35)
-  quad.material.uniforms.sub.value = sub
-  quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, 0.35, 1.04)
-  const immersion = p.swimming || p.escape ? camera.position.y - sea.sample(p.x, p.s) : 2
+  const end = p.grab?.end ?? 10
+  quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, end - 0.52, end)
+  const immersion = p.swimming || p.escape || p.death ? camera.position.y - sea.sample(p.x, p.s) : 2
   quad.material.uniforms.immersion.value = immersion
   quad.material.uniforms.breathStress.value = T.MathUtils.smoothstep(1 - (p.air ?? 1), 0.74, 1)
   const deep = room === 4 && p.ride && p.s > 41
@@ -367,6 +353,7 @@ export function draw(p, room, hall) {
   }
   const { r, g, b } = scene.fog.color
   uniforms.airFog.value.set(r, g, b, scene.fog.density)
+  showArm(scene, p.grab)
   water.visible = false
   const length = uniforms.poolLength.value
   water.position.z = -length / 2
@@ -433,7 +420,7 @@ export function draw(p, room, hall) {
     size.value,
     !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
   )
-  if (!dry && !deep && sub < 1) {
+  if (!dry && !deep) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     if (hall?.figures && !p.title) showPeeker(hall, camera, p, clearSite)
@@ -441,13 +428,13 @@ export function draw(p, room, hall) {
   }
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
-  if (dry || sub >= 1) scene.background = submerged.value
+  if (dry) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
   camera.layers.enable(1) // Waterline peeker, main view only
   renderer.render(scene, camera)
-  if (!dry && !deep && !sub && immersion > 0) drawBreach(renderer, camera)
-  if (!dry && !deep && !sub && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
-  if (!dry && !deep && sub < 1) spray(renderer, camera, hdr, sea)
+  if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
+  if (!dry && !deep && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
+  if (!dry && !deep) spray(renderer, camera, hdr, sea)
   camera.layers.disable(1)
   scene.background = skyColor
   const rate =

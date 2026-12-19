@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { grab } from './grab.mjs'
 import { watch } from './review.mjs'
 import { audit } from './water-audit.mjs'
 import { zones } from './zones.mjs'
@@ -156,6 +157,7 @@ try {
     ]),
   )
   const reviews = {
+    GRAB: grab,
     WATCH: watch,
     AUDIT: audit,
     ZONES: zones,
@@ -194,6 +196,7 @@ try {
           ? [1]
           : Array.from({ length: 12 }, (_, i) => i + 1)),
     )
+  if (review === grab && !rooms.length) rooms.push(1, 2, 5)
   if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
   if (review === dive && !rooms.length) rooms.push(1)
@@ -229,13 +232,13 @@ try {
     })
     await shot('01-plunge')
     await page.evaluate(() => {
-      for (let i = 0; i < 14; i++) window.check.advance(1 / 60)
+      for (let i = 0; i < 85; i++) window.check.advance(1 / 60)
     })
     await shot('01-under')
     await page.evaluate(async () => {
       const c = window.check
       const player = c.p
-      for (let i = 0; i < 60 && c.p === player; i++) await c.advance(1 / 60)
+      for (let i = 0; i < 620 && c.p === player; i++) await c.advance(1 / 60)
       if (c.p === player || c.p.death || c.p.s !== -4) throw Error('Failed respawn')
     })
     await shot('01-respawn')

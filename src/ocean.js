@@ -305,7 +305,8 @@ export async function loadCreature(loader, clock) {
   ])
   body = new T.Group()
   body.scale.setScalar(metresPerUnit)
-  const dermis = { value: skin }
+  const dermis = hideTexture
+  dermis.value = skin
   function addLevel(scene, high) {
     body.add(scene)
     scene.traverse((o) => {
@@ -417,6 +418,7 @@ export async function loadCreature(loader, clock) {
   }
 }
 
+export const hideTexture = { value: null }
 export const metresPerUnit = 1
 export const turnPeriod = 540
 export function rise(stare) {
@@ -465,6 +467,9 @@ export function swim(model, n, p) {
     return 0
   }
   const pass = patrol(model, n, p)
+  // Retract with the catch. Both the bed raster and the rendered eye
+  // descend, leaving clearance for the swimmer above the cornea.
+  if (p.death) model.position.y -= 6.15 * smooth(p.death, 0.06, 3.68)
   // A splash gives the animal a target. The chase is independent of
   // view orientation and both the solver and renderer see this transform.
   if (p.hunt) {
@@ -533,6 +538,11 @@ export function prepareOcean(camera, p, room, clock, quality) {
   reveal.value = Math.max(pass * 0.42, motion.dilation)
   daylight.value = horizon.visible = room === 13
   body.updateMatrixWorld()
+  if (p.grab) {
+    const at = (p.grab.eye ??= {})
+    at.x = body.position.x - origins[room][0]
+    at.s = origins[room][1] - body.position.z
+  }
   const tunnel = room === 4 && p.ride && p.s >= 39
   portBasis.value.setFromMatrix4(body.matrixWorld).transpose()
   portOrigin.value.copy(body.position)

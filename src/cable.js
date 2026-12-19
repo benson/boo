@@ -120,7 +120,8 @@ export function stepCable(b, p, sea) {
     }
     const tension = 650 + (16000 * extension) / b.l
     for (const f of list) {
-      const load = (72 * f.share) / (weight || 1)
+      const extra = p.grab?.support === b ? 130 * p.grab.load : 0
+      const load = ((72 + extra) * f.share) / (weight || 1)
       f.wet = displaced(f.level - f.y)
       // Includes entrained water accelerating with each float, and
       // partially submerged projected area for cross-flow drag.

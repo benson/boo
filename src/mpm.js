@@ -157,6 +157,10 @@ function populate(data, origins, sea, p, dx, raw) {
       for (const f of b.floats)
         box(f.x, f.s, 0.2, 0.17, f.y - 0.17, f.y + 0.17, f.vx, f.vy, 0, 0, 0.063)
     }
+    for (const q of p.grab?.joints ?? []) {
+      if (Math.abs(q.y) > 1.8) continue
+      box(q.x, q.s, 2 * q.r, 2 * q.r, q.y - q.r, q.y + q.r, q.vx, q.vy, q.vs, 0, q.r * 0.98)
+    }
     if (p.swimming) box(p.x, p.s, 0.45, 0.38, p.y, p.y + 1.55, p.vx, p.vy, p.vs, 0, 0.188)
   }
 }
@@ -171,6 +175,8 @@ export function locate(m, sea, p) {
     if (d < 13 && energy > 0.6 + 0.105 * d)
       proposals.push({ x, s, d, score: energy / (1 + 0.34 * d) })
   }
+  const limb = p.grab?.hit
+  if (limb) propose(limb.x, limb.s, 2 * Math.abs(limb.vy))
   if (p.swimming && (p.y ?? 0) + 1.8 > sea.sample(p.x, p.s))
     propose(p.x, p.s, 1 + Math.abs(p.vy ?? 0) + Math.hypot(p.vx ?? 0, p.vs ?? 0))
   for (const frame of sea.frames)
