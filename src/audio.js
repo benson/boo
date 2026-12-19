@@ -208,7 +208,7 @@ function startBeds(room) {
   if (spec.pipe) for (const f of [0.3, 0.7]) loop('pipe', { gain: dB(spec.pipe), wet: 0.3, at: [random() < 0.5 ? -5 : 6, 1.5, L * f], ref: 2 })
   if (spec.wave) state.swell = loop('swell', { gain: 0, wet: 0.12, at: [0, 0, L], ref: 2 })
   if (spec.dry) state.paAt = state.groanAt = Infinity
-  if (spec.paUnder) state.paAt = 6 + random() * 8
+  if (spec.paUnder) state.paAt = room.n === 5 ? 6 + random() * 8 : 25 + random() * 30
   state.pumps = spec.pump ? [0.25, 0.5, 0.75].map((f) => loop('pump', { gain: dB(spec.pump), wet: 0.4, at: [0, -1, L * f], ref: 5, rate: vary(0.03) })).filter(Boolean) : []
   // Water lapping against the tiled islands, at most one emitter every few metres.
   let last = spec.dry ? Infinity : -Infinity
@@ -256,6 +256,19 @@ function surface(b) {
   if (b.type === 'ring' || b.type === 'raft') return 'inflatable'
   if (['seat', 'ladder', 'pad', 'bank', 'down'].includes(b.type)) return 'metal'
   return { wet: 'wet', towel: 'towel', rope: 'rope', noodle: 'foam', beam: 'pipe', grille: 'grate' }[b.type] || 'tile'
+}
+
+// Slow, uneven pitch drift on a playing voice, as from a speaker under water.
+function warble(v, delay = 0) {
+  const at = ctx.currentTime + delay
+  for (const [hz, depth] of [[0.43, 0.011], [1.7, 0.004]]) {
+    const lfo = ctx.createOscillator()
+    lfo.frequency.value = hz * vary(0.2)
+    const g = gainNode(v.src.playbackRate, depth)
+    lfo.connect(g)
+    lfo.start(at)
+    lfo.stop(at + v.src.buffer.duration + 1)
+  }
 }
 
 // One foot coming down, alternating left and right of the body.
@@ -568,8 +581,23 @@ export function sound(p, room) {
     const sunk = spec.paUnder
     const o = sunk ? { at: [at[0], -2.5, p.s + (at[2] - p.s) * 0.3], ref: 2, wet: 0.5 } : { at, ref: 3, wet: 1.2 }
     const band = (f) => (sunk ? { freq: f * 0.6 } : { type: 'bandpass', freq: f, q: 0.5 })
-    play(pick(bank.chime), { ...o, gain: dB(sunk ? -14 : -26), filter: band(1000) })
-    play(pick(bank.pa), { ...o, gain: dB(sunk ? -15 : -31), delay: 2.4, filter: band(650) })
+    const chime = pick(bank.chime),
+      pa = pick(bank.pa)
+    if (sunk) {
+      // A speaker under the water: dull through the surface, and the water
+      // over the cone makes its pitch waver. With your own head under, the
+      // same speaker is suddenly near and clear.
+      for (const [name, gain, delay, freq] of [[chime, -19, 0, 600], [pa, -16, 2.4, 390]]) {
+        const v = play(name, { ...o, gain: dB(gain), delay, filter: { freq } })
+        if (v) warble(v, delay)
+        const w = play(name, { ...o, gain: dB(gain - 9), delay: delay + 0.045, rate: 0.994, wet: 1.4, filter: { freq: freq * 0.7 } })
+        if (w) warble(w, delay)
+        if (state.sub > 0.5) play(name, { bus: under, gain: dB(gain + 4), delay, wet: 0, filter: { freq: 2600 } })
+      }
+    } else {
+      play(chime, { ...o, gain: dB(-26), filter: band(1000) })
+      play(pa, { ...o, gain: dB(-31), delay: 2.4, filter: band(650) })
+    }
   }
 
   // Something very large, far below, moving.
