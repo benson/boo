@@ -139,12 +139,15 @@ function pull(g, p, sea) {
     if (p.grounded?.floats && clearance(p.grounded, p.x, p.s) < 0.3)
       floor = max(floor, footing(p.grounded, p.s, 'y') + radius)
   }
-  if (g.swim || (floor === -Infinity && offset >= g.edge && age > 0.38)) g.drop ??= t
+  if ((g.swim && t >= g.wait) || (!g.swim && floor === -Infinity && offset >= g.edge && age > 0.38))
+    g.drop ??= t
   if (g.drop) {
     p.grounded = null
     const wet = clamp((surface - p.y) / 1.7)
     const force = 12 * ease(t - g.drop, 0, 0.68)
-    p.vy += dt * (-9.81 + wet * (11.3 - p.vy * (2 + 1.4 * abs(p.vy))) - force)
+    const current = g.swim ? max(-3, min(1, sea.sample(p.x, p.s, sea.v))) : 0
+    const slip = p.vy - current
+    p.vy += dt * (-9.81 + wet * (11.3 - slip * (2 + 1.4 * abs(slip))) - force)
     const stop = max(sea.sample(p.x, p.s, sea.bed) - 1.01, min(-4.5, g.from - 2.5))
     p.y = max(min(stop, p.y + dt * 0.55), p.y + p.vy * dt)
     if (p.y <= stop) p.vy = 0
@@ -157,7 +160,12 @@ function pull(g, p, sea) {
       p.entering = t - g.wet < 1.45
     }
   } else if (Number.isFinite(floor)) p.y = max(floor, p.y - 0.012)
-  const down = g.wet ? t - g.wet : 0
+  // During a swimming catch the eye can drain the surface faster
+  // than the player falls. Turn towards the escape cone only once
+  // the head has actually sunk into the returning water.
+  if (g.swim && g.wet && surface > p.y + 2.24) g.submerged ??= t
+  const start = g.swim ? g.submerged : g.wet
+  const down = start ? t - start : 0
   p.yaw = g.yaw + atan2(sin(turn), cos(turn)) * ease(age, 0, 1.05)
   p.pitch = mix(g.pitch, -0.88, ease(age, 0, 0.94))
   p.pitch = mix(p.pitch, 1.31, ease(down, 0.14, 1.47))
@@ -168,7 +176,7 @@ function pull(g, p, sea) {
     p.yaw += atan2(sin(a), cos(a)) * see
   }
   p.sway = 0.49 * g.speed * ease(age, 0, 1) * (1 - ease(down, 0, 0.9))
-  if (g.wet) g.end = g.wet + 4.04
+  if (start) g.end = start + 4.04
 }
 
 // A submerged taper extends through the surface, stops, folds over the
@@ -178,7 +186,7 @@ function spine(g, p, sea) {
     lift = ease(a, 0, 0.62),
     bend = ease(a, 0.6, 1)
   const draw = g.locked ? ease(g.clock - g.wait, 0, 0.42) : 0
-  const fall = g.drop ? ease(g.clock - g.drop, 0, 1.27) : 0
+  const fall = g.drop ? ease(g.clock - g.drop, g.swim ? 0.32 : 0, 1.27) : 0
   const y = g.locked ? p.y : g.y
   // Once submerged the grip uncoils past the feet. Keep the last
   // sightline to the eye clear as the root draws back behind the lid.
@@ -189,7 +197,7 @@ function spine(g, p, sea) {
   const along = (p.x - g.x) * g.dx + (p.s - g.s) * g.ds
   const span = g.d - mix(0, along, draw)
   const across = mix(0, (p.x - g.x) * g.ds - (p.s - g.s) * g.dx, draw)
-  const wrist = g.swim ? y + 0.85 : y + 1.12
+  const wrist = g.swim ? y + 1.35 : y + 1.12
   // The wrist bends away as it dives. The tip remains attached to
   // the waist while the root disappears below the returning cornea.
   const shoulder = mix(min(-3.9, wrist - 3.4), wrist, lift) - 1.63 * fall - 2 * release
@@ -203,7 +211,7 @@ function spine(g, p, sea) {
   ]
   const coil = clamp(bend * 0.82 + 0.18 * draw) * (1 - release)
   const open = 1 - coil
-  const base = mix(shoulder, y + 0.57, bend) - fall * 0.98 - 3.4 * release
+  const base = mix(shoulder, y + (g.swim ? 0.91 : 0.57), bend) - fall * 0.98 - 3.4 * release
   controls.push([-0.26 * span * coil, 0.22 + 0.11 * coil, shoulder + 0.09 - 0.32 * fall, 0.55])
   for (let i = 0; i <= 10; i++) {
     const f = i / 10,
@@ -381,7 +389,7 @@ export function advanceGrab(p, sea, blocks) {
     const target = g.cancel
       ? 0
       : g.swim
-        ? clamp((p.stare - 2.7) / 1.85)
+        ? clamp((p.stare - 2.7) / 1.64)
         : clamp((p.stare - 4.24) / 1.76)
     g.reach += max(-dt * 0.62, min(dt * 0.36, target - g.reach))
     if (!g.reach && !g.rain.length) {
