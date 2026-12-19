@@ -114,12 +114,11 @@ const browser = await chromium.launch({
 })
 try {
   const laptop = process.env.LAPTOP === '1'
-  const viewport =
-    process.env.STUDY_MODE === 'sites'
-      ? { width: 1600, height: 900 }
-      : laptop
-        ? { width: 1280, height: 720 }
-        : { width: 1920, height: 1080 }
+  const viewport = ['sites', 'hands'].includes(process.env.STUDY_MODE)
+    ? { width: 1600, height: 900 }
+    : laptop
+      ? { width: 1280, height: 720 }
+      : { width: 1920, height: 1080 }
   const page = await browser.newPage({ viewport })
   if (laptop) {
     const cdp = await page.context().newCDPSession(page)
@@ -281,8 +280,11 @@ try {
       throw Error('Below 60 fps on ' + (preset ?? process.env.QUALITY))
     if (
       review === inspect &&
-      process.env.STUDY_MODE === 'sites' &&
-      report.report.some(([, active, area, peak]) => !active || area < 280 || peak < 26)
+      ['sites', 'hands'].includes(process.env.STUDY_MODE) &&
+      report.report.some(
+        ([, active, area, peak]) =>
+          !active || area < (process.env.STUDY_MODE === 'hands' ? 80 : 280) || peak < 26,
+      )
     )
       throw Error('Peeker failed 1600x900 visibility check in room ' + n)
     if (report.gaps?.some((g) => g < 0.45)) throw Error('Insufficient horizontal margin')

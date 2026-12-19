@@ -259,17 +259,18 @@ export function lock() {
   report.spray = highlight(flash(frame(left), still[0]), flash(frame(right), still[1]), 0, 72)
   p.sea.time += 1.3
   // Freeze a real authored peeker inside its peripheral exposure interval.
-  Object.assign(p, { x: 0, s: 6.65, pitch: -0.5 })
+  Object.assign(p, { x: 0, s: -2, y: 0.5, pitch: 0 })
   const state = room.encounters,
     site = state.sites[0]
-  Object.assign(site, { start: p.time - 0.2, end: p.time + 0.2 })
+  Object.assign(site, { hand: false, start: p.time - 0.2, end: p.time + 0.2 })
   state.last = p.time
+  state.direction.setScalar(0)
   state.active = site
   function peek(yaw) {
     const f = frame(yaw)
-    if (!room.figures.Bather.visible) throw Error('Peeker outside peripheral window')
+    if (!room.figures.Gaunt.visible) throw Error('Peeker outside peripheral window')
     const models = room.figures
-    models.Bather.visible = false
+    models.Gaunt.visible = models.Crook.visible = false
     room.figures = null
     const empty = frame(yaw)
     room.figures = models
@@ -279,7 +280,7 @@ export function lock() {
       )
     return f
   }
-  report.peeker = track(peek(-0.14), peek(0.015), site.point, 1, 48)
+  report.peeker = track(peek(0.44), peek(0.59), site.point, 1, 48)
   if (!(d > 1 && d < 300 && moved < 0.001 && shadowStable))
     throw Error(
       'Moving rig, missing surface or view-dependent shadow: ' +

@@ -7,64 +7,7 @@ export function inspect({ n, mode }) {
     render()
     shots[name] = renderer.domElement.toDataURL('image/webp', 0.95)
   }
-  if (mode === 'sites') {
-    const views = [
-      null,
-      [
-        [0, 3],
-        [0.4, 14],
-        [0, -1.5],
-      ],
-      [
-        [0, 6, 0.28],
-        [0, 45, 0.28],
-      ],
-      [
-        [0, 9.4, 1.7],
-        [0.5, 31, 0.12],
-        [0, 0.54],
-      ],
-      [
-        [0, 3.7],
-        [0, 4],
-      ],
-      [
-        [0, 3.5],
-        [0.9, 18],
-      ],
-      [
-        [0, 14],
-        [0, 24],
-      ],
-      [
-        [-0.3, 7],
-        [0.5, 17.2],
-        [0, 0.86],
-      ],
-      [
-        [-12.8, 11.8, 2.8],
-        [-10.16, 8.3, 2.2],
-        [0, 1, 12.1],
-      ],
-      [
-        [0, 4],
-        [1.3, 20.4, 0.8],
-        [0, 0.64],
-      ],
-      [
-        [0, 7, 0.225],
-        [-1.4, 23, 0.9],
-      ],
-      [
-        [-0.5, 7],
-        [-1.5, 32.2, 0.7],
-      ],
-      [
-        [-0.4, 35, 2.3],
-        [0.3, 41, 1.4],
-        [0, 1, 11.35],
-      ],
-    ]
+  if (mode === 'sites' || mode === 'clip' || mode === 'hands') {
     const state = room.encounters,
       sites = state.sites,
       report = []
@@ -77,24 +20,39 @@ export function inspect({ n, mode }) {
     pair.height = 270
     const pairCtx = pair.getContext('2d')
     for (const target of sites) {
-      const { point, index, pose } = target
-      const [x, s, y = 0.5] = views[n][index]
+      if (mode === 'clip' && target.index !== 0) continue
+      if (mode === 'hands' && target.pose === 'Water') continue
+      const { index, pose } = target
+      const point = mode === 'hands' ? target.handPoint : target.point
+      const [x, s, y = 0.5] = target.view
       const yaw = -Math.atan2(point.x - x, -point.z - s)
       const pitch = Math.atan2(point.y - y - 1.65, Math.hypot(point.x - x, point.z + s))
       Object.assign(p, {
         x,
         s,
         y,
-        yaw: yaw + Math.sign(point.x - x) * (n === 8 && index === 1 ? 1.03 : 0.83),
+        yaw: yaw + Math.sign(point.x - x) * 0.76,
         pitch,
       })
       state.sites = [target]
+      state.waterEligible = true
       state.history = { previous: -1, remaining: 0 }
       target.delay = 0.12
+      target.hand = mode === 'hands'
       state.active = null
-      state.random = () => 0.88
+      state.random = () => (mode === 'hands' ? 0.09 : 0.88)
       state.direction.setScalar(0)
-      for (let i = 0; i < 21; i++) {
+      if (mode === 'clip') {
+        target.delay = 0.41
+        for (let i = 0; i < 126; i++) {
+          window.check.waterStep(true)
+          if (i >= 62 && i < 91) p.yaw -= Math.sign(point.x - x) * 0.021
+          render()
+          if (i % 2 === 0) take('frame-' + String(i / 2).padStart(3, '0'))
+        }
+        return { shots }
+      }
+      for (let i = 0; i < 19; i++) {
         window.check.waterStep(true)
         render()
       }
@@ -176,15 +134,20 @@ export function inspect({ n, mode }) {
   }
   take('deck')
   const state = room.encounters
-  if (n === 13 || (state.sites.at(-1).pose === 'Water' && n !== 2)) return { shots }
-  const target = n === 2 ? state.sites[0] : state.sites.at(-1)
+
+  const target = state.sites[0]
   const { x, y, z } = target.point
-  p.s = n === 2 ? 6 : -z - (n === 7 ? 2.3 : 2.48)
-  const yaw = -Math.atan2(x, -z - p.s)
+  ;[p.x, p.s, p.y = 0.5] = target.view
+  const yaw = -Math.atan2(x - p.x, -z - p.s)
   p.yaw = yaw + Math.sign(x) * 0.76
-  p.pitch = -Math.atan2(p.y + 1.65 - y, Math.hypot(x, z + p.s))
+  p.pitch = Math.atan2(y - p.y - 1.65, Math.hypot(x - p.x, z + p.s))
+  state.sites = [target]
+  state.history.remaining = 0
+  state.history.previous = -1
+  state.direction.setScalar(0)
   for (const s of state.sites) s.delay = 0.44
   target.delay = 0.15
+  target.hand = false
   state.random = () => 0.8
   take('empty')
   for (let i = 1; i <= 20; i++) {
@@ -193,7 +156,7 @@ export function inspect({ n, mode }) {
   }
   if (state.active !== target || state.active.amount < 0.99) throw Error('Missed ' + target.pose)
   take('peek')
-  // Begin tracking at 55 degrees per second. The figure should be lowering
+  // Begin tracking at 55 degrees per second. The figure should be withdrawing
   // after three frames and fully hidden by the sixth.
   for (let i = 1; i <= 6; i++) {
     p.time += 1 / 60
