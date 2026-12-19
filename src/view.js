@@ -299,11 +299,9 @@ const visibility = new T.Mesh(
   }),
 )
 visibility.frustumCulled = false
-function clearSite({ point, pose }) {
+function clearSite({ point, hand, handPoint }) {
   const u = visibility.material.uniforms
-  const q = u.site.value.copy(point)
-  if (pose === 'Shins') q.y += 0.12
-  if (pose === 'Jamb') q.x -= 0.07
+  const q = u.site.value.copy(hand ? handPoint : point)
   const z = -q.applyMatrix4(camera.matrixWorldInverse).z
   q.applyMatrix4(camera.projectionMatrix)
   q.z = z
@@ -423,14 +421,27 @@ export function draw(p, room, hall) {
   if (!dry && !deep) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
-    if (hall?.figures && !p.title) showPeeker(hall, camera, p, clearSite)
     water.visible = immersion > 0
   }
+  if (hall?.figures && !p.title)
+    showPeeker(
+      hall,
+      camera,
+      p,
+      dry
+        ? (site) => {
+            // The Dry Room has no refraction pass. Only draw its depth on a spawn attempt.
+            renderer.setRenderTarget(refract)
+            renderer.render(scene, camera)
+            return clearSite(site)
+          }
+        : clearSite,
+    )
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
   if (dry) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
-  camera.layers.enable(1) // Waterline peeker, main view only
+  camera.layers.enable(1) // Peripheral figures, main view only
   renderer.render(scene, camera)
   if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
   if (!dry && !deep && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)

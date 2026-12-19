@@ -4,7 +4,8 @@ import { mountLadders } from './ladders.js'
 import { fixtures } from './lighting.js'
 import { suspended } from './buoyancy.js'
 import { model } from './assets.js'
-import { dress, figures, screens } from './afterhours.js'
+import { buildCorners, figures } from './corners.js'
+import { dress, screens } from './afterhours.js'
 import * as T from 'three'
 import { loadCreature } from './ocean.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
@@ -20,15 +21,16 @@ import { levels } from './levels.js'
 const cache = new Map(),
   loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 const animal = loadCreature(loader, uniforms.clock)
-let details
+let details, cornerKit
 function furnish(room) {
   if (!details) return
   for (const screen of screens(room.n))
     room.blocks.push(platform(screen, screen.x, screen.s, room.n))
   const hall = room.hall
+  buildCorners(room, cornerKit)
   if (!hall.userData.figures) {
     dress(hall, room.n, details)
-    hall.userData.figures = figures(details)
+    hall.userData.figures = figures(cornerKit, details)
     hall.add(...Object.values(hall.userData.figures))
   }
   room.figures = hall.userData.figures
@@ -47,8 +49,12 @@ export function stream(n) {
   // Bound lookahead to one room. A failed speculative request is
   // retried in the foreground at the threshold.
   if (n < levels.length) load(n + 1, 'low').catch(() => {})
-  dressing ??= model(loader, 'afterhours.glb', 'low')
-    .then(({ scene }) => {
+  dressing ??= Promise.all([
+    model(loader, 'afterhours.glb', 'low'),
+    model(loader, 'corners.glb', 'low'),
+  ])
+    .then(([{ scene }, corners]) => {
+      cornerKit = corners.scene
       details = scene
       furnish(current)
     })
