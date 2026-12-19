@@ -310,25 +310,36 @@ function observationWindow(shaft) {
       column +
       `
       varying vec3 pane;
+      uniform vec4 eyeshine[8];
+      uniform vec3 lampX[8],lampY[8];
       void main(){
         vec3 ray=normalize(pane-cameraPosition);
-        vec2 uv=plant?vec2(.5+pane.x/14.5,.5+(pane.y-6.85)/7.):gl_FragCoord.xy/resolution;
+        vec2 uv=gl_FragCoord.xy/resolution;
         if(plant || cameraPosition.z < -39.){
-          vec2 glass=slope(basinUV(pane))*.025;
-          vec4 animal=texture2D(submerged,uv+glass*.038);
-          // The capture includes the viewer's dry side of the pane.
-          // The shaft has a virtual 58 degree camera looking through
-          // 7 m of glazing. In the slide we know the actual pane hit.
-          vec2 plane=(uv-.5)*vec2(7.*16./9.,7.);
-          float air=plant?length(vec3(plane,3.5/tan(radians(29.)))):distance(pane,cameraPosition);
+          vec4 animal=texture2D(submerged,uv);
+          float air=distance(pane,cameraPosition);
           float path=max(0.,600.-animal.a-air);
           vec3 sea=throughWater(animal.rgb,path)+scatter(pane,ray,path,0.)+portScatter(plant,path);
-          if(plant){
-            vec2 edge=min(uv,1.-uv);
-            sea*=.46+.54*smoothstep(0.,.19,min(edge.x,edge.y));
-            sea+=vec3(.065,.11,.12)*pow(max(0.,1.-abs(dot(ray,vec3(0.,0.,1.)))),5.);
+          // The interior fluorescents reflect at the dry glass face.
+          vec3 normal=normalize(cross(dFdx(pane),dFdy(pane)));
+          float grazing=1.-abs(dot(ray,normal));
+          float F=.043+.957*pow(grazing,5.);
+          vec3 back=reflect(ray,normal);
+          vec3 paneLight=vec3(0.);
+          for(int i=0;i<8;i++){
+            vec3 delta=eyeshine[i].xyz-pane;
+            if(eyeshine[i].w<=0.)continue;
+            vec3 x=lampX[i],y=lampY[i],n=normalize(cross(x,y));
+            float den=dot(n,back);
+            if(den<=.001)continue;
+            float t=dot(n,delta)/den;
+            if(t<=0.)continue;
+            vec3 miss=t*back-delta;
+            vec2 d=max(vec2(0.),abs(vec2(dot(miss,normalize(x)),dot(miss,normalize(y))))-vec2(length(x),length(y)));
+            float width=.009*t+.015;
+            paneLight+=vec3(.72,.88,.92)*min(3.,eyeshine[i].w)*exp(-dot(d,d)/(width*width));
           }
-          gl_FragColor=vec4(sea,1.);
+          gl_FragColor=vec4(mix(sea,paneLight,F),1.);
           return;
         }
         vec4 form=obstruction(uv);

@@ -1,9 +1,34 @@
-import { metresPerUnit, swim, turnPeriod, follow, lidAt, dart } from '../src/ocean.js'
-import { Object3D, Vector3 } from 'three'
+import { windowView, metresPerUnit, swim, turnPeriod, follow, lidAt, dart } from '../src/ocean.js'
+import { PerspectiveCamera, Object3D, Vector3 } from 'three'
 import { MeshoptDecoder } from 'meshoptimizer'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+
+test('observation glass preserves world parallax during a strafe and turn', () => {
+  const model = new Object3D()
+  model.position.set(32, -19, 96)
+  model.rotation.set(-Math.PI / 2, 0, 0.48)
+  model.updateMatrixWorld()
+  for (const shaft of [true, false]) {
+    const camera = new PerspectiveCamera(74, 16 / 9, 0.035, 350)
+    camera.position.set(0, shaft ? 7 : 0, shaft ? -26 : -51)
+    const mapped = new PerspectiveCamera()
+    const target = new Vector3(1, 0, -9)
+    let point
+    const initial = camera.position.clone()
+    for (const x of [0, 0.4, 1]) {
+      camera.position.x = x
+      camera.rotation.y = -x * 0.2
+      camera.updateMatrixWorld()
+      windowView(mapped, camera, model, shaft, 0)
+      point ??= target.clone().applyMatrix4(mapped.matrixWorld)
+      const visible = point.clone().project(mapped)
+      const expected = target.clone().add(initial).project(camera)
+      assert.ok(Math.abs(visible.x - expected.x) < 1e-6 && Math.abs(visible.y - expected.y) < 1e-6)
+    }
+  }
+})
 
 const props = [[], ['Rope'], ['Raft', 'Ring', 'Noodle', 'Spray'], ['Flume', 'Glass']]
 for (const n of [1, 2, 3, 4]) {
@@ -153,7 +178,13 @@ test('the animal turns over nine minutes and drifts slowly between stares', () =
   pose(1)
   assert.ok(model.position.distanceTo(rest) < 6.5)
   pose(100)
-  assert.ok(model.position.x < rest.x - 15)
+  assert.ok(model.position.distanceTo(rest) > 15)
+  assert.ok(model.position.x < rest.x - 7)
+  // The iris must still cross the route, inside the side walls.
+  for (let t = 0; t < turnPeriod; t++) {
+    pose(t)
+    assert.ok(Math.abs(model.position.x + 36) <= 4.4 + 1e-6)
+  }
   assert.equal(turnPeriod, 540)
   pose(turnPeriod)
   assert.ok(Math.abs(model.rotation.z - initial - 2 * Math.PI) < 1e-6)

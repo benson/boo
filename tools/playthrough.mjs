@@ -1,5 +1,6 @@
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
+import { watch } from './review.mjs'
 import { audit } from './water-audit.mjs'
 import { zones } from './zones.mjs'
 import { swell } from './deep.mjs'
@@ -43,7 +44,10 @@ const server = await createServer({
         )
           return code + '\nwindow.probe={T,hdr,water};'
         if (
-          (process.env.WORLD_LOCK || process.env.TIDE || process.env.CONTRAST) &&
+          (process.env.WATCH ||
+            process.env.WORLD_LOCK ||
+            process.env.TIDE ||
+            process.env.CONTRAST) &&
           id.endsWith('/src/ocean.js')
         )
           return code + '\nwindow.animal=()=>({body,hit,shadow,origins,source:waterSource});'
@@ -152,6 +156,7 @@ try {
     ]),
   )
   const reviews = {
+    WATCH: watch,
     AUDIT: audit,
     ZONES: zones,
     DEEP: swell,
@@ -192,6 +197,7 @@ try {
   if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)
   if (review === dive && !rooms.length) rooms.push(1)
+  if (review === watch && !rooms.length) rooms.push(...Array.from({ length: 12 }, (_, i) => i + 1))
   if (review === rescue && !rooms.length) rooms.push(1, 2, 9)
   if ((review === lock || review === tide || review === contrast) && !rooms.length) rooms.push(2)
   if (review === turns && !rooms.length) rooms.push(1, 2, 11)
@@ -244,6 +250,7 @@ try {
     if (rooms.length) await page.evaluate((n) => window.check.start(n), n)
     const { shots, ...report } = await page.evaluate(review ?? run, {
       n,
+      surveyRoute: !!process.env.REVIEW,
       mode: preset ? 'breach' : (scenes.shift() ?? process.env.STUDY_MODE),
       baseline: !!process.env.BASELINE,
       profile: preset === 'live' ? 'live' : process.env.PROFILE,
@@ -253,7 +260,12 @@ try {
     })
     for (const [name, data] of Object.entries(shots))
       writeFileSync(
-        out + '/' + String(n).padStart(2, '0') + '-' + name + (review ? '.webp' : '.png'),
+        out +
+          '/' +
+          String(n).padStart(2, '0') +
+          '-' +
+          name +
+          (review || name.startsWith('clip-') ? '.webp' : '.png'),
         Buffer.from(data.split(',')[1], 'base64'),
       )
     console.log(preset ?? n, JSON.stringify(report))
@@ -301,7 +313,7 @@ try {
   await server.close()
 }
 
-async function run({ n, stride }) {
+async function run({ n, stride, surveyRoute, mode }) {
   const { simulate, stare, render, renderer, atExit, crest } = window.check
   if (window.check.room.n !== n) throw Error('Expected room ' + n)
   const { room, p } = window.check,
@@ -338,6 +350,15 @@ async function run({ n, stride }) {
     if (bound.size !== room.trays.length)
       throw Error('Missing suspended mesh in ' + n + ' ' + [...bound])
   }
+  const clip = document.createElement('canvas')
+  clip.width = 1280
+  clip.height = 720
+  const times =
+    n === 13
+      ? [0, 1, 2, 2.7, 3.5, 4.5, 5.5, 7, 8, 10, 11.5, 13]
+      : [0, 0.14, 0.27, 0.42, 0.57, 0.72, 0.86, 0.96].map(
+          (k) => k * [0, 10, 65, 13, 17, 14, 32, 13, 23, 14, 17, 16, 17][n],
+        )
   let frames = 0,
     steps = 0,
     peak = 0,
@@ -390,6 +411,15 @@ async function run({ n, stride }) {
     if (++steps % stride === 0) {
       const t = performance.now()
       const rate = render()
+      if (mode === 'passage' && frames >= 330 && frames < 810 && frames % 2 === 0) {
+        clip.getContext('2d').drawImage(renderer.domElement, 0, 0, 1280, 720)
+        shots['clip-' + String((frames - 330) / 2).padStart(3, '0')] = clip.toDataURL(
+          'image/webp',
+          0.94,
+        )
+      }
+      if (surveyRoute && times.some((t) => Math.round((t * 120) / stride) === frames))
+        shots['route-' + String(frames).padStart(4, '0')] = renderer.domElement.toDataURL()
       if (p.sea?.zones?.busy) await p.sea.zones.pending
       if (!p.ride) stare(p, rate, stride / 120, n)
       peak = Math.max(peak, p.stare)
