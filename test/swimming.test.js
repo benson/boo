@@ -7,6 +7,20 @@ import { setupAccess } from '../src/ladders.js'
 import { grip } from '../src/swimming.js'
 import { waterSource } from '../src/ocean.js'
 
+test('Light Hall entry rescues clear the submerged buttresses on both sides', () => {
+  const { ladders, masonry } = pool(11)
+  const entry = ladders.filter((l) => l.b.s < 0)
+  assert.equal(entry.length, 2)
+  for (const l of entry) {
+    const g = grip(l)
+    for (const b of masonry) {
+      const along = (b.x - g.x) * l.dx
+      if (along > 0 && along < 2.1)
+        assert.ok(Math.abs(b.s - g.s) > b.l / 2 + 0.48, 'blocked ascent')
+    }
+  }
+})
+
 const swim = new Set(['KeyW'])
 const idle = new Set()
 function pool(n) {

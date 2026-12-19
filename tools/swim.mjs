@@ -1,15 +1,25 @@
 // Headless replay from an actual missed edge through a hands-free climb.
 // All camera turns and movement are game state, no browser input events.
-export function rescue({ n }) {
+export function rescue({ n, mode }) {
   const { room, p, simulate, render, renderer, stare, grip } = window.check
-  const l = room.access.ladders.find((l) => l.b.s < 0 && l.dx === 1)
+  const l = room.access.ladders.find((l) =>
+    n === 8 ? l.b.type === 'threshold' : l.b.s < 0 && l.dx === 1,
+  )
+  if (!l) throw Error('Missing rescue ladder in room ' + n)
   const g = grip(l)
-  Object.assign(p, { x: g.x - 0.7, s: g.s, y: l.b.y, yaw: -Math.PI / 2, pitch: -0.7 })
+  Object.assign(p, {
+    x: g.x - 0.7 * l.dx,
+    s: g.s - 0.7 * l.ds,
+    y: l.b.y,
+    yaw: -Math.atan2(l.dx, l.ds),
+    pitch: -0.7,
+  })
   const canvas = document.createElement('canvas')
   canvas.width = 1920
   canvas.height = 720
   const ctx = canvas.getContext('2d')
   const shots = {}
+  const trace = []
   let frame = 0,
     spent = 0
   const grab = (name, slot) => {
@@ -33,9 +43,28 @@ export function rescue({ n }) {
     const keys = ascend ? new Set(['Space', ...(move ? go : stop)]) : move ? go : stop
     simulate(keys)
     simulate(keys)
+    if (frame % 60 === 0) trace.push([p.x, p.s, p.y, p.roof ?? 0].map((v) => +v.toFixed(2)))
     if (frame++ > 1100 || p.death)
-      throw Error('Missed rescue ' + JSON.stringify({ n, x: p.x, s: p.s, y: p.y, g, t: p.time }))
+      throw Error(
+        'Missed rescue ' +
+          JSON.stringify({
+            n,
+            x: p.x,
+            s: p.s,
+            y: p.y,
+            g,
+            t: p.time,
+            roof: p.roof,
+            level: p.sea.sample(p.x, p.s),
+            near: room.access.masonry.filter(
+              (b) => Math.abs(b.x - g.x) < 3 && Math.abs(b.s - g.s) < 3,
+            ),
+            trace,
+          }),
+      )
     const rate = render()
+    if (mode === 'audit' && frame % 60 === 0)
+      shots['second' + frame / 60] = renderer.domElement.toDataURL('image/webp', 0.94)
     stare(p, rate, 1 / 60, n)
     if (frame % 30 === 0) {
       const gl = renderer.getContext()
@@ -51,7 +80,7 @@ export function rescue({ n }) {
   p.pitch = -0.04
   while (p.y + 1.65 < p.sea.sample(p.x, p.s)) step(false, true)
   grab('surface', 1)
-  p.yaw = Math.PI / 2
+  p.yaw = Math.atan2(l.dx, l.ds) + Math.PI
   p.pitch = 0.06
   while (p.swimTime < 3.0) step(false)
   grab('swim', 2)
@@ -60,8 +89,9 @@ export function rescue({ n }) {
   grab('rising', 3)
   p.pitch = 0.13
   while (p.swimming) {
+    if (mode === 'audit' && frame >= 420) return { shots, trace, blocked: true }
     p.yaw = -Math.atan2(g.x - p.x, g.s - p.s)
-    if (!shots.ladder && p.x - g.x < 1.85) grab('ladder', 4)
+    if (!shots.ladder && Math.hypot(p.x - g.x, p.s - g.s) < 1.85) grab('ladder', 4)
     step(true, p.y + 1.65 < p.sea.sample(p.x, p.s) - 0.15)
   }
   while (p.escape) step(false)
