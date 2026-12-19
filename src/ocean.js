@@ -63,10 +63,15 @@ function sinTremor(t) {
 export function expression(time, stare, age) {
   const attention = smooth(stare, 1.5, 3)
   const closing = smooth(age, 0.04, 1.73) * (1 - smooth(age, 1.96, 3.93))
-  const glance = smooth(age, 2.82, 4.1) - smooth(age, 4.25, 5.62)
+  // Give the player one anticipatory fixation while the cornea is
+  // still below the surface, before the much larger post-blink dart.
+  const fixation = smooth(stare, 2.53, 2.79) - smooth(stare, 2.87, 3.24)
+  const glance = smooth(age, 3.15, 4.04) - smooth(age, 4.25, 5.42)
   return {
     lid: Math.max(closing, lidAt(time) * (1 - attention)),
-    shift: (1 - attention) * dart(time) + attention * (0.194 * glance + 0.002 * sinTremor(time)),
+    shift:
+      (1 - attention) * dart(time) +
+      attention * (0.205 * glance - 0.125 * fixation + 0.002 * sinTremor(time)),
     dilation: smooth(stare, 1, 3.8) * (0.3 + 0.7 * smooth(age, 2.98, 4.75)),
   }
 }
@@ -166,6 +171,8 @@ const side = new T.WebGLRenderTarget(768, 432, {
 })
 export const aperture = { value: side.texture }
 const glazing = { value: 0 }
+const portBasis = { value: new T.Matrix3() }
+const portOrigin = { value: new T.Vector3() }
 const reveal = { value: 0 },
   blink = { value: 0 }
 // In the last doorway the very same ocean is seen from above, in daylight.
@@ -173,19 +180,46 @@ const daylight = { value: false }
 const reflectionEye = new T.PerspectiveCamera()
 const reflectedView = { value: new T.Matrix4() }
 const overcast = new T.Color(1.48, 1.58, 1.5)
+const seaTime = { value: 0 }
+// Linear deep-water gravity waves for the open reach outside the final
+// door. Resolve long components on the mesh and the wind tail in slopes.
+// Omega^2 = g k, lengths and amplitudes in metres.
+const swell = `
+ uniform float seaTime;
+ vec3 spectrum(vec2 x,int bands,float footprint){
+   vec3 sum=vec3(0.);
+   float k=.58;
+   for(int i=0;i<12;i++){
+     if(i>=bands)break;
+     float j=float(i);
+     float a=-1.15+.67*sin(j*7.93+1.);
+     vec2 wave=k*vec2(cos(a),sin(a));
+     float phase=dot(wave,x)-sqrt(9.81*k)*seaTime+j*j*4.17;
+     float amplitude=.026*pow(.58/k,1.14)*(1.-smoothstep(1.3,3.14,footprint*k));
+     sum+=amplitude*vec3(sin(phase),-wave*cos(phase));
+     k*=1.64;
+   }
+   return sum;
+ }
+`
 const horizon = new T.Mesh(
-  new T.PlaneGeometry(3200, 3200),
+  new T.PlaneGeometry(2, 2, 240, 320),
   new T.ShaderMaterial({
-    uniforms: { ...field, reflectedView, reflection: aperture },
+    uniforms: { ...field, reflectedView, reflection: aperture, seaTime },
     vertexShader: `
+ ${swell}
  varying vec3 world;
  void main(){
-   world=(modelMatrix*vec4(position,1.)).xyz;
+   vec2 q=position.xy;
+   vec2 metres=q*(vec2(45.,80.)+1520.*pow(abs(q),vec2(6.)));
+   world=(modelMatrix*vec4(metres,0.,1.)).xyz;
+   world.y+=spectrum(world.xz,3,0.).x;
    gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
  }`,
     fragmentShader: `
  ${sampleField}
  ${transport}
+ ${swell}
  varying vec3 world;
  uniform sampler2D reflection;
  uniform mat4 reflectedView;
@@ -193,7 +227,8 @@ const horizon = new T.Mesh(
 
    vec2 p=world.xz;
    vec2 uv=clamp(vec2(.5+p.x/extent.y,-p.y/extent.z),.001,.999);
-   vec2 n=slope(uv);
+   float footprint=max(length(dFdx(p)),length(dFdy(p)));
+   vec2 n=spectrum(p,12,footprint).yz+slope(uv);
    // The ending is open to the sky. Integrate the diffuse term
    // analytically to infinity under a uniform overcast sky.
    vec3 eye=normalize(cameraPosition-world);
@@ -201,19 +236,53 @@ const horizon = new T.Mesh(
    vec3 ray=refract(-eye,normal,1./seaIOR);
    vec3 sea=vec3(35.,64.,78.)*phaseHG(.5*ray.y)*scattering/
       (absorption+scattering+diffuseKd*max(0.,-ray.y));
-   vec4 proj=reflectedView*vec4(world,1.);
+   vec3 bounced=reflect(-eye,normal);
+   // Reproject the disturbed reflected ray through the planar camera.
+   vec4 proj=reflectedView*vec4(bounced,0.);
    vec2 st=proj.xy/proj.w*.5+.5;
-   vec4 mirage=texture2D(reflection,st+n*vec2(.064,.083),1.5);
-   float fresnel=.021+.979*pow(1.-clamp(dot(eye,normal),0.,1.),5.);
-   sea=mix(sea,vec3(1.48,1.58,1.5),fresnel);
-   gl_FragColor=vec4(mix(sea,mirage.rgb,.58*fresnel*mirage.a),1.);
+   vec4 mirage=textureLod(reflection,st,clamp(log2(1.+footprint*3.),0.,5.));
+   float c=clamp(dot(eye,normal),0.,1.);
+   float t=sqrt(1.-(1.-c*c)/(seaIOR*seaIOR));
+   vec2 r=(vec2(c,seaIOR*c)-vec2(seaIOR*t,t))/(vec2(c,seaIOR*c)+vec2(seaIOR*t,t));
+   vec3 sky=vec3(1.48,1.58,1.5);
+   float edge=min(min(st.x,st.y),min(1.-st.x,1.-st.y));
+   vec3 reflected=sky+smoothstep(0.,.04,edge)*(mirage.rgb-mirage.a*sky);
+   gl_FragColor=vec4(mix(sea,reflected,.5*dot(r,r)),1.);
  }`,
   }),
 )
+// The vertex shader spreads the unit grid over kilometres. Its CPU
+// bounding sphere would disappear behind the player at the doorway.
+horizon.frustumCulled = false
 horizon.rotation.x = -Math.PI / 2
 horizon.position.y = 0.5
 ocean.add(horizon)
-const sideEye = new T.PerspectiveCamera(58, 16 / 9, 0.25, 2000)
+const sideEye = new T.PerspectiveCamera()
+const sleeve = new T.Quaternion().setFromEuler(new T.Euler(Math.atan(0.45), 0, 0))
+const across = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -Math.PI / 2)
+// The observation ports fold space. Rigidly map the camera baseline and
+// rotation together so the eye stays put behind the glass as we move.
+export function windowView(out, camera, model, shaft, time) {
+  out.copy(camera)
+  if (shaft) {
+    out.position.sub(target.set(1.8 + 1.6 * Math.sin(0.12 * time), 6.9, -31))
+    out.position.z += 13.45
+  } else {
+    // The flume drops 45 cm per metre. Rotate into its axis, then
+    // turn the track across the socket just clear of the cornea.
+    out.position
+      .sub(target.set(0, 14.15 - 0.45 * 36, -56))
+      .applyQuaternion(sleeve)
+      .applyQuaternion(across)
+    out.position.z += 14.3
+    out.quaternion.premultiply(sleeve).premultiply(across)
+  }
+  out.position.applyMatrix4(model.matrixWorld)
+  out.quaternion.premultiply(model.quaternion)
+  out.far = 2400
+  out.updateProjectionMatrix()
+  out.updateMatrixWorld()
+}
 let body,
   elapsed = 0,
   previous = 0
@@ -252,6 +321,8 @@ export async function loadCreature(loader, clock) {
           sectionOnly,
           exposed,
           glazing,
+          portBasis,
+          portOrigin,
           clearance,
           planSize,
           bathSize: field.extent,
@@ -414,7 +485,11 @@ function patrol(model, n, p) {
   const deep = n >= 9 && n <= 11
   // Independent world track. The maximum horizontal derivative is
   // hypot(.37, .22 + .14) m/s, even before the patrol slows down.
-  const offset = deep ? 6 * Math.sin(patrol * 0.06) : 10 * Math.sin(0.037 * phase + n)
+  // Keep the crossing in the lit water beside the route. A ten-metre
+  // excursion put the cornea beyond the side wall in the narrower halls.
+  const offset = deep
+    ? 4 * Math.sin(patrol * 0.06)
+    : (n === 8 ? 9 : 4.4) * Math.sin(0.037 * phase + n)
   const lane =
     n === 8 ? 16 : 15 + 19 * Math.tanh((0.22 * patrol) / 19) + 5 * Math.sin(0.028 * phase)
   const depth = deep
@@ -452,24 +527,19 @@ export function prepareOcean(camera, p, room, clock, quality) {
   const pass = swim(body, room, p)
   // Leave the eye open for the few seconds the slide passes the socket.
   const eyeTime =
-    room === 4 && p.ride ? p.ride + 14 : room === 13 ? p.door + 14 : room === 8 ? time + 5 : time
+    room === 4 && p.ride ? p.ride + 14 : room === 13 ? p.door + 14 : room === 8 ? time + 12 : time
   const motion = expression(eyeTime, p.stare, p.blinkAt == null ? 0 : time - p.blinkAt)
   blink.value = motion.lid
   reveal.value = Math.max(pass * 0.42, motion.dilation)
   daylight.value = horizon.visible = room === 13
   body.updateMatrixWorld()
   const tunnel = room === 4 && p.ride && p.s >= 39
-  if (tunnel) {
-    // Carry the pupil with the rider, not the direction they're looking.
-    const travel = smooth(p.s, 36, 78)
-    eye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-    // Frame the glass within the visibility range of the same water.
-    eye.position.set(-10 + 19 * travel, -3, 16).applyMatrix4(body.matrixWorld)
-    eye.lookAt(target.set(1 + 10 * travel, -3, 3).applyMatrix4(body.matrixWorld))
-    eye.rotateX(0.35)
-    eye.quaternion.multiply(camera.quaternion)
-  }
-  const watching = follow(body, eye.position, delta, eyeTime, motion)
+  portBasis.value.setFromMatrix4(body.matrixWorld).transpose()
+  portOrigin.value.copy(body.position)
+  if (tunnel) windowView(eye, camera, body, false, time)
+  if (room === 8) windowView(sideEye, camera, body, true, time)
+  const byGlass = room === 8 && p.s > 23 && p.y > 3 && p.stare < 1
+  const watching = follow(body, byGlass ? sideEye.position : eye.position, delta, eyeTime, motion)
   // The water shader uses the local hall coordinate system.
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   if (!daylight.value) deckContact(p.sea)
@@ -523,6 +593,8 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   if (daylight.value) {
     // Reuse the observation texture here, with a virtual eye below sea level.
     // Transparent sky keeps the broken reflection local to the surfacing body.
+    seaTime.value = time
+    side.setSize(size.x, size.y)
     reflectionEye.copy(eye)
     reflectionEye.position.y = 1 - eye.position.y
     eye.getWorldDirection(target)
@@ -562,20 +634,14 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   }
   renderer.setRenderTarget(hit)
   if (tunnel) reveal.value = 1
-  glazing.value = tunnel ? 1.61 : 0
+  glazing.value = tunnel ? -1.573 : 0
   drawAnimal(renderer, eye)
   glazing.value = 0
   if (!tunnel && !daylight.value) renderSediment(renderer, camera, hit, time, room)
   if (room === 8) {
-    const width = Math.round(1600 * quality.scale)
-    side.setSize(width, Math.round((width * 9) / 16))
-    // The shaft glazing cuts across one socket at close range.
-    const sweep = 7 * Math.sin(0.095 * time)
-    sideEye.up.set(0, 1, 0).applyQuaternion(body.quaternion)
-    sideEye.position.set(-3 + sweep, 1, 18.9).applyMatrix4(body.matrixWorld)
-    sideEye.lookAt(target.set(-2 + 0.45 * sweep, -2, 6).applyMatrix4(body.matrixWorld))
+    side.setSize(size.x, size.y)
     renderer.setRenderTarget(side)
-    glazing.value = 3.5 / Math.tan(T.MathUtils.degToRad(29))
+    glazing.value = 1
     drawAnimal(renderer, sideEye)
     glazing.value = 0
   }

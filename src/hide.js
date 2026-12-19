@@ -13,6 +13,8 @@ uniform vec3 bathSize;
 uniform sampler2D filmMap,freeSurface;
 uniform bool sectionOnly,exposed,depthOnly,ocular,lid,vault,daylight;
 uniform float reveal,clock,glazing;
+uniform mat3 portBasis;
+uniform vec3 portOrigin;
 uniform sampler2D dermis;
 varying vec3 world,N,objectPoint,localView;
 varying float seam;
@@ -141,7 +143,7 @@ void main(){
  float polish=0.;
  vec3 bump=vec3(relief.r-.5,.0,relief.g-.5)*.68;
  vec3 albedo=rock;
- if(ocular) albedo=iris(p,polish,bump)*.78;
+ if(ocular) albedo=iris(p,polish,bump);
  vec3 normal=normalize(n+bump);
  float angle=max(dot(normal,sun),0.);
  vec2 footprint=hall.xz+sun.xz*max(0.,-hall.y);
@@ -166,17 +168,25 @@ void main(){
  }
  float depth=max(0.,texture2D(freeSurface,cell).r-hall.y);
  vec3 irradiance=transmission(depth/sun.y);
- vec3 diffuse=downwelling(depth)*(.14+.26*beam+angle*(.23+.85*beam));
+ // Diffuse return from the upper hemisphere plus the directional
+ // irradiance. The scattered part survives when the specular lobe misses.
+ vec3 diffuse=downwelling(depth)*(.14+.54*beam+angle*(.24+1.32*beam));
  vec3 film=albedo*diffuse+irradiance*(albedo*angle*.43*caustic+vec3(.6,.74,.77)*spec);
  // In the observation captures the room lamps also illuminate the
  // water from the dry side. Treat the lit port as one diffuse disk,
  // with the solid angle of its opening and the nearby cluster's power.
- if(glazing>0.){
-   float axis=max(.1,(viewMatrix*vec4(v,0.)).z);
-   float air=glazing>2.?glazing/axis:glazing/max(.1,sqrt(max(0.,1.-axis*axis)));
-   float path=max(0.,d-air);
-   float energy=portLight(glazing>2.,path);
-   film+=albedo*max(0.,dot(normal,v))*energy*transmission(path);
+ if(glazing!=0.){
+   // World-to-port basis follows the sculpture, independent of the
+   // viewer. In these coordinates +Z points towards the dry hall.
+   vec3 qPort=portBasis*(world-portOrigin);
+   vec3 dPort=portBasis*v;
+   bool shaft=glazing>0.;
+   float path=shaft?(13.45-qPort.z)/max(.06,dPort.z):
+                    (14.3-qPort.z-abs(glazing));
+   path=max(0.,path);
+   vec3 key=transpose(portBasis)*vec3(0.,0.,1.);
+   float energy=portLight(shaft,path);
+   film=albedo*max(.05,dot(normal,key))*energy*transmission(path);
  }
  if(exposed){
    vec2 px=1./vec2(textureSize(filmMap,0));

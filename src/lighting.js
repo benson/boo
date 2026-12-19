@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
+import { grip } from './swimming.js'
 import { field, sampleField } from './surface.js'
 
 RectAreaLightUniformsLib.init()
@@ -52,17 +53,46 @@ export function decode(data) {
   }
   return result
 }
-export function fixtures(hall, n, list, trays) {
+export function fixtures(hall, n, list, trays, ladders) {
   const marker = hall.getObjectByName('room')
   blocks = list.filter((b) => b.type !== 'towel' && b.type !== 'barrier')
   lamps = decode(marker.userData.emitters)
+  if (n === 8) {
+    // Two recessed wash lights in each mullion bay. They point out of
+    // the room. Keep them out of the downwelling surface-light atlas.
+    for (const a of [-Math.PI / 10, 0, Math.PI / 10])
+      for (const y of [3.85, 9.84]) {
+        const quaternion = new T.Quaternion().setFromAxisAngle(axis.set(0, 1, 0), a)
+        const position = new T.Vector3(0, 0, -14.8).applyQuaternion(quaternion)
+        position.y = y
+        position.z -= 16
+        lamps.push({
+          position,
+          quaternion,
+          width: 3.72,
+          height: 0.092,
+          power: 132,
+          normal: new T.Vector3(0, 0, -1).applyQuaternion(quaternion),
+          color: new T.Color(0.58, 0.87, 1),
+          port: true,
+        })
+      }
+  }
   movingBank.value = n === 11
+  // Sum the exported lamp powers flanking each aperture once. Walking
+  // past another lamp must not change the flux through the window.
+  lighting.portFlux.value = lamps.reduce((sum, l) => {
+    const station = -l.position.z
+    const near = n === 8 ? station > 25 : n === 4 && station > 43 && station < 71
+    return sum + (near ? l.power : 0)
+  }, 0)
   lighting.airStep.value = Math.max(...lamps.map((l) => l.position.y)) / 7
   const half = [0, 9.8, 8.8, 8.8, 8.8, 8.65, 8.65, 8.65, 15, 9, 10, 4.25, 10, 3.1][n]
   lighting.bounds.value.set(n === 1 ? -10.8 : -half, 2 * half, marker.userData.length)
   const out = []
   mounts = []
   for (const l of lamps) {
+    if (l.port) continue
     const { position: p, normal: d, width, height, power, color } = l
     // Bind recessed LEDs to the same tray transform as the visible strip.
     const deck = trays.find(
@@ -83,6 +113,18 @@ export function fixtures(hall, n, list, trays) {
     if (deck) mounts.push({ deck, position: p, rest: p.clone(), start: out.length })
     for (let i = 0; i < layers; i++)
       out.push(p.x, p.y, -p.z, energy, d.x, d.y, -d.z, i, width, height, along.x, along.y)
+  }
+  // The low rescue lamps shine out along the ladder normal. Couple
+  // their submerged beams to the same occlusion, spill and scattering
+  // as the other waterline fittings. Moving trays carry the lamps.
+  for (const ladder of ladders) {
+    const { dx, ds, b } = ladder
+    if (ladder.builtIn || b.top > 1.5) continue
+    const g = grip(ladder)
+    const p = new T.Vector3(g.x + dx * 0.06, g.y - 0.155, -g.s - ds * 0.06)
+    if (trays.includes(b)) mounts.push({ deck: b, position: p, rest: p.clone(), start: out.length })
+    for (let i = 0; i < layers; i++)
+      out.push(p.x, p.y, -p.z, 19, dx, -0.32, ds, i, 0.42, 0.024, -ds, dx)
   }
   const buffer = new T.InstancedInterleavedBuffer(new Float32Array(out), stride)
   const geom = shafts.geometry
@@ -171,7 +213,7 @@ const shafts = batch({
    // Diffusers at the waterline illuminate a broad fan along the tile.
    initial+=vec2(.72,.86)*(1.-smoothstep(.3,1.3,air))*step(.65,length(axisSlice.xz));
    vec2 radius=initial+depth*.065;
-   local=position.xy*4.6;
+   local=position.xy*(above?4.6:7.6);
    right=panel.zw;
    mat2 orientation=mat2(right,-right.y,right.x);
    vec2 q=entry+direction*depth+orientation*(local*radius);
@@ -207,7 +249,13 @@ const shafts = batch({
    vec2 normal=(slope(st)*vec2(1.,-1.))*mat2(right,-right.y,right.x);
    vec2 bent=local-normal*min(1.4,spread*.17);
    float block=textureLod(occluders,uv,min(4.,log2(1.+spread*.29))).r;
-   float energy=power*exp(-1.52*dot(bent,bent))*(1.-.89*block);
+   // A diffuser has a wide shoulder as well as its central beam. Put
+   // 32% of its flux into a 2x wider lobe. Normalize by footprint area
+   // so the corners receive light without increasing emitted power.
+   float r2=dot(bent,bent);
+   float direct=.68*exp(-1.52*r2);
+   float wide=(.32/4.)*exp((-.38)*r2)*(1.-smoothstep(10.,14.44,r2));
+   float energy=power*(direct+wide)*(1.-.89*block);
    float lap=texture2D(heights,st+vec2(delta.x,0.)).r+texture2D(heights,st-vec2(delta.x,0.)).r+
      texture2D(heights,st+vec2(0.,delta.y)).r+texture2D(heights,st-vec2(0.,delta.y)).r-
      4.*texture2D(heights,st).r;
@@ -286,7 +334,6 @@ export function illuminate(renderer, scene, camera, tier, time) {
       (l.width * l.height)
   })
   // Keep reflected rectangles on the cornea in hall space.
-  lighting.portFlux.value = 0
   lighting.eyeshine.value.forEach((light, i) => {
     const panel = cluster[i]
     if (!panel) {
@@ -295,7 +342,6 @@ export function illuminate(renderer, scene, camera, tier, time) {
     }
     const { x, y, z } = panel.position
     light.set(x, y, z, panel.intensity)
-    lighting.portFlux.value += panel.intensity * panel.width * panel.height
     lighting.lampX.value[i].set(panel.width * 0.5, 0, 0).applyQuaternion(panel.quaternion)
     lighting.lampY.value[i].set(0, panel.height * 0.5, 0).applyQuaternion(panel.quaternion)
   })

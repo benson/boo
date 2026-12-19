@@ -1,3 +1,4 @@
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mountServices, showDrops } from './services.js'
 import { mountLadders } from './ladders.js'
 import { fixtures } from './lighting.js'
@@ -113,6 +114,89 @@ function makeRopes(source, hall, count) {
   return meshes
 }
 
+// The lit end of a transfer corridor is a backlit glass-brick screen.
+// The baked emitter stays behind the blocks. Model both the grout bed
+// and rolled shoulders so they have real depth in oblique reflections.
+function transferScreen(hall, n) {
+  if (n === 8) {
+    const bulb = new T.MeshBasicMaterial({ color: new T.Color(1.2, 1.77, 2.05) })
+    const housing = new T.MeshStandardMaterial({ color: 0x182a2c, roughness: 0.36 })
+    for (const a of [-Math.PI / 10, 0, Math.PI / 10])
+      for (const y of [3.85, 9.84]) {
+        const strip = new T.Mesh(new T.BoxGeometry(3.72, 0.092, 0.06), bulb)
+        strip.position.set(-14.8 * Math.sin(a), y, -16 - 14.8 * Math.cos(a))
+        strip.rotation.y = a
+        const shade = new T.Mesh(new T.BoxGeometry(3.88, 0.15, 0.064), housing)
+        shade.position.z = 0.055
+        strip.add(shade)
+        hall.add(strip)
+      }
+  }
+  if ([4, 8, 12, 13].includes(n)) return
+  const length = hall.getObjectByName('room').userData.length
+  const height = n >= 9 ? 3.1 : 3
+  const depth = -length - 5.81
+  // Leave the central opening clear to the original illuminated return.
+  const grout = new T.MeshStandardMaterial({ color: 0x70847e, emissive: 0x493e31, roughness: 0.77 })
+  const frame = new T.MeshStandardMaterial({ color: 0x375655, metalness: 0.43, roughness: 0.36 })
+  const box = (x, y, z, w, h, d, m) => {
+    const part = new T.Mesh(new T.BoxGeometry(w, h, d), m)
+    part.position.set(x, y, z)
+    hall.add(part)
+  }
+  for (const side of [-1, 1]) {
+    box(side * 1.5, 0.5 + height / 2, depth, 1, height, 0.026, grout)
+    box(side * 1.01, 0.5 + height / 2, depth + 0.058, 0.095, height, 0.15, frame)
+    box(side * 1.51, 0.58, depth + 0.052, 0.98, 0.16, 0.1, frame)
+    box(side * 1.51, 1.55, depth + 0.09, 0.98, 0.084, 0.09, frame)
+  }
+  box(0, 0.5 + height * 0.91, depth, 2, height * 0.18, 0.026, grout)
+  box(0, 0.5 + (height * 10) / 12, depth + 0.058, 2, 0.11, 0.15, frame)
+  const width = 0.25,
+    h = height / 12
+  const glass = new T.InstancedMesh(
+    new RoundedBoxGeometry(width - 0.009, h - 0.009, 0.1, 1, 0.019),
+    new T.MeshPhysicalMaterial({
+      color: 0x748e8b,
+      roughness: 0.33,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.17,
+      emissive: 0xffedcf,
+      emissiveIntensity: 1.12,
+    }),
+    112,
+  )
+  const matrix = new T.Matrix4()
+  let index = 0
+  for (let i = 0; i < 192; i++) {
+    const x = ((i % 16) - 7.5) * width,
+      y = (Math.floor(i / 16) + 0.5) * h
+    if (Math.abs(x) < 1 && y < (height * 10) / 12) continue
+    glass.setMatrixAt(index++, matrix.makeTranslation(x, y + 0.5, depth - 0.004))
+  }
+  // Diffusion through the thick perimeter and the shadow of the reveal.
+  glass.material.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'varying vec3 brick;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nbrick=position;',
+      )
+    shader.fragmentShader =
+      'varying vec3 brick;\n' +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `
+      #include <emissivemap_fragment>
+      vec2 q=abs(brick.xy)*8.;
+      float shoulder=smoothstep(.76,.96,max(q.x,q.y));
+      totalEmissiveRadiance*= (.96-.41*shoulder)*(.46+.54*smoothstep(.03,.05,brick.z));
+    `,
+      )
+  }
+  hall.add(glass)
+}
+
 let current
 export async function enter(n, deaths) {
   const [hall] = await Promise.all([load(n, 'high'), animal])
@@ -120,6 +204,7 @@ export async function enter(n, deaths) {
   if (current) scene.remove(current.hall)
   if (!hall.userData.ready) {
     hall.userData.ready = true
+    transferScreen(hall, n)
     const blocks = []
     hall.traverse((o) => {
       if (o.name.includes('_col')) {
@@ -164,7 +249,7 @@ export async function enter(n, deaths) {
   current.rails = mountLadders(current)
   mountServices(current, uniforms.ceiling.value)
   current.trays = current.blocks.filter((b) => suspended(b, n))
-  fixtures(hall, n, current.blocks, current.trays)
+  fixtures(hall, n, current.blocks, current.trays, current.access?.ladders ?? [])
   bindTrays(hall, current.trays)
   // Use the existing board pivot and locker stop audio hooks. Only the
   // sound adapter sees these events, never the collision list.

@@ -23,7 +23,10 @@ export function access(blocks, n, foundations = []) {
       // The Drain Shaft entry balcony is directly above the exit.
       if (b.top < 1) add(b, 0, 1, l / 2)
     } else if (type === 'tile' && l >= 5) {
-      for (const d of [-1, 1]) add(b, d, 0, w / 2, d * (s < 0 ? 2.9 : -2.9))
+      // The first buttresses in Light Hall straddle station 1.8. Leave
+      // the full stroke and ascent corridor clear on both sides.
+      const station = s < 0 ? (n === 11 ? 3.86 : 2.9) : -2.9
+      for (const d of [-1, 1]) add(b, d, 0, w / 2, d * station)
     } else if (type === 'tile' && n === 2) {
       if (x !== 0 || Math.round(s) % 20 === 13) add(b, x < 0 ? -1 : 1, 0, w / 2)
     } else if (type === 'rest') {
