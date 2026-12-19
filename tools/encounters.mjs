@@ -7,6 +7,67 @@ export function inspect({ n, mode }) {
     render()
     shots[name] = renderer.domElement.toDataURL('image/webp', 0.95)
   }
+  if (mode === 'wet' || mode === 'wet-check') {
+    const state = room.encounters,
+      target = state.sites.find((site) => site.pose === 'Water')
+    state.sites = [target]
+    state.waterEligible = true
+    state.history = { previous: -1, remaining: 0 }
+    state.direction.setScalar(0)
+    state.random = () => 0.98
+    target.delay = 0.34
+    const x = -4,
+      s = 52.21,
+      dx = target.point.x - x,
+      ds = -target.point.z - s
+    Object.assign(p, {
+      x,
+      s,
+      y: 0.5,
+      yaw: -Math.atan2(dx, ds) + 0.758,
+      pitch: Math.atan2(-2, Math.hypot(dx, ds)),
+    })
+    let appeared = false,
+      peak = 0,
+      activeZones = 0,
+      film = 0,
+      low = 0,
+      wake = 0,
+      baseline = 0,
+      idleZones = 0,
+      start = 0,
+      fps = 0
+    for (let i = 0; i < 216; i++) {
+      if (i === 20) start = performance.now()
+      window.check.waterStep(true)
+      if (i >= 68 && i < 87) p.yaw -= 0.017
+      render()
+      appeared ||= state.active === target
+      const level = p.sea.sample(target.x, target.s)
+      peak = Math.max(peak, level)
+      low = Math.min(low, level)
+      film = Math.max(film, target.body?.pose.water ?? 0)
+      activeZones = Math.max(activeZones, p.sea.zones?.origins?.filter((z) => z.feed).length ?? 0)
+      const velocity = Math.abs(p.sea.sample(target.x + 0.75, target.s, p.sea.v))
+      if (i < 20) {
+        idleZones = activeZones
+        baseline = Math.max(baseline, velocity)
+      }
+      if (i > 90 && i < 120) wake = Math.max(wake, velocity)
+      if (i === 119) fps = Math.round(100000 / (performance.now() - start))
+      if (mode === 'wet' && i % 2 === 0)
+        shots['wet-' + String(i / 2).padStart(3, '0')] = renderer.domElement.toDataURL(
+          'image/webp',
+          0.96,
+        )
+    }
+    if (!appeared || state.active) throw Error('Missed emergence or withdrawal')
+    const report = { peak, low, film, idleZones, activeZones, baseline, wake }
+    if (mode === 'wet-check') report.fps = fps
+    if (idleZones || !film || wake <= baseline + 0.001)
+      throw Error('Failed GPU wake check ' + JSON.stringify(report))
+    return { shots, ...report }
+  }
   if (mode === 'sites' || mode === 'clip' || mode === 'hands') {
     const state = room.encounters,
       sites = state.sites,
@@ -52,7 +113,7 @@ export function inspect({ n, mode }) {
         }
         return { shots }
       }
-      for (let i = 0; i < 19; i++) {
+      for (let i = 0; i < (pose === 'Water' ? 63 : 19); i++) {
         window.check.waterStep(true)
         render()
       }

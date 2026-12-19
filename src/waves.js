@@ -1,3 +1,5 @@
+import { sweepBather, side } from './bather.js'
+
 // Positive s points into the hall. In game h and v are readback buffers.
 // Without WebGL the physics tests can step a coarse reference field.
 export const frequency = 60,
@@ -71,6 +73,7 @@ export class Basin {
       }
     this.arm = new Float32Array(32 * 4)
     this.volumes = new Float32Array(8)
+    this.bather = null
     this.time = 0
     this.count = 0
     this.inputs = new Float32Array(maxSources * 4)
@@ -163,9 +166,12 @@ export class Basin {
     this.time += dt
     if (this.drops.length) this.rain(tide)
     if (!this.isolated) this.services?.step()
+    const dive = this.bather?.step(this, dt)
+    if (this.bather?.done) this.bather = null
     if (this.stream) {
       if (this.frames.length >= 12) this.frames.shift()
       this.frames.push({
+        dive,
         impacts: this.impacts.splice(0),
         inputs: this.inputs.slice(0, 4 * this.count),
         volumes: this.volumes.slice(),
@@ -187,7 +193,21 @@ export class Basin {
           forcing[j * nx + i] += inputs[l + 3] * (1 - d) * exp(-d)
         }
     }
-    // Only the swimmer has a CPU source. The creature needs the live mesh pass.
+    // Same volume operator as the GPU boundary raster, here on the
+    // reference grid used without a renderer.
+    if (dive) {
+      const { tile, width, height, i0, j0 } = sweepBather(dive, {
+        nx,
+        ns,
+        dx,
+        ds,
+        left: this.d.left,
+      })
+      for (let j = 0; j < height; j++)
+        for (let i = 0; i < width; i++)
+          h[(j + j0) * nx + i + i0] += tile[2 * ((j + 2) * side + i + 2)]
+    }
+    // The creature needs the live mesh pass.
     const [x0, s0, k0, h0, x1, s1, k1, h1] = this.volumes
     if (h0 || h1) {
       for (let j = 0; j < ns; j++)

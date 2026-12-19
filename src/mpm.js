@@ -161,6 +161,20 @@ function populate(data, origins, sea, p, dx, raw) {
       if (Math.abs(q.y) > 1.8) continue
       box(q.x, q.s, 2 * q.r, 2 * q.r, q.y - q.r, q.y + q.r, q.vx, q.vy, q.vs, 0, q.r * 0.98)
     }
+    // The column SDF stores one interval. Use the section intersecting
+    // the sheet and retain its normal speed for the particle solve.
+    const swimmer = sea.bather
+    if (swimmer?.section) {
+      const {
+        x,
+        s,
+        y,
+        yaw,
+        vy,
+        section: { a, b },
+      } = swimmer
+      box(x, s, 2 * a, 2 * b, y - 0.35, y + 0.43, 0, vy, 0, yaw, Math.min(a, b) * 0.94)
+    }
     if (p.swimming) box(p.x, p.s, 0.45, 0.38, p.y, p.y + 1.55, p.vx, p.vy, p.vs, 0, 0.188)
   }
 }
@@ -174,6 +188,15 @@ export function locate(m, sea, p) {
     const d = Math.hypot(x - p.x, s - p.s)
     if (d < 13 && energy > 0.6 + 0.105 * d)
       proposals.push({ x, s, d, score: energy / (1 + 0.34 * d) })
+  }
+  // A plunging waterline can outrun gravity waves on the scale of
+  // the intersected section. This only requests a local solve. The
+  // wet face, column velocity and seed criteria still govern emission.
+  const swimmer = sea.bather
+  if (swimmer?.radius) {
+    const { x, s, radius, vy } = swimmer
+    const closing = sea.sample(x, s, sea.v) - vy
+    if (vy < 0 && closing > 1.5 * Math.sqrt(9.81 * 2 * radius)) propose(x, s, closing)
   }
   const limb = p.grab?.hit
   if (limb) propose(limb.x, limb.s, 2 * Math.abs(limb.vy))

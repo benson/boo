@@ -195,6 +195,8 @@ try {
           ? [1]
           : Array.from({ length: 12 }, (_, i) => i + 1)),
     )
+  if (review === inspect && process.env.STUDY_MODE?.startsWith('wet') && !rooms.length)
+    rooms.push(2)
   if (review === grab && !rooms.length) rooms.push(1, 2, 5)
   if (review === living && !rooms.length) rooms.push(1)
   if (review === study && !rooms.length) rooms.push(1, 2, 3, 11)

@@ -1,4 +1,5 @@
 import { Vector3, MathUtils } from 'three'
+import { Bather } from './bather.js'
 import { corners, siteFor } from './corners.js'
 import { levels } from './levels.js'
 
@@ -50,7 +51,21 @@ export function peek(state, camera, time, blocked = false, clear = () => true) {
   camera.getWorldDirection(forward)
   const turning =
     state.direction.lengthSq() > 0 && state.direction.distanceToSquared(forward) > 1e-10
-  if (blocked) {
+  // A started withdrawal must finish in the water, even if the player
+  // turns away, starts swimming or begins accumulating stare.
+  if (state.active?.body && state.active.pose === 'Water') {
+    const site = state.active
+    ray.subVectors(site.point, camera.position)
+    const angle = forward.angleTo(ray)
+    if (
+      blocked ||
+      angle < MathUtils.degToRad(35) ||
+      (turning && state.direction.angleTo(ray) > angle + 0.000001)
+    )
+      site.body.withdraw()
+    site.amount = MathUtils.smoothstep(site.body.age, 0, site.body.rise)
+    if (site.body.done) state.active = null
+  } else if (blocked) {
     state.active = null
     for (const site of state.sites) site.age = 0
   } else if (state.active || history.remaining === 0) {
@@ -94,14 +109,25 @@ export function peek(state, camera, time, blocked = false, clear = () => true) {
           site.age = 0
           continue
         }
-        const duration = 0.3 + random() * 0.6
+        const water = site.pose === 'Water'
+        const rise = water ? 0.62 + 0.25 * random() : 0
+        const duration = water ? rise + 0.24 + 0.4 : 0.3 + random() * 0.6
         site.slow = duration > 0.54 && random() < 0.47
         site.start = time
         site.end = time + duration
         for (const candidate of state.sites) candidate.age = 0
         state.active = site
         history.previous = site.index
-        if (site.pose === 'Water') history.water = true
+        if (water) {
+          history.water = true
+          site.body = new Bather(
+            site.x,
+            site.s,
+            Math.atan2(-ray.x, -ray.z),
+            site.point.y - 0.17,
+            rise,
+          )
+        }
         history.remaining = duration + (debug ? 10 : 45 + random() * 75)
         if (debug) report(state.n, site.index, time, angle, duration)
       }
@@ -139,19 +165,18 @@ export function showPeeker(room, camera, p, clear) {
     clear,
   )
   if (!site) return
-  const { point, amount, yaw, base, mirror, lift } = site
+  const { amount, yaw, base, mirror, lift } = site
   if (site.pose === 'Water') {
     const model = room.figures.Bather
     model.visible = true
-    model.position.copy(point)
-    model.position.y -= 0.298 + 0.36 * (1 - amount)
+    const body = site.body
+    if (p.sea) p.sea.bather = body
+    model.position.set(body.x, body.y, -body.s)
     model.scale.setScalar(1.32)
-    model.rotation.set(
-      0.18,
-      Math.atan2(camera.position.x - point.x, camera.position.z - point.z),
-      0.16,
-      'YXZ',
-    )
+    model.rotation.y = body.yaw
+    const bytes = model.userData.sheet.image.data
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.min(255, (body.film[i] * 255) / 0.006)
+    model.userData.sheet.needsUpdate = true
     model.updateMatrixWorld()
     return
   }
