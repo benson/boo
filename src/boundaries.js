@@ -1,5 +1,54 @@
 import { grip } from './swimming.js'
-import { dt } from './waves.js'
+import { dt, speed } from './waves.js'
+
+// Dimensions from carriers.py and the template origins in plant.py.
+// Offsets are measured up from the hull bottom to the standing plane.
+export function thickness(b) {
+  return (
+    {
+      wash: 0.19,
+      beam: 0.47,
+      bench: 0.42,
+      partition: 1.26,
+      stage: 0.83,
+      marker: 0.345,
+      refuge: 0.355,
+    }[b.type] ?? 0.39
+  )
+}
+export function hulls(b) {
+  if (b.rig?.hung) {
+    const h = thickness(b)
+    return [{ x: 0, w: b.w, l: b.l, keel: h, h, solid: 1 }]
+  }
+  if (b.type === 'pad')
+    return [-0.514, 0.514].map((x) => ({ x, w: 0.406, l: 1.086, keel: 0.587, h: 0.346, solid: 1 }))
+  if (b.type === 'grille') return [{ x: 0, w: b.w, l: b.l, keel: 0.158, h: 0.158, solid: 0.46 }]
+  if (b.type === 'board' || b.type === 'bank')
+    return [
+      {
+        x: 0,
+        w: b.w,
+        l: b.l,
+        keel: b.type === 'board' ? 0.664 : 0.735,
+        h: b.type === 'board' ? 0.664 : 0.735,
+        solid: 1,
+      },
+    ]
+  return []
+}
+// Project hulls onto the shallow gravity mode. The integral of a unit tent
+// is one, so smoothing over the mode depth preserves displaced volume.
+const D = (speed * speed) / 9.81
+// Two successive depth averages give a triangular footprint of radius 2D.
+const radius = 2 * D
+function cdf(x) {
+  const t = Math.min(1, Math.max(0, 1 - Math.abs(x) / radius))
+  return x < 0 ? 0.5 * t * t : 1 - 0.5 * t * t
+}
+function cover(x, w) {
+  return cdf(x + w / 2) - cdf(x - w / 2)
+}
 
 // Horizontal section in hall metres. R is the blocked fraction of the
 // water column, GB are wall velocities, A the vertical piston speed.
@@ -45,6 +94,90 @@ export function section(sea, grid) {
       }
   }
   const history = new Map()
+  const drives = (sea.edges ?? []).flatMap((b) => hulls(b).map((shape) => ({ b, shape })))
+  // The same swept boundary for the two thin uprights on a moving
+  // tray prevents a rod from jumping between binary wall cells.
+  for (const ladder of sea.access?.ladders ?? [])
+    if (ladder.b.rig?.hung) {
+      for (const side of [-0.32, 0.32])
+        drives.push({
+          ladder,
+          side,
+          shape: { x: 0, w: 0.072, l: 0.072, h: D, keel: D, solid: Math.PI / 4 },
+        })
+    }
+  const flux = drives.length ? new Float32Array(nx * ns) : null
+  // A moving solid excludes its own volume. The difference of its two
+  // waterplane integrals is the swept normal flux (rear negative, bow
+  // positive). Hold the local level fixed across the difference so waves
+  // cannot feed themselves. Pitch and roll change draft along the hull.
+  function sweep(drive, elapsed) {
+    const { shape: q } = drive
+    const g = drive.ladder && grip(drive.ladder)
+    const b = g
+      ? {
+          x: g.x - drive.side * drive.ladder.ds,
+          s: g.s + drive.side * drive.ladder.dx,
+          y: sea.sample(g.x, g.s),
+          roll: 0,
+          tilt: 0,
+        }
+      : drive.b
+    const now = { x: b.x + q.x, s: b.s, y: b.y - q.keel + b.roll * q.x, r: b.roll, t: b.tilt }
+    const old = drive.old ?? now
+    drive.old = now
+    if (!g)
+      b.motion = {
+        vx: (now.x - old.x) / elapsed,
+        vs: (now.s - old.s) / elapsed,
+        vy: (now.y - old.y - (now.r - old.r) * q.x) / elapsed,
+        spin: (now.r - old.r) / elapsed,
+        pitch: (now.t - old.t) / elapsed,
+      }
+    const level = sea.sample(now.x, now.s)
+    // A through-going rail occupies the full layer on both samples.
+    // Only its horizontal travel displaces water.
+    if (g) old.y = now.y
+    if (
+      level <
+      Math.min(old.y, now.y) -
+        0.5 *
+          (q.w * Math.max(Math.abs(old.r), Math.abs(now.r)) +
+            q.l * Math.max(Math.abs(old.t), Math.abs(now.t)))
+    )
+      return
+    const x0 = Math.max(0, Math.floor((Math.min(old.x, now.x) - left - q.w / 2 - radius) / dx))
+    const x1 = Math.min(nx, Math.ceil((Math.max(old.x, now.x) - left + q.w / 2 + radius) / dx))
+    const s0 = Math.max(0, Math.floor((Math.min(old.s, now.s) - q.l / 2 - radius) / ds))
+    const s1 = Math.min(ns, Math.ceil((Math.max(old.s, now.s) + q.l / 2 + radius) / ds))
+    function column(p, x, s) {
+      const u = x - p.x,
+        v = s - p.s
+      const depth =
+        level -
+        p.y -
+        p.r * Math.min(q.w / 2, Math.max(-q.w / 2, u)) +
+        p.t * Math.min(q.l / 2, Math.max(-q.l / 2, v))
+      return cover(u, q.w) * cover(v, q.l) * Math.min(q.h, Math.max(0, depth)) * q.solid
+    }
+    for (let j = s0; j < s1; j++)
+      for (let i = x0; i < x1; i++) {
+        const x = left + (i + 0.5) * dx,
+          s = (j + 0.5) * ds,
+          k = j * nx + i
+        if (data[k * 4] === 255) continue
+        const a = column(now, x, s),
+          b0 = column(old, x, s)
+        if (!a && !b0) continue
+        flux[k] += (a - b0) / elapsed
+        // G=255 reserves a swept cell. BA encode signed m/s at 1/8192.
+        const rate = Math.max(0, Math.min(65535, 32768 + Math.round(flux[k] * 8192)))
+        data[4 * k] = Math.min(254, Math.round(data[4 * k] + (255 * a) / D))
+        data[4 * k + 1] = 255
+        data[4 * k + 2] = rate >> 8
+        data[4 * k + 3] = rate & 255
+      }
+  }
   return {
     base,
     data,
@@ -52,6 +185,7 @@ export function section(sea, grid) {
       data.set(base)
       pixels = data
       for (const l of sea.access?.ladders ?? []) {
+        if (l.b.rig?.hung) continue
         const { x, s } = grip(l)
         for (const side of [-0.32, 0.32]) {
           // Keep sub-cell rods impermeable on the coarsest grid.
@@ -84,8 +218,13 @@ export function section(sea, grid) {
               -f.vy * contact * 2,
             )
         }
+      if (flux) {
+        flux.fill(0)
+        for (const drive of drives) sweep(drive, ticks * dt)
+      }
       for (const b of sea.bodies ?? []) {
-        const { x, s, w, l, type, rig: r } = b
+        if (b.type === 'pad' || b.rig.hung) continue
+        const { x, s, w, l, type } = b
         const old = history.get(b) ?? b
         const elapsed = ticks * dt
         const vx = (x - old.x) / elapsed,
@@ -94,25 +233,18 @@ export function section(sea, grid) {
         history.set(b, { x, s, y: b.y })
         // Surface floats reflect part of the flux, transmitting the rest
         // underneath. Account for immersion and retain the ring aperture.
-        if (r.hung) {
-          if (sea.sample(x, s) < b.y - 0.36) continue
-          stamp(x, s, w, l, 0.44, vx, vs, vz)
-        } else if (type === 'pad') {
-          for (const side of [-0.514, 0.514]) stamp(x + side, s, 0.4, 1.04, 0.57, vx, vs, vz)
-        } else {
-          const ring = type === 'ring'
-          stamp(
-            x,
-            s,
-            ring ? 1.74 : w,
-            ring ? 1.74 : l,
-            type === 'noodle' ? 0.28 : 0.61,
-            vx,
-            vs,
-            vz,
-            ring ? 0.48 : 0,
-          )
-        }
+        const ring = type === 'ring'
+        stamp(
+          x,
+          s,
+          ring ? 1.74 : w,
+          ring ? 1.74 : l,
+          type === 'noodle' ? 0.28 : 0.61,
+          vx,
+          vs,
+          vz,
+          ring ? 0.48 : 0,
+        )
       }
     },
   }

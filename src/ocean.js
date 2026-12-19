@@ -502,7 +502,20 @@ export function reflectBelow(renderer, camera, level, size) {
   renderer.setRenderTarget(underside)
   renderer.render(ocean, reflectionEye)
 }
-export function renderOcean(renderer, camera, size, p, room, quality) {
+// Reuse the main colour buffers before filling them for the player.
+// The simulation, creature pose, gaze and shadow are shared by all eyes.
+export function mirrorOcean(renderer, camera, time, room) {
+  reflectionEye.copy(camera)
+  reflectionEye.position.add(lighting.oceanOrigin.value)
+  const alpha = renderer.getClearAlpha()
+  renderer.getClearColor(clear)
+  renderer.setClearColor(sea, 1)
+  renderer.setRenderTarget(hit)
+  drawAnimal(renderer, reflectionEye)
+  renderer.setClearColor(clear, alpha)
+  renderSediment(renderer, camera, hit, time, room)
+}
+export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   const tunnel = room === 4 && p.ride && p.s >= 39
   const time = p.time + p.death
   const alpha = renderer.getClearAlpha()
@@ -541,6 +554,12 @@ export function renderOcean(renderer, camera, size, p, room, quality) {
   }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
+  if (mirrors) {
+    renderer.setClearColor(clear, alpha)
+    mirrors()
+    renderer.getClearColor(clear)
+    renderer.setClearColor(sea, 1)
+  }
   renderer.setRenderTarget(hit)
   if (tunnel) reveal.value = 1
   glazing.value = tunnel ? 1.61 : 0

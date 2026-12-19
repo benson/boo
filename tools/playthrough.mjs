@@ -64,7 +64,7 @@ const server = await createServer({
       import {mpmReady} from './mpm.js'
       import {DataUtils,DataTexture,FloatType,RGBAFormat} from 'three'
       import {camera} from './view.js'
-      import {advancePatrol} from './game.js'
+      import {machinery,advancePatrol} from './game.js'
       import {grip} from './swimming.js'
       window.check={mpmReady,field,DataUtils,DataTexture,FloatType,RGBAFormat,grip,camera,advancePatrol,
         energy(){
@@ -87,7 +87,7 @@ const server = await createServer({
           return Array.from({length:rt.width/2},(_,i)=>DataUtils.fromHalfFloat(row[i*4+channel]))
         },
         tune(tier){resize(false,true,tiers[tier])},
-        waterStep(){p.time+=1/60; solve(p,room.blocks,room.n,room.length,()=>0)},
+        waterStep(drives=false){p.time+=1/60; if(drives) for(const b of room.blocks)machinery(b,p,1/60); solve(p,room.blocks,room.n,room.length,()=>0)},
         start(target){pending={target};return capture(true)},
         capture, advance, simulate, render, renderer, stare, atExit, crest,
         opening(t){title.time=t;opening()},credits(){render(epilogue)},
@@ -109,7 +109,12 @@ const browser = await chromium.launch({
 })
 try {
   const laptop = process.env.LAPTOP === '1'
-  const viewport = laptop ? { width: 1280, height: 720 } : { width: 1920, height: 1080 }
+  const viewport =
+    process.env.STUDY_MODE === 'sites'
+      ? { width: 1600, height: 900 }
+      : laptop
+        ? { width: 1280, height: 720 }
+        : { width: 1920, height: 1080 }
   const page = await browser.newPage({ viewport })
   if (laptop) {
     const cdp = await page.context().newCDPSession(page)
@@ -259,6 +264,12 @@ try {
       !(report.fps >= 60)
     )
       throw Error('Below 60 fps on ' + (preset ?? process.env.QUALITY))
+    if (
+      review === inspect &&
+      process.env.STUDY_MODE === 'sites' &&
+      report.report.some(([, active, area, peak]) => !active || area < 280 || peak < 26)
+    )
+      throw Error('Peeker failed 1600x900 visibility check in room ' + n)
     if (report.gaps?.some((g) => g < 0.45)) throw Error('Insufficient horizontal margin')
     if (!rooms.length && !report.error) {
       if (n === 1) {

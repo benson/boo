@@ -52,7 +52,7 @@ $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
 function render(state = p) {
   pose(room, state)
-  return draw(state, room.n)
+  return draw(state, room.n, room)
 }
 
 function opening() {

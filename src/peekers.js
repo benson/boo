@@ -19,12 +19,12 @@ const spots = [
     [3, 36.8],
   ],
   [
-    [4.25, 5.75],
-    [-3.6, 10.5],
+    [4.65, 5.1],
+    [-4.2, 8.5],
   ],
   [
     [-3.15, 6.4],
-    [2.96, 23],
+    [2.36, 21.6],
   ],
   [
     [3.32, 13.2],
@@ -36,15 +36,15 @@ const spots = [
   ],
   [
     [-8.3, 16],
-    [-6.8, 5.4],
+    [-6.1, 8.3],
   ],
   [
     [3.35, 9.1],
-    [-3.6, 24.2],
+    [-3.35, 25.35],
   ],
   [
-    [-3.6, 10.6],
-    [3.45, 29.9],
+    [-2.9, 10.6],
+    [2.45, 26.4],
   ],
   [
     [2.77, 10.8],
@@ -100,7 +100,7 @@ export function encounters(n, random = Math.random, history = { remaining: 0, pr
 const projected = new Vector3(),
   ray = new Vector3(),
   forward = new Vector3()
-export function peek(state, camera, time, blocked = false) {
+export function peek(state, camera, time, blocked = false, clear = () => true) {
   const dt = Math.max(0, time - state.last)
   state.last = time
   const { history, random } = state
@@ -137,6 +137,10 @@ export function peek(state, camera, time, blocked = false) {
       if (!state.active) {
         site.age = visible && angle >= 35 && !turning ? site.age + Math.min(dt, 0.1) : 0
         if (site.age < site.delay) continue
+        if (!clear(site)) {
+          site.age = 0
+          continue
+        }
         const duration = 0.3 + random() * 0.5
         site.start = time
         site.end = time + duration
@@ -166,24 +170,37 @@ export function peek(state, camera, time, blocked = false) {
   return state.active
 }
 
-export function showPeeker(room, camera, p) {
+export function showPeeker(room, camera, p, clear) {
   for (const figure of Object.values(room.figures)) figure.visible = false
   for (const { pose, point } of room.encounters.sites)
-    if (pose === 'Water') point.y = 0.08 + (p.sea?.sample(point.x, -point.z) ?? 0)
-  const site = peek(room.encounters, camera, p.time, p.stare > 0 || p.death || p.ride)
+    if (pose === 'Water') point.y = 0.17 + (p.sea?.sample(point.x, -point.z) ?? 0)
+  const site = peek(
+    room.encounters,
+    camera,
+    p.time,
+    p.stare > 0 || p.death || p.ride || p.swimming,
+    clear,
+  )
   if (!site?.amount) return
   const { pose, point, amount, yaw } = site
   const model = room.figures[pose] ?? room.figures.Bather
   model.visible = true
+  if (model === room.figures.Bather) model.scale.setScalar(pose === 'Water' ? 1.32 : 1)
   model.position.copy(point)
   model.rotation.set(0, yaw, 0)
   const out = 1 - amount
   let opacity = 0.5
   if (pose === 'Water') {
-    model.position.y -= 0.195 + 0.24 * out
-    model.rotation.y = Math.atan2(camera.position.x - point.x, camera.position.z - point.z)
+    model.position.y -= 0.298 + 0.36 * out
+    model.rotation.set(
+      0.18,
+      Math.atan2(camera.position.x - point.x, camera.position.z - point.z) +
+        0.41 * Math.sign(point.x),
+      0,
+      'YXZ',
+    )
     model.rotation.z = Math.sign(point.x) * (0.18 + 0.11 * amount)
-    opacity = 0.47
+    opacity = 0.94
   } else if (pose === 'Grip') {
     model.position.y -= out * 0.105
     model.position.z -= out * 0.08
@@ -196,12 +213,11 @@ export function showPeeker(room, camera, p) {
     const jamb = pose === 'Jamb'
     model.position.x += out * 0.14 + (jamb ? 0.086 : 0)
     model.rotation.z = (jamb ? 0.35 : -0.23) * amount
-    opacity = jamb ? 0.45 : 0.74
+    opacity = jamb ? 0.88 : 0.94
   }
+  model.updateMatrixWorld()
   model.traverse((o) => {
     if (!o.isMesh || !o.material.colorWrite) return
-    if (pose === 'Screen') o.material.color.setHex(0x1c3742)
-    else if (pose === 'Water' || pose === 'Jamb') o.material.color.copy(o.material.emissive)
     o.material.opacity = opacity * amount
   })
 }

@@ -1,11 +1,171 @@
 // A fixed approach to the authored sites using the normal visibility and
 // turn-rate checks. Only the random delays are pinned for repeatable frames.
-export function inspect({ n }) {
+export function inspect({ n, mode }) {
   const { p, room, render, renderer } = window.check
   const shots = {}
   const take = (name) => {
     render()
     shots[name] = renderer.domElement.toDataURL('image/webp', 0.95)
+  }
+  if (mode === 'sites') {
+    const views = [
+      null,
+      [
+        [0, 3],
+        [0.4, 14],
+        [0, -1.5],
+      ],
+      [
+        [0, 6, 0.28],
+        [0, 45, 0.28],
+      ],
+      [
+        [0, 9.4, 1.7],
+        [0.5, 31, 0.12],
+        [0, 0.54],
+      ],
+      [
+        [0, 3.7],
+        [0, 4],
+      ],
+      [
+        [0, 3.5],
+        [0.9, 18],
+      ],
+      [
+        [0, 14],
+        [0, 24],
+      ],
+      [
+        [-0.3, 7],
+        [0.5, 17.2],
+        [0, 0.86],
+      ],
+      [
+        [-12.8, 11.8, 2.8],
+        [-10.16, 8.3, 2.2],
+        [0, 1, 12.1],
+      ],
+      [
+        [0, 4],
+        [1.3, 20.4, 0.8],
+        [0, 0.64],
+      ],
+      [
+        [0, 7, 0.225],
+        [-1.4, 23, 0.9],
+      ],
+      [
+        [-0.5, 7],
+        [-1.5, 32.2, 0.7],
+      ],
+      [
+        [-0.4, 35, 2.3],
+        [0.3, 41, 1.4],
+        [0, 1, 11.35],
+      ],
+    ]
+    const state = room.encounters,
+      sites = state.sites,
+      report = []
+    const canvas = document.createElement('canvas')
+    canvas.width = 1600
+    canvas.height = 900
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const pair = document.createElement('canvas')
+    pair.width = 720
+    pair.height = 270
+    const pairCtx = pair.getContext('2d')
+    for (const target of sites) {
+      const { point, index, pose } = target
+      const [x, s, y = 0.5] = views[n][index]
+      const yaw = -Math.atan2(point.x - x, -point.z - s)
+      const pitch = Math.atan2(point.y - y - 1.65, Math.hypot(point.x - x, point.z + s))
+      Object.assign(p, {
+        x,
+        s,
+        y,
+        yaw: yaw + Math.sign(point.x - x) * (n === 8 && index === 1 ? 1.03 : 0.83),
+        pitch,
+      })
+      state.sites = [target]
+      state.history = { previous: -1, remaining: 0 }
+      target.delay = 0.12
+      state.active = null
+      state.random = () => 0.88
+      state.direction.setScalar(0)
+      for (let i = 0; i < 21; i++) {
+        window.check.waterStep(true)
+        render()
+      }
+      const active = state.active === target && target.amount > 0.98
+      const pt = point.clone().project(window.check.camera)
+      const left = Math.max(0, Math.min(1240, Math.round((pt.x + 1) * 800) - 180))
+      const top = Math.max(0, Math.min(630, Math.round((1 - pt.y) * 450) - 135))
+      function capture(slot) {
+        render()
+        ctx.drawImage(renderer.domElement, 0, 0, 1600, 900)
+        pairCtx.drawImage(canvas, left, top, 360, 270, slot * 360, 0, 360, 270)
+        return ctx.getImageData(left, top, 360, 270).data
+      }
+      const on = capture(1)
+      state.active = null
+      state.history.remaining = 1
+      const off = capture(0)
+      let area = 0,
+        peak = 0,
+        sum = 0
+      for (let i = 0; i < on.length; i += 4) {
+        const d = Math.abs(
+          0.2126 * (on[i] - off[i]) +
+            0.7152 * (on[i + 1] - off[i + 1]) +
+            0.0722 * (on[i + 2] - off[i + 2]),
+        )
+        if (d >= 14) {
+          area++
+          sum += d
+        }
+        peak = Math.max(d, peak)
+      }
+      shots['site-' + (index + 1) + '-' + pose] = pair.toDataURL('image/webp', 0.98)
+      report.push([pose, active, area, Math.round(peak), Math.round(sum / (area || 1))])
+    }
+    state.sites = sites
+    return { shots, report }
+  }
+  if (mode === 'mirror') {
+    const panel = room.hall.userData.panels[0]
+    const normal = panel.position.clone().set(0, 0, 1).applyQuaternion(panel.quaternion)
+    const pos = panel.position.clone().addScaledVector(normal, 2.65)
+    Object.assign(p, {
+      x: pos.x,
+      s: -pos.z,
+      y: pos.y - 1.65,
+      pitch: 0.18,
+      yaw: Math.atan2(normal.x, normal.z),
+    })
+    const report = {}
+    for (const tier of ['low', 'balanced', 'high']) {
+      window.check.tune(tier)
+      for (let i = 0; i < 6; i++) render()
+      take('mirror-' + tier)
+      const image = panel.material.uniforms?.image.value
+      if (
+        !image ||
+        image.image.width !== renderer.domElement.width ||
+        image.image.height !== renderer.domElement.height
+      )
+        throw Error('Undersampled mirror')
+      const start = performance.now()
+      for (let i = 0; i < 90; i++) {
+        window.check.waterStep(true)
+        render()
+      }
+      const gl = renderer.getContext()
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      report[tier] = [image.image.width, Math.round(90000 / (performance.now() - start))]
+    }
+    return { shots, report }
   }
   Object.assign(p, { pitch: -0.71, yaw: 0, s: n === 1 ? 1 : n === 13 ? 2.4 : 0.75 })
   if (n === 13) p.yaw = 0.57

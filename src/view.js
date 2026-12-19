@@ -1,3 +1,4 @@
+import { showPeeker } from './peekers.js'
 import { entrain, beads, wetLens } from './entrainment.js'
 import { drawFluid } from './particle-view.js'
 import { illuminate, lighting, incident } from './lighting.js'
@@ -12,6 +13,7 @@ import {
   prepareOcean,
   drawBreach,
   renderOcean,
+  mirrorOcean,
   reflectBelow,
   returnRay,
   returnView,
@@ -284,7 +286,52 @@ function exposure(watching) {
   return gazeRate(samples, watching)
 }
 
-export function draw(p, room) {
+// Test the actual room depth, after the moving trays have been drawn.
+// A tiny readback only on a potential spawn keeps occluded sightings
+// from consuming the entire room cooldown.
+const sight = new T.WebGLRenderTarget(3, 3, { depthBuffer: false })
+const sightBytes = new Uint8Array(36)
+const visibility = new T.Mesh(
+  quad.geometry,
+  new T.ShaderMaterial({
+    uniforms: {
+      depth: { value: refract.depthTexture },
+      site: { value: new T.Vector3() },
+      spread: { value: new T.Vector2() },
+    },
+    vertexShader: quad.material.vertexShader,
+    fragmentShader: `
+ uniform sampler2D depth;
+ uniform vec3 site;
+ uniform vec2 spread;
+ void main(){
+   vec2 uv=.5+.5*site.xy+(gl_FragCoord.xy-1.5)*spread;
+   float z=.035/(1.-texture2D(depth,uv).r*.9999);
+   gl_FragColor=vec4(step(site.z-.055,z));
+ }`,
+  }),
+)
+visibility.frustumCulled = false
+function clearSite({ point, pose }) {
+  const u = visibility.material.uniforms
+  const q = u.site.value.copy(point)
+  if (pose === 'Shins') q.y += 0.12
+  if (pose === 'Jamb') q.x -= 0.07
+  const z = -q.applyMatrix4(camera.matrixWorldInverse).z
+  q.applyMatrix4(camera.projectionMatrix)
+  q.z = z
+  u.spread.value
+    .set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5])
+    .multiplyScalar(0.035 / z)
+  renderer.setRenderTarget(sight)
+  renderer.render(visibility, camera)
+  renderer.readRenderTargetPixels(sight, 0, 0, 3, 3, sightBytes)
+  let seen = 0
+  for (let i = 0; i < 36; i += 4) if (sightBytes[i]) seen++
+  return seen >= 5
+}
+
+export function draw(p, room, hall) {
   time.value = p.time + p.death
   const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
@@ -337,7 +384,37 @@ export function draw(p, room) {
   }
   water.material.uniforms.enclosure.value = scene.environment
   quad.material.uniforms.airBox.value = scene.environment
-  renderOcean(renderer, camera, size.value, p, room, quality)
+  const panels = room === 7 || room === 8
+  const live = reflect.value && immersion > 0
+  renderOcean(
+    renderer,
+    camera,
+    size.value,
+    p,
+    room,
+    quality,
+    panels
+      ? () => {
+          uniforms.wetEnabled.value = false
+          reflectPanel(camera, size.value, live ? quality : { mirrors: 0 }, (eye, target) => {
+            mirrorOcean(renderer, eye, time.value, room)
+            const lens = water.material.uniforms.lens
+            lens.value = eye.projectionMatrix
+            renderer.setRenderTarget(refract)
+            renderer.render(scene, eye)
+            water.visible = true
+            renderer.setRenderTarget(target)
+            renderer.render(scene, eye)
+            drawBreach(renderer, eye)
+            drawFluid(renderer, eye, target, sea, water.material)
+            eye.layers.enable(1)
+            spray(renderer, eye, target, sea)
+            water.visible = false
+            lens.value = camera.projectionMatrix
+          })
+        }
+      : null,
+  )
   if (immersion < 0.22 && !dry) {
     const level = sea.sample(p.x, p.s)
     reflectBelow(renderer, camera, level, size.value)
@@ -356,10 +433,10 @@ export function draw(p, room) {
     size.value,
     !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
   )
-  if (room >= 7 && !dry) reflectPanel(renderer, scene, camera, quality.mirrors && reflect.value)
   if (!dry && !deep && sub < 1) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
+    if (hall?.figures && !p.title) showPeeker(hall, camera, p, clearSite)
     water.visible = immersion > 0
   }
   // Keep the same animal visible through the plunge after an attack.
