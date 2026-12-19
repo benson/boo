@@ -114,7 +114,7 @@ test('leaving the reach and dropping gaze both evade the lock', () => {
 test('a swimming catch starts below, holds position and pulls down without crossing a deck', () => {
   const { p, blocks } = pool(1)
   Object.assign(p, { x: -3, s: 7, y: -1.65, swimming: true, death: 0.001 })
-  for (let i = 0; i < 230; i++) {
+  for (let i = 0; i < 294; i++) {
     p.death += 1 / 60
     advanceGrab(p, p.sea, blocks)
     if (i === 0) assert.ok(p.grab.joints.every((q) => q.y < 0))

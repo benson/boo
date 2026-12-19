@@ -18,6 +18,16 @@ export async function grab({ n, mode, stride }) {
     p.yaw = Math.PI / 2
     while (!p.swimming && p.time < 7) c.simulate(forward)
     if (!p.swimming) throw Error('The entry replay missed the edge')
+    // Swim out into the lit channel. Treading beside the door lets
+    // the surge carry the camera back against the end wall.
+    p.yaw = -0.13
+    p.pitch = 0.05
+    for (let i = 0; i < 334; i++) {
+      c.simulate(forward)
+      c.simulate(forward)
+      c.stare(p, c.render(), 1 / 60, n)
+      if (p.sea.zones?.busy) await p.sea.zones.pending
+    }
     p.pitch = -0.66
   } else {
     Object.assign(p, {
@@ -77,7 +87,19 @@ export async function grab({ n, mode, stride }) {
       if (g?.end && p.death >= g.end - 0.03) break
     }
     if (i % 60 === 0)
-      report.push([i / 60, p.stare, p.death, p.x, p.s, p.y, p.pitch].map((v) => +v.toFixed(2)))
+      report.push(
+        [
+          i / 60,
+          p.stare,
+          p.death,
+          p.x,
+          p.s,
+          p.y,
+          p.pitch,
+          p.sea.sample(p.x, p.s),
+          p.sea.sample(p.x, p.s, p.sea.bed),
+        ].map((v) => +v.toFixed(2)),
+      )
     if (p.sea.zones?.busy) await p.sea.zones.pending
   }
   if (!p.grab?.end || p.death < p.grab.end - 0.05)

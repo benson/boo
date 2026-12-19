@@ -174,8 +174,10 @@ export function paddle(p, blocks, n, inputX, inputS, surface, dt, up = 0) {
     p.y = p.roof - 1.75
     p.vy = min(0, p.vy)
   }
-  // Do not let a dive put the eye point inside the animated animal.
-  if (depth > 0.25 && p.y + 1.03 < sea.sample(p.x, p.s, sea.bed)) p.death = 0.001
+  // A treading swimmer hangs vertically. A diver levels out, with
+  // knees and feet trailing behind the chest instead of straight down.
+  const contact = p.y + (p.diving ? 1.03 : 0.22)
+  if (depth > 0.06 && contact < sea.sample(p.x, p.s, sea.bed)) p.death = 0.001
   p.sway = (move ? 0.1 : 0.015) * sin(phase)
   // Track the last stroke in world space. The animal separates from
   // patrol gradually, then closes the lateral gap before surfacing.
