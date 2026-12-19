@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { filmSize } from './bather.js'
 import { platform } from './game.js'
 
 // Coordinates of the exposed arris, measured from the landing. The last
@@ -121,8 +122,60 @@ export function buildCorners(room, kit) {
   hall.userData.corners = true
 }
 
-// Bend the spine above fixed soles. The forearm follows the palm as the
-// digits uncurl outside the corner, fold behind the stile, then retract.
+// Sample the simulated film in body coordinates. Evaluate the azimuth
+// after interpolation so the wrap seam cannot cross the entire hood.
+function dressSheet(skin, sheet) {
+  skin.onBeforeCompile = (shader) => {
+    shader.uniforms.draining = { value: sheet }
+    const coordinates = `
+      uniform sampler2D draining;
+      varying vec3 cloth;
+      vec2 meridian(vec3 p){return vec2(atan(p.x,p.z+.008)/6.2831853,(p.y*1.32+.05)/.48);}
+    `
+    shader.vertexShader =
+      coordinates +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+      #include <begin_vertex>
+      cloth=position;
+      transformed+=normal*(.006/1.32)*texture2D(draining,meridian(cloth)).r;
+    `,
+      )
+    shader.fragmentShader =
+      coordinates +
+      shader.fragmentShader
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `
+        #include <roughnessmap_fragment>
+        float coat=texture2D(draining,meridian(cloth)).r;
+        float wetness=smoothstep(.0,.38,coat);
+        roughnessFactor=mix(max(.36,roughnessFactor),.12,wetness);
+        diffuseColor.rgb*=1.-.24*wetness;
+      `,
+        )
+        .replace(
+          '#include <lights_physical_fragment>',
+          `
+        #include <lights_physical_fragment>
+        material.clearcoat=mix(.19,1.,wetness);
+        material.clearcoatRoughness=mix(.28,.075,wetness);
+      `,
+        )
+        .replace(
+          '#include <clearcoat_normal_fragment_maps>',
+          `
+        #include <clearcoat_normal_fragment_maps>
+        vec3 a=dFdx(vViewPosition),b=dFdy(vViewPosition);
+        vec3 grad=dFdx(coat)*cross(b,normal)+dFdy(coat)*cross(normal,a);
+        float det=dot(a,cross(b,normal));
+        if(abs(det)>1.e-10) clearcoatNormal=normalize(normal+.006*grad/det);
+      `,
+        )
+  }
+}
+
 export function figures(kit, detail) {
   const parts = {}
   for (const name of ['Gaunt', 'Crook', 'Bather']) {
@@ -130,6 +183,16 @@ export function figures(kit, detail) {
     model.visible = false
     const motion = { value: new T.Vector4() }
     model.userData.motion = motion
+    if (name === 'Bather') {
+      const sheet = new T.DataTexture(
+        new Uint8Array(filmSize[0] * filmSize[1]),
+        ...filmSize,
+        T.RedFormat,
+      )
+      sheet.wrapS = T.RepeatWrapping
+      sheet.minFilter = sheet.magFilter = T.LinearFilter
+      model.userData.sheet = sheet
+    }
     model.traverse((o) => {
       if (!o.isMesh) return
       const mat = o.material,
@@ -137,11 +200,14 @@ export function figures(kit, detail) {
       const skin = (o.material = new T.MeshPhysicalMaterial({
         color: mat.color,
         roughness: dark ? 0.79 : mat.roughness,
-        clearcoat: dark ? 0 : 0.85,
+        clearcoat: name === 'Bather' ? 1 : dark ? 0 : 0.85,
         clearcoatRoughness: 0.17,
-        envMapIntensity: dark ? 0.22 : 1.25,
+        envMapIntensity: dark && name !== 'Bather' ? 0.22 : 1.25,
       }))
-      if (name !== 'Bather')
+      if (name === 'Bather') dressSheet(skin, model.userData.sheet)
+      else
+        // Bend the spine above fixed soles. The palm follows the grip
+        // around the outer corner before the shoulder retracts.
         skin.onBeforeCompile = (shader) => {
           shader.uniforms.reach = motion
           shader.vertexShader =

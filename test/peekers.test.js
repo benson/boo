@@ -1,3 +1,4 @@
+import { Basin, dt } from '../src/waves.js'
 import { route } from './helpers/route.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -105,6 +106,34 @@ test('a single rare waterline variant per zone cannot repeat on retry', () => {
     assert.equal(view(retry, 45, 0.1), null)
     assert.equal(encounters(n, () => 0.2).waterEligible, false)
   }
+})
+
+test('turning toward a bather starts a physical dive without following the camera or popping out', () => {
+  const sea = new Basin(2, 107)
+  const state = encounters(2, () => 0)
+  state.sites = state.sites.filter((s) => s.pose === 'Water')
+  const site = view(state, 46, 0.1)
+  const body = (sea.bather = site.body)
+  assert.ok(body.rise >= 0.6 && body.rise <= 1)
+  const { x, s, yaw } = body
+  for (let i = 1; i <= 40; i++) {
+    sea.step()
+    view(state, 46, 0.1 + i * dt)
+  }
+  assert.equal(body.stop, null)
+  const t = body.age
+  assert.equal(view(state, 44, 0.1 + 41 * dt), site)
+  assert.equal(body.stop.age, t)
+  for (let i = 1; i <= 24; i++) {
+    sea.step()
+    view(state, 0, 0.1 + (41 + i) * dt)
+    if (i < 14) assert.equal(state.active, site)
+    assert.deepEqual([body.x, body.s, body.yaw], [x, s, yaw])
+  }
+  assert.ok(body.done)
+  assert.equal(sea.bather, null)
+  assert.equal(state.active, null)
+  assert.ok(state.history.remaining > 40)
 })
 
 test('every hall has two to four solid corners with supported feet and front-facing sightlines', () => {

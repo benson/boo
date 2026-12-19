@@ -4,6 +4,7 @@ import { advanceSwell, longMode, L } from './swell.js'
 import { sweep, film } from './displacement.js'
 import * as T from 'three'
 import { grid, fluidStep, speed, maxSources } from './waves.js'
+import { side, sweepBather } from './bather.js'
 import { section } from './boundaries.js'
 
 // Linear shallow water, staggered grid. Each pixel owns its east and
@@ -53,6 +54,18 @@ const u = {
   linked: { value: false },
   moving: { value: false },
   sweptBed: film,
+  batherTile: {
+    value: new T.DataTexture(
+      new Float32Array(side * side * 2),
+      side,
+      side,
+      T.RGFormat,
+      T.FloatType,
+    ),
+  },
+  batherOrigin: { value: new T.Vector2() },
+  diving: { value: false },
+  collar: { value: new T.Vector4() },
   armActive: { value: false },
   armColumns: { value: new Float32Array(128) },
   volume: { value: Array.from({ length: 2 }, () => new T.Vector4()) },
@@ -83,6 +96,10 @@ uniform bool linked,activePlant;
 uniform sampler2D services;
 uniform float clock;
 uniform bool armActive;
+uniform vec4 collar;
+uniform bool diving;
+uniform sampler2D batherTile;
+uniform vec2 batherOrigin;
 uniform vec4 armColumns[32];
 uniform vec4 sources[${maxSources}],volume[2];
 layout(location=1) out vec4 flow;
@@ -189,6 +206,18 @@ void main(){
  // moving hull sweep below. Only the open depth transports free water.
  vec2 openP=1.+min(vec2(0.),.5*(min(m.x,0.)+min(vec2(0.),vec2(r.x,t.x))));
  vec2 openN=1.+min(vec2(0.),.5*(min(m.x,0.)+min(vec2(0.),vec2(l.x,b.x))));
+ float lift=0.;
+ if(diving){
+   ivec2 k=c-ivec2(batherOrigin);
+   if(all(greaterThan(k,ivec2(0)))&&all(lessThan(k,textureSize(batherTile,0)-1))){
+     vec2 q=texelFetch(batherTile,k,0).rg;
+     lift=q.r;
+     vec2 ahead=vec2(texelFetch(batherTile,k+X,0).g,texelFetch(batherTile,k+Y,0).g);
+     vec2 behind=vec2(texelFetch(batherTile,k-X,0).g,texelFetch(batherTile,k-Y,0).g);
+     openP*=max(vec2(0.),1.-.5*(q.g+ahead)/D);
+     openN*=max(vec2(0.),1.-.5*(q.g+behind)/D);
+   }
+ }
  float div=dot(openP*pos-openN*neg,1./stepSize);
  float impulse=last.x*exp(-dt*6.);
  if(fountains)impulse+=jets(p,prev.x);
@@ -197,7 +226,7 @@ void main(){
    vec2 d=p-q.xy;float a=dot(d,d)*q.z;
    if(a<8.)impulse+=q.w*(1.-a)*exp(-a);
  }
- float swept=displaced(volume[0],p)-displaced(volume[1],p);
+ float swept=lift+displaced(volume[0],p)-displaced(volume[1],p);
  if(armActive && distance(p,armColumns[0].xy)<12.){
     for(int i=0;i<16;i++)swept+=displaced(armColumns[i],p)-displaced(armColumns[i+16],p);
  }
@@ -217,6 +246,14 @@ void main(){
  // length sqrt(sigma/rho/g). No deformation in a still, level bath.
  float contact=max(max(solid.x,solid.y),max(solid.z,solid.w));
  float head=contact*max(0.,v+.25*length(speed));
+ // Capillary rise follows the moving contact angle. Resolve the
+ // wetted perimeter over one cell, just like a partially wet hull.
+ if(collar.z>0.){
+   float gap=abs(length(p-collar.xy)-collar.z);
+   float fraction=1.-smoothstep(0.,max(stepSize.x,stepSize.y),gap);
+   head+=fraction*max(0.,collar.w-v);
+   contact=max(contact,fraction);
+ }
  float climb=mix(last.y,.00271*min(1.,head*3.),1.-exp(-dt*22.));
  // Short gravity-capillary mode driven by vertical acceleration. Advect
  // material height, propagate it at the grid's resolvable wavelength.
@@ -453,6 +490,27 @@ export function surface(renderer, sea, tier, p) {
     raster.update(sea.frames.length)
     u.mask.value.needsUpdate = true
     for (const frame of sea.frames) {
+      const dive = frame.dive
+      u.diving.value = !!dive
+      if (dive) {
+        const { width: nx, height: ns } = output
+        const { tile, i0, j0 } = sweepBather(dive, {
+          nx,
+          ns,
+          dx: u.stepSize.value.x,
+          ds: u.stepSize.value.y,
+          left: sea.d.left,
+        })
+        u.batherOrigin.value.set(i0 - 2, j0 - 2)
+        u.batherTile.value.image.data = tile
+        u.batherTile.value.needsUpdate = true
+        const {
+          body: { x, s },
+          vy,
+          radius,
+        } = dive
+        u.collar.value.set(x, s, radius, vy)
+      } else u.collar.value.setScalar(0)
       u.armActive.value = !!frame.arm
       if (frame.arm) u.armColumns.value = frame.arm
       u.clock.value = frame.time
