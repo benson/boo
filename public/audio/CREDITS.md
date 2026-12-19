@@ -58,3 +58,8 @@ Most are CC0 or public domain and need no credit; they are listed anyway so each
 |  Aquatic sound of some bubble in a swimming pool (underwater recording) (splash) | felix.blume | CC0 1.0 | https://freesound.org/people/felix.blume/sounds/209459/ |
 | G54-33-Swimming and Drips.wav (lapping) | craigsmith | CC0 1.0 | https://freesound.org/people/craigsmith/sounds/438852/ |
 | 200620 Splashes, jumping in pool, water, Mineral Springs Rd, Hamilton, 3pm.flac (splash) | TRP | CC0 1.0 | https://freesound.org/people/TRP/sounds/567942/ |
+| strong wind on coastal path.wav (extras) | bruno.auzet | CC0 1.0 | https://freesound.org/people/bruno.auzet/sounds/706471/ |
+| Steep Coast (extras) | Breviceps | CC0 1.0 | https://freesound.org/people/Breviceps/sounds/683013/ |
+| swell in harbour.WAV (extras) | schneidi67 | CC0 1.0 | https://freesound.org/people/schneidi67/sounds/662862/ |
+| Fluorescent Light Clicks (extras) | loganzsound | CC0 1.0 | https://freesound.org/people/loganzsound/sounds/875944/ |
+| Fluorescent Ballast Buzz - Room Tone (buzz) | Sauron974 | CC0 1.0 | https://freesound.org/people/Sauron974/sounds/273625/ |

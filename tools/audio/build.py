@@ -198,6 +198,9 @@ bank('chime', [trim(filt(load('fs238428'), 'high', 200), 55, 0.5)], peak=-3)
 bank('pa', [trim(filt(load('fs159719', 12, 9), 'band', [250, 3500]), 60, 0.6), trim(filt(load('fs159719', 60, 9), 'band', [250, 3500]), 60, 0.6)], peak=-3)
 
 # Zone 2 machinery ------------------------------------------------------
+# Ballast ticks and a second, rougher fixture hum for the plant's tube lights.
+bank('tick', shots(filt(load('fs875944'), 'high', 300), 6, 0.3, gap=0.25), peak=-6)
+save('ballast', norm(seamless(filt(load('fs273625', 3), 'high', 80), 20, 2), rms=-22))
 save('buzz', norm(seamless(filt(load('fs454098', 5), 'high', 80), 20, 2), rms=-22))
 # Pump hall: a pool plant room's tonal hum over a big ventilation fan.
 pump = filt(load('fs884106', 5, 34), 'high', 30)
@@ -211,13 +214,16 @@ bank('clank', shots(filt(load('fs269694'), 'high', 50), 4, 1.6, gap=1.0, below=5
 # Wave pool swell: dense rushing water, dulled, as a loop the game moves along
 # with the travelling crest.
 save('swell', norm(seamless(filt(filt(load('fs437017'), 'low', 1400), 'high', 60), 10.5, 2), rms=-18))
-# Wind off the open ocean for the Dry Room door: a big fan, heavily dulled,
-# its level breathing slowly the way gusts do.
-fan = filt(filt(load('fs453546', 0, 30), 'low', 700), 'high', 40)
-gust = 0.55 + 0.45 * np.sin(np.linspace(0, 2 * np.pi * 3, len(fan))) * np.sin(np.linspace(0, 2 * np.pi * 1.3, len(fan)) + 1)
-save('wind', norm(seamless(fan * gust, 27, 3), rms=-20))
+# Wind off the open ocean for the Dry Room door: a strong, steady wind on an
+# Atlantic coastal path, with gusts from a cliff top (high-passed to drop the
+# mic buffeting).
+calm = filt(load('fs706471', 30, 32), 'high', 40)
+gusts = filt(load('fs683013', 5, 32), 'high', 150)
+n = min(len(calm), len(gusts))
+save('wind', norm(seamless(norm(calm[:n], rms=-20) + 0.55 * norm(gusts[:n], rms=-20), 27, 3), rms=-20))
 # Calm open-water waves breaking softly (lake shore recording).
-save('waves', norm(seamless(filt(load('fs528067'), 'high', 50), 18, 3), rms=-20))
+# Open swell washing round a harbour wall: big and slow, no beach.
+save('waves', norm(seamless(filt(load('fs662862', 5, 50), 'high', 40), 44, 4), rms=-20))
 
 # Impulse responses -----------------------------------------------------
 # Measured early reflections (first 80 ms of a real concrete space) joined to
