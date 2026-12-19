@@ -21,7 +21,7 @@ export const bank = {
   drip: n('drip', 8),
   lap: n('lap', 3),
   chime: ['chime-1'],
-  pa: n('pa', 2),
+  pa: n('pa', 3),
   groan: n('groan', 4),
   moan: n('moan', 4),
   creak: n('creak', 4),

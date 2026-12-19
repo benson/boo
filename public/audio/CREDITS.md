@@ -63,3 +63,4 @@ Most are CC0 or public domain and need no credit; they are listed anyway so each
 | swell in harbour.WAV (extras) | schneidi67 | CC0 1.0 | https://freesound.org/people/schneidi67/sounds/662862/ |
 | Fluorescent Light Clicks (extras) | loganzsound | CC0 1.0 | https://freesound.org/people/loganzsound/sounds/875944/ |
 | Fluorescent Ballast Buzz - Room Tone (buzz) | Sauron974 | CC0 1.0 | https://freesound.org/people/Sauron974/sounds/273625/ |
+| Copenhagen Central Station - Train announcement in Danish and English.wav (pa) | Hallkom | CC0 1.0 | https://freesound.org/people/Hallkom/sounds/588487/ |
