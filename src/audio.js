@@ -204,7 +204,16 @@ function startBeds(room) {
   loop('tone-hall', { gain: dB(spec.tone), wet: 0 })
   loop('hvac', { gain: dB(spec.hvac), wet: 0.05, at: [7, 6, L * 0.6], ref: 8 })
   // Plant machinery: tube lights overhead, water in the pipes, the pumps.
-  if (spec.buzz) for (const f of [0.2, 0.55, 0.85]) loop('buzz', { gain: dB(spec.buzz), wet: 0.15, at: [random() * 6 - 3, spec.buzzY ?? 2.7, L * f], ref: 1, rate: vary(0.02), filter: spec.buzzY < 0 ? { freq: 600 } : undefined })
+  // Each tube fixture has its own hum: alternating the clean tube buzz and a
+  // rougher ballast, each slightly off pitch from the next.
+  state.tubes = []
+  if (spec.buzz)
+    [0.2, 0.55, 0.85].forEach((f, i) => {
+      const at = [random() * 6 - 3, spec.buzzY ?? 2.7, L * f]
+      state.tubes.push(at)
+      loop(i % 2 ? 'ballast' : 'buzz', { gain: dB(spec.buzz + (i % 2 ? -3 : 0)), wet: 0.15, at, ref: 1, rate: vary(0.02), filter: spec.buzzY < 0 ? { freq: 600 } : undefined })
+    })
+  state.tickAt = 3 + random() * 8
   if (spec.pipe) for (const f of [0.3, 0.7]) loop('pipe', { gain: dB(spec.pipe), wet: 0.3, at: [random() < 0.5 ? -5 : 6, 1.5, L * f], ref: 2 })
   if (spec.wave) state.swell = loop('swell', { gain: 0, wet: 0.12, at: [0, 0, L], ref: 2 })
   if (spec.dry) state.paAt = state.groanAt = Infinity
@@ -570,6 +579,15 @@ export function sound(p, room) {
       rate: vary(0.15),
       wet: 1.2,
     })
+  }
+
+  // A tube's ballast ticking now and then, once or in a short run.
+  if (state.tubes?.length && t > state.tickAt) {
+    state.tickAt = t + 4 + random() * 14
+    const at = pick(state.tubes),
+      dull = spec.buzzY < 0 ? { freq: 900 } : undefined
+    for (let k = 0, n = random() < 0.3 ? 2 + Math.floor(random() * 3) : 1; k < n; k++)
+      play(pick(bank.tick), { at, gain: dB(spec.buzz + 2) * vary(0.4), rate: vary(0.1), wet: 0.5, ref: 1, delay: k * (0.06 + random() * 0.18), filter: dull })
   }
 
   // Distant PA: a chime, then an announcement from a far speaker, never clear.
