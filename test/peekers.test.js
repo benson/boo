@@ -96,3 +96,21 @@ test('two authored encounters per zone share the room cooldown and survive retri
     for (let i = 1; i <= 9; i++) assert.equal(view(retry, 45, i / 10), null)
   }
 })
+
+test('an obstructed spawn consumes neither a sighting nor its cooldown', () => {
+  const state = encounters(1, () => 0)
+  state.sites.length = 1
+  const c = new PerspectiveCamera(74, 16 / 9, 0.035, 350)
+  c.position.copy(state.sites[0].point)
+  c.position.z += 5
+  c.rotation.y = Math.PI / 4
+  c.updateMatrixWorld()
+  for (let i = 0; i < 20; i++)
+    assert.equal(
+      peek(state, c, i / 10, false, () => false),
+      null,
+    )
+  assert.equal(state.history.remaining, 0)
+  assert.equal(state.history.previous, -1)
+  assert.ok(peek(state, c, 2.1, false, () => true))
+})

@@ -1,3 +1,4 @@
+import { hulls } from './boundaries.js'
 import { speed } from './waves.js'
 import { grip } from './swimming.js'
 import * as T from 'three'
@@ -116,8 +117,26 @@ function populate(data, origins, sea, p, dx, raw) {
       for (const x of [left, right]) box(x, length / 2, 0.3, length, -0.56, 12)
       for (const s of [0, length]) box(0, s, right - left, 0.3, -0.56, 12)
     }
-    for (const b of sea.edges ?? [])
-      box(b.x, b.s, b.w, b.l, b.y - 0.36, b.y, b.rig?.vx, b.rig?.vz, b.rig?.vs, b.angle)
+    for (const b of sea.edges ?? []) {
+      const parts = hulls(b)
+      if (!parts.length)
+        box(b.x, b.s, b.w, b.l, b.y - 0.36, b.y, b.rig?.vx, b.rig?.vz, b.rig?.vs, b.angle)
+      for (const q of parts) {
+        const m = b.motion
+        const bottom = b.y - q.keel + b.roll * q.x
+        box(
+          b.x + q.x,
+          b.s,
+          q.w,
+          q.l,
+          bottom,
+          bottom + q.h,
+          m?.vx,
+          (m?.vy ?? 0) + q.x * (m?.spin ?? 0),
+          m?.vs,
+        )
+      }
+    }
     for (const l of sea.access?.ladders ?? []) {
       const g = grip(l)
       for (const t of [-0.32, 0.32])
@@ -181,7 +200,7 @@ export function locate(m, sea, p) {
       const breach = bed[k] > h[k] - 0.16 && bed[k] > -0.5
       if (
         v[k] > 1.1 ||
-        (slope > 0.55 && (Math.abs(v[k]) > 0.23 || Math.hypot(sea.u[k], sea.w[k]) > 0.42)) ||
+        (slope > 0.55 && v[k] > 0.23 && Math.hypot(sea.u[k], sea.w[k]) * slope > 0.42) ||
         breach
       )
         propose(

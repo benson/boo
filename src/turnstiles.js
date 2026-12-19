@@ -505,7 +505,14 @@ export function poolMaterial(base) {
     #else
     varying vec3 wp;
     #endif
-    float linearZ(float d){return .035/(1.-d*.9999);}
+    // A wall mirror has an oblique near plane. Reconstruct view depth
+    // from the actual third row, including its horizontal and vertical terms.
+    float linearZ(float d,vec2 uv){
+      if(d>=1.)return 350.;
+      vec2 xy=(uv*2.-1.)/vec2(lens[0][0],lens[1][1]);
+      float plane=dot(xy,vec2(lens[0][2],lens[1][2]))-lens[2][2];
+      return -lens[3][2]/max(.00001,plane+1.-2.*d);
+    }
     float border(vec2 uv){
       vec2 d=min(uv,1.-uv);
       return smoothstep(.0,.055,min(d.x,d.y));
@@ -534,14 +541,14 @@ export function poolMaterial(base) {
           vec2 pt=q.xy*.5/max(.001,q.w)+.5;
           float fade=border(pt);
           if(q.w<=.035 || fade<=0.)break;
-          float delta=q.w-linearZ(texture2D(depthTex,pt).r);
+          float delta=q.w-linearZ(texture2D(depthTex,pt).r,pt);
           if(delta>=0.){
             if(i>0 && delta<.1+.34*t){
               float interp=clamp(front/(front-delta-.0001),0.,1.);
               vec3 approx=start+dir*mix((t-.064)/1.44,t,interp);
               vec4 a=lens*vec4(approx,1.);
               vec2 uv=.5+.5*a.xy/a.w;
-              float weight=1.-smoothstep(.06,.25+.12*t,abs(a.w-linearZ(texture2D(depthTex,uv).r)));
+              float weight=1.-smoothstep(.06,.25+.12*t,abs(a.w-linearZ(texture2D(depthTex,uv).r,uv)));
               color=mix(color,texture2D(viewTex,uv).rgb,fade*weight*(1.-.4*rough));
             }
             break;
@@ -560,9 +567,10 @@ export function poolMaterial(base) {
       float surface=layer.x/layer.a;
       vec3 d=(inverseLens*vec4(uv*2.-1.,1.,1.)).xyz;
       wp=cameraPosition+transpose(mat3(viewMatrix))*d*(surface/-d.z);
-      gl_FragDepth=(1.-.035/surface)/.9999;
+      vec4 fluidClip=lens*vec4(d*(surface/-d.z),1.);
+      gl_FragDepth=.5+.5*fluidClip.z/fluidClip.w;
       #else
-      float surface=linearZ(gl_FragCoord.z);
+      float surface=linearZ(gl_FragCoord.z,uv);
       #endif
       vec3 eye=normalize(cameraPosition-wp);
       vec2 p=wp.xz;
@@ -589,7 +597,7 @@ export function poolMaterial(base) {
       float thickness=layer.b;
       state.z=mix(state.z,layer.g,separate);
       #endif
-      float depth=linearZ(texture2D(depthTex,uv).r)-surface;
+      float depth=linearZ(texture2D(depthTex,uv).r,uv)-surface;
       vec2 glassUV=uv;
       if(depth>0.&&surface+depth<349.){
         vec3 bent=refract(-eye,N,1./seaIOR);
@@ -597,7 +605,7 @@ export function poolMaterial(base) {
         float segment=min(1.2,reach*length(eye.xz)/max(.08,length(bent.xz)));
         vec4 q=lens*viewMatrix*vec4(wp+bent*segment,1.);
         vec2 sampleUV=.5+.5*q.xy/max(.01,q.w);
-        float opaque=linearZ(texture2D(depthTex,sampleUV).r);
+        float opaque=linearZ(texture2D(depthTex,sampleUV).r,sampleUV);
         if(opaque>=surface){
           glassUV=sampleUV;
           // Never fold the off-screen ray back over the same submerged

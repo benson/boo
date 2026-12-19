@@ -3,14 +3,15 @@ export async function audit({ n, mode = 'rest' }) {
     shots = {}
   const { T } = window.probe
   Object.assign(p, { x: 0.27, s: -2.17, yaw: -0.115, pitch: -0.325, phase: 0 })
-  if (mode === 'movie') {
+  if (mode === 'movie' || mode === 'pads') {
     Object.assign(p, { s: 9, x: 2, y: 0.48, pitch: -0.32, yaw: -0.54, phase: 0 })
+    if (mode === 'pads') Object.assign(p, { x: 0, s: 4.25, y: 0.65, yaw: 0, pitch: -0.45 })
     const c = document.createElement('canvas'),
       ctx = c.getContext('2d')
     c.width = 1280
     c.height = 720
     for (let i = 0; i < 600; i++) {
-      waterStep()
+      waterStep(mode === 'pads')
       render()
       if (i % 5 === 0 || i % 5 === 2) {
         ctx.drawImage(renderer.domElement, 0, 0, c.width, c.height)
@@ -40,8 +41,15 @@ export async function audit({ n, mode = 'rest' }) {
     // per hull sample and could conceal a single pixel jumping up and down.
     const grid = window.check.field.heights.value.renderTarget
     const raw = new Uint16Array(grid.width * grid.height * 4)
-    let nativePeak = 0
+    const inspectSpeed = T.DataUtils.toHalfFloat(0.4)
+    let nativePeak = 0,
+      bursts = 0
     const rows = []
+    let firstEvent,
+      nativeAt,
+      spike = 0,
+      initialPeak = 0,
+      initialNative = 0
     let energy = 0,
       peak = 0,
       div = 0,
@@ -51,13 +59,53 @@ export async function audit({ n, mode = 'rest' }) {
     // Under a fixed submerged slab the sampled interface is its underside.
     // Measure free-surface excursions relative to the initial wetted geometry.
     let initial
-    for (let i = 1; i <= (mode === 'rest' ? 3600 : 180); i++) {
-      waterStep()
+    for (let i = 1; i <= (mode === 'rest' ? 3600 : n === 6 ? 780 : 180); i++) {
+      // The render path consumes the spray queue once per frame.
+      sea.bursts.length = 0
+      if (moving) window.check.advancePatrol(p, n, 1 / 60)
+      waterStep(true)
       window.probe.stepWater(p, n, moving)
       if (sea.zones?.busy) await sea.zones.pending
+      bursts = Math.max(bursts, sea.bursts.length)
+      if (!firstEvent && (sea.zones?.stats.submits || sea.bursts.length)) {
+        firstEvent = {
+          i,
+          peak,
+          at,
+          native: T.DataUtils.fromHalfFloat(nativePeak),
+          mpm: sea.zones?.origins?.map((o) => [o.x, o.s]),
+          events: sea.bursts.map(({ x, s, h, strength }) => [x, s, h, strength]).slice(0, 2),
+        }
+      }
       const current = window.check.field.heights.value.renderTarget
       renderer.readRenderTargetPixels(current, 0, 0, current.width, current.height, raw)
-      for (let k = 1; k < raw.length; k += 4) nativePeak = Math.max(nativePeak, raw[k] & 0x7fff)
+      for (let k = 1; k < raw.length; k += 4) {
+        const mag = raw[k] & 0x7fff
+        if (mag > nativePeak) {
+          nativePeak = mag
+          const ix = (k - 1) / 4
+          nativeAt = [
+            i,
+            sea.d.left + (((ix % grid.width) + 0.5) * (sea.d.right - sea.d.left)) / grid.width,
+            ((Math.floor(ix / grid.width) + 0.5) * sea.d.length) / grid.height,
+            T.DataUtils.fromHalfFloat(raw[k]),
+          ]
+        }
+        // Distinguish the long returning surge from a one-cell jet.
+        if (n === 6 && mag > inspectSpeed) {
+          const stride = 4 * grid.width
+          if (k > stride && k + stride < raw.length && k % stride > 4 && k % stride < stride - 4) {
+            const f = T.DataUtils.fromHalfFloat
+            spike = Math.max(
+              spike,
+              Math.abs(
+                f(raw[k]) -
+                  0.25 * (f(raw[k - 4]) + f(raw[k + 4]) + f(raw[k - stride]) + f(raw[k + stride])),
+              ),
+            )
+          }
+        }
+      }
       initial ??= h.slice()
       let sum = 0
       for (let k = 0; k < h.length; k++) {
@@ -78,6 +126,10 @@ export async function audit({ n, mode = 'rest' }) {
           div = Math.max(div, Math.abs((u[k] - u[k - 1]) / dx + (w[k] - w[k - nx]) / ds))
         height = Math.max(height, Math.abs(eta))
       }
+      if (i === 180) {
+        initialPeak = peak
+        initialNative = T.DataUtils.fromHalfFloat(nativePeak)
+      }
       energy = Math.max(energy, sum / h.length / 2)
       if (i % 60 === 0)
         rows.push(
@@ -95,6 +147,7 @@ export async function audit({ n, mode = 'rest' }) {
       !(
         exchanges === 0 &&
         dispatches === 0 &&
+        bursts === 0 &&
         native < 0.42 &&
         peak < 0.4 &&
         energy < 0.001 &&
@@ -104,16 +157,56 @@ export async function audit({ n, mode = 'rest' }) {
     )
       throw Error(
         'Unstable idle water ' +
-          JSON.stringify({ n, energy, peak, div, height, at, exchanges, dispatches, native }),
+          JSON.stringify({
+            n,
+            energy,
+            peak,
+            div,
+            height,
+            bursts,
+            at,
+            exchanges,
+            dispatches,
+            native,
+          }),
       )
     // The powered Wave Pool is an intentional breaker. A distant patrol
     // in the other rooms must not launch a patch or a spray plume.
-    if (moving && n !== 10 && !(exchanges === 0 && peak < 0.42 && native < 0.6))
+    if (moving && n === 10 && !(native < 1.25 && peak < 1))
+      throw Error('Unbounded wave machine speed ' + JSON.stringify({ peak, native }))
+    if (
+      moving &&
+      n !== 10 &&
+      !(
+        dispatches === 0 &&
+        exchanges === 0 &&
+        bursts === 0 &&
+        initialPeak < 0.42 &&
+        initialNative < 0.6 &&
+        (n !== 6 || (native < 1 && peak < 0.85 && spike < 0.3))
+      )
+    )
       throw Error(
         'Deep motion reached the surface as a jet ' +
-          JSON.stringify({ n, exchanges, peak, native }),
+          JSON.stringify({ nativeAt, firstEvent, initialPeak, initialNative, spike }) +
+          JSON.stringify({ n, exchanges, peak, native, bursts, at, energy, div, height }),
       )
-    return { shots, energy, peak, div, height, at, exchanges, dispatches, native, rows }
+    return {
+      shots,
+      bursts,
+      spike,
+      initialPeak,
+      initialNative,
+      energy,
+      peak,
+      div,
+      height,
+      at,
+      exchanges,
+      dispatches,
+      native,
+      rows,
+    }
   }
   const c = document.createElement('canvas'),
     ctx = c.getContext('2d', { willReadFrequently: true })

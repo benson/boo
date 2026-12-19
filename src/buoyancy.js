@@ -1,3 +1,4 @@
+import { thickness } from './boundaries.js'
 import { Basin, dt } from './waves.js'
 import { stepCable, rigCable, strike } from './cable.js'
 
@@ -97,17 +98,7 @@ function body(b, p, sea, tide) {
     dragX = 0,
     dragS = 0
 
-  const keel =
-    b.top -
-    ({
-      wash: 0.19,
-      beam: 0.47,
-      bench: 0.42,
-      partition: 1.26,
-      stage: 0.83,
-      marker: 0.345,
-      refuge: 0.355,
-    }[b.type] ?? 0.39)
+  const keel = b.top - thickness(b)
   // Four waterplane elements. Static displacement balances the bare hull.
   // Compression changes both lift and drag. Suspended trays only see
   // hydrodynamic forces when a crest actually wets the underside.
@@ -194,6 +185,7 @@ function body(b, p, sea, tide) {
   const contact = sea.sample(b.x, b.s) + tide(p.time, b.s) - draft - r.dz + b.drop
   const downward = (b.drop - (r.drop ?? 0)) / dt - r.vz
   r.drop = b.drop
+  if (b.type === 'pad') return // Coupled by the swept pontoons, no central impact.
   if (!sea.stream && contact > 0 && r.contact <= 0 && downward > 0.12)
     sea.impact(b.x, b.s, downward)
   else if (!sea.stream && contact > 0 && abs(downward) > 0.06)
@@ -226,12 +218,6 @@ export function solve(p, blocks, n, length, tide) {
   // The fountain jets enter the surface grid directly, outside the
   // limited transient impact queue.
   if (p.ride && p.s < 43) sea.impulse(0, p.s, 0.78, -0.24)
-  if (!sea.stream && n === 6)
-    for (const b of blocks)
-      if (b.type === 'pad' && b.rig.lastX != null) {
-        const speed = hypot(b.x - b.rig.lastX, b.s - b.rig.lastS) / dt
-        sea.impulse(b.x, b.s, 0.66, -min(3, speed) * 0.019)
-      }
   // Keep the wave pool's timed breaker as the route hazard. Feed the
   // edge wash back into the free field as it overtops each low tray.
   if (!sea.stream && n === 10)
@@ -244,10 +230,6 @@ export function solve(p, blocks, n, length, tide) {
   contacts(sea)
   for (const b of sea.cables) stepCable(b, p, sea)
   for (const b of sea.bodies) {
-    if (b.type === 'pad') {
-      b.rig.lastX = b.x
-      b.rig.lastS = b.s
-    }
     body(b, p, sea, tide)
   }
   if (!sea.stream) breaks(sea, p, tide)
@@ -264,8 +246,8 @@ export function land(p, b, v) {
     r.vx += 0.049 * p.vx * energy
     r.vs += 0.049 * p.vs * energy
   }
-  if (b.top < 1.5 && (!sea.stream || (b.rig && !b.rig.hung))) {
+  if (b.type !== 'pad' && b.top < 1.5 && (!sea.stream || (b.rig && !b.rig.hung))) {
     const s = b.s - bound(b.l * 0.5, 1.2)
-    sea.impact(p.x, s, energy * (b.floating || b.type === 'pad' ? 2.6 : 0.88))
+    sea.impact(p.x, s, energy * (b.floating ? 2.6 : 0.88))
   }
 }

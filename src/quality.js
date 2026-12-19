@@ -8,7 +8,7 @@ export const tiers = {
     shadows: 44,
     ocean: 0.75,
     reflection: 0.72,
-    mirrors: true,
+    mirrors: 2,
     puddles: true,
   },
   balanced: {
@@ -18,7 +18,7 @@ export const tiers = {
     shadows: 30,
     ocean: 0.64,
     reflection: 0.5,
-    mirrors: false,
+    mirrors: 2,
     puddles: false,
   },
   low: {
@@ -28,7 +28,7 @@ export const tiers = {
     shadows: 18,
     ocean: 0.52,
     reflection: 0.32,
-    mirrors: false,
+    mirrors: 1,
     puddles: false,
   },
 }

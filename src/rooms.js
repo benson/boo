@@ -10,7 +10,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { prepareBath, activateBath, uniforms } from './turnstiles.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { camera, scene } from './view.js'
-import { encounters, showPeeker } from './peekers.js'
+import { encounters } from './peekers.js'
 import { platform, clamp, pumpClock, machinery } from './game.js'
 import { mountPanels } from './panels.js'
 import { fitLandings } from './landings.js'
@@ -288,7 +288,6 @@ export function pose(room, p) {
     camera.rotation.z += 0.009 * motion
   }
   camera.updateMatrixWorld()
-  if (room.figures && !p.title) showPeeker(room, camera, p)
   for (const wheel of hall.userData.wheels) wheel.rotation.z = pumpClock(p.time) * 0.72
   hall.updateMatrixWorld()
 }

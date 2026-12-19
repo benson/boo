@@ -180,21 +180,54 @@ export const specials = {
 // knuckles and the inside of the hood show through the silhouette.
 const silhouette = new T.MeshBasicMaterial({ colorWrite: false, transparent: true })
 
+// A recessed brow under the bathing cap. Leave the socket in shadow,
+// with just the wet supraorbital ridge and bridge catching the lamps.
+function brow() {
+  const g = new T.SphereGeometry(1, 48, 36)
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i)
+    const ridge = Math.exp(-((y - 0.06 + 0.17 * x * x) ** 2) / 0.032)
+    const bridge = Math.exp(-((x / 0.185) ** 2) - (y + 0.39) ** 2 / 0.27)
+    const temple = Math.exp(-((Math.abs(x) - 0.4) ** 2) / 0.1 - (y + 0.24) ** 2 / 0.06)
+    p.setXYZ(
+      i,
+      0.084 * x,
+      0.18 + 0.113 * y,
+      0.024 + z * (0.078 + 0.013 * ridge + 0.026 * bridge - 0.017 * temple),
+    )
+  }
+  g.computeVertexNormals()
+  const skin = new T.Mesh(g, new T.MeshStandardMaterial())
+  skin.material.name = 'brow'
+  return skin
+}
 export function figures(kit) {
   const parts = {}
   for (const name of ['Grip', 'Bather', 'Shins']) {
     const model = kit.getObjectByName(name).clone()
+    if (name === 'Bather') model.add(brow())
     model.visible = false
-    if (name === 'Grip') model.scale.setScalar(1.23)
+    if (name === 'Grip') model.scale.setScalar(1.4)
     const surfaces = []
     model.traverse((o) => {
       if (!o.isMesh) return
       const dark = o.material.name === 'hollow'
-      const color = dark ? 0x142a30 : o.material.name === 'seam' ? 0x799795 : 0xc1d3cd
-      o.material = new T.MeshLambertMaterial({
+      const color = dark
+        ? 0x142a30
+        : o.material.name === 'brow'
+          ? 0xa6b0a3
+          : o.material.name === 'seam'
+            ? 0x799795
+            : 0xdeebe3
+      o.material = new T.MeshPhysicalMaterial({
         color,
-        emissive: color,
-        emissiveIntensity: dark ? 0.08 : 0.14,
+        roughness: dark ? 0.7 : 0.32,
+        clearcoat: dark ? 0 : 0.74,
+        clearcoatRoughness: 0.19,
+        envMapIntensity: dark ? 0.22 : 1.18,
         transparent: true,
         depthWrite: false,
       })

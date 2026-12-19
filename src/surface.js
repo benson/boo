@@ -87,10 +87,11 @@ const float dt=${fluidStep},g=9.81,D=${(speed * speed) / 9.81};
 vec4 wall(ivec2 c){
  if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,textureSize(mask,0))))return vec4(1.,0.,0.,0.);
  vec4 m=texelFetch(mask,c,0);
+ if(m.g==1.)return vec4(-m.r,0.,0.,(dot(round(m.ba*255.),vec2(256.,1.))-32768.)/8192.);
  return m.r==0.?vec4(0.):vec4(m.r,(round(255.*m.gba)-128.)/vec3(40.,40.,64.));
 }
 float face(float old,float diff,float spacing,vec2 a,vec2 b){
- float stopped=max(a.x,b.x);
+ float stopped=max(0.,max(a.x,b.x));
  float boundary=a.x>b.x?a.y:b.y;
  float free=old*exp(-.78*dt)-g*dt*diff/spacing;
  return mix(clamp(free,-3.6,3.6),boundary,stopped);
@@ -140,7 +141,7 @@ void main(){
  vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
  vec4 h4=vec4(texture2D(state,st+dx).r,texture2D(state,st-dx).r,
               texture2D(state,st+dy).r,texture2D(state,st-dy).r);
- vec4 solid=vec4(r.x,l.x,t.x,b.x);
+ vec4 solid=abs(vec4(r.x,l.x,t.x,b.x));
  if(m.x>.999){
    // Extend the free surface one cell inside solids for mesh interpolation
    // and wall wetting. No flux crosses these ghost cells.
@@ -160,8 +161,8 @@ void main(){
    intake=force.z;
    // Use exactly the same acceleration on either side of a shared
    // face. Impermeable faces receive no pump or air momentum.
-   pos+=dt*force.xy*(1.-max(m.xx,vec2(r.x,t.x)));
-   neg+=dt*vec2(texture2D(services,st-dx).x,texture2D(services,st-dy).y)*(1.-max(m.xx,vec2(l.x,b.x)));
+   pos+=dt*force.xy*(1.-max(abs(m.xx),abs(vec2(r.x,t.x))));
+   neg+=dt*vec2(texture2D(services,st-dx).x,texture2D(services,st-dy).y)*(1.-max(abs(m.xx),abs(vec2(l.x,b.x))));
  }
  // Optional local-domain coupling. Use one shared impulse per face
  // on both sides, including the reconstructed negative faces.
@@ -180,7 +181,11 @@ void main(){
    neg+=(vec2(west.g,north.b)+(q.a-vec2(west.a,north.a))*projection)*(1.-step(.999,vec2(l.x,b.x)));
  }
  vec2 speed=.5*(pos+neg);
- float div=dot(pos-neg,1./stepSize);
+ // In the occupied fraction, the normal flux is prescribed by the
+ // moving hull sweep below. Only the open depth transports free water.
+ vec2 openP=1.+min(vec2(0.),.5*(min(m.x,0.)+min(vec2(0.),vec2(r.x,t.x))));
+ vec2 openN=1.+min(vec2(0.),.5*(min(m.x,0.)+min(vec2(0.),vec2(l.x,b.x))));
+ float div=dot(openP*pos-openN*neg,1./stepSize);
  float impulse=last.x*exp(-dt*6.);
  if(fountains)impulse+=jets(p,prev.x);
  if(first)for(int i=0;i<count;i++){
@@ -190,7 +195,7 @@ void main(){
  }
  float swept=displaced(volume[0],p)-displaced(volume[1],p);
  float bed=moving?texelFetch(sweptBed,c,0).r:0.;
- float v=-D*div+impulse+m.x*m.w+bed+intake;
+ float v=-D*div+impulse+(m.x<=0.?m.w:m.x*m.w)+bed+intake;
  if(waveRoom){
    float t=clock-(first?dt:0.);
    v+=(paddle(p,t)-paddle(p,t-dt))/dt;
@@ -203,7 +208,7 @@ void main(){
  flow=vec4(pos*loss,(texture2D(transport,upstream).zw+dt*speed)*exp(-dt*.65));
  // Dynamic contact angle relaxation, limited by water's capillary
  // length sqrt(sigma/rho/g). No deformation in a still, level bath.
- float contact=max(max(r.x,l.x),max(t.x,b.x));
+ float contact=max(max(solid.x,solid.y),max(solid.z,solid.w));
  float head=contact*max(0.,v+.25*length(speed));
  float climb=mix(last.y,.00271*min(1.,head*3.),1.-exp(-dt*22.));
  // Short gravity-capillary mode driven by vertical acceleration. Advect
@@ -350,7 +355,12 @@ void main(){
      vec2 normal=vec2(texture2D(mask,uv-vec2(d.x,0.)).r-texture2D(mask,uv+vec2(d.x,0.)).r,
                     texture2D(mask,uv-vec2(0.,d.y)).r-texture2D(mask,uv+vec2(0.,d.y)).r);
      normal+=step(uv,d)-step(1.-uv,d);
-     if(length(normal)>.18||q.z>.26){
+     // A rising tide by itself does not launch a sheet. Require
+     // aeration, or incoming flux striking the wet face of a barrier.
+     vec2 dir=normal/max(.001,length(normal));
+     vec2 approach=texture2D(transport,uv+dir*d).xy;
+     float into=-dot(approach,dir);
+     if((length(normal)>.18 && into>.42 && q.y*into>.34)||q.z>.26){
        peak=q.y;angle=length(normal)>.18?atan(normal.y,normal.x):5.;
      }
    }

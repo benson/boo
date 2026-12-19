@@ -117,6 +117,7 @@ export function drawFluid(renderer, camera, hdr, sea, water) {
       blendDstAlpha: T.OneFactor,
     })
   }
+  material.uniforms.inverseLens.value=camera.projectionMatrixInverse
   if (previous !== m) {
     previous = m
     version = -1

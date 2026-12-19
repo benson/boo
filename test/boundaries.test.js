@@ -67,3 +67,65 @@ test('isolated pulse loses mechanical energy after forcing stops', () => {
   for (let i = 0; i < 360; i++) sea.step()
   assert.ok(active > 0 && energy() < active * 0.01)
 })
+
+for (const [tier, quality] of Object.entries(tiers))
+  test(
+    tier +
+      ' – travelling twin hull sweeps equal bow and stern volumes and heave displaces its draft',
+    () => {
+      const pad = platform({ type: 'pad', w: 1.56, l: 1.07, top: 0.44 }, 0, 8, 6)
+      const sea = basinFor({}, 6, 20, [pad])
+      const g = grid(sea.d, quality.grid),
+        r = section(sea, g)
+      const inspect = () => {
+        r.update()
+        let up = 0,
+          down = 0,
+          count = 0,
+          peak = 0
+        for (let k = 0; k < r.data.length; k += 4)
+          if (r.data[k + 1] === 255) {
+            const v = ((r.data[k + 2] << 8) + r.data[k + 3] - 32768) / 8192
+            peak = Math.max(peak, Math.abs(v))
+            if (v > 0) {
+              up += v
+              count++
+            } else down -= v
+          }
+        return { up, down, peak, count, volume: ((up - down) * g.dx * g.ds) / 60 }
+      }
+      assert.equal(inspect().peak, 0)
+      pad.s += 2.2 / 60
+      const moving = inspect()
+      assert.ok(moving.up > 1 && moving.down > 1 && moving.count > 80 && moving.peak < 0.32)
+      assert.ok(Math.abs(moving.volume) < 1e-5)
+      assert.ok(Math.abs(pad.motion.vs - 2.2) < 1e-8)
+      pad.y -= 0.008
+      assert.ok(Math.abs(inspect().volume - 2 * 0.406 * 1.086 * 0.008) < 1e-5)
+      pad.roll = 0.012
+      const rocking = inspect()
+      assert.ok(rocking.up > 0 && rocking.down > 0 && Math.abs(rocking.volume) < 1e-5)
+      assert.equal(inspect().peak, 0)
+    },
+  )
+
+test('airborne boards stay dry and a grille releases water only during partial immersion', () => {
+  const b = platform({ type: 'board', w: 0.68, l: 3.3, top: 1.4 }, 0, 8, 12)
+  const grate = platform({ type: 'grille', w: 1.72, l: 1.98, top: 0.53 }, 0, 13, 5)
+  const sea = basinFor({}, 5, 20, [b, grate])
+  const r = section(sea, grid(sea.d, 192))
+  r.update()
+  b.roll = 0.095
+  b.tilt = 0.061
+  r.update()
+  assert.ok(!r.data.some(Boolean))
+  grate.y = 0.12
+  r.update()
+  assert.ok(r.data.some(Boolean))
+  grate.y = -0.15
+  r.update()
+  grate.y = -0.18
+  r.update()
+  for (let k = 0; k < r.data.length; k += 4)
+    if (r.data[k + 1] === 255) assert.equal(256 * r.data[k + 2] + r.data[k + 3], 32768)
+})

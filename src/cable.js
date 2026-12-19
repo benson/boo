@@ -18,15 +18,44 @@ export function displaced(level) {
 let rest = 0
 for (let i = 0; i < 30; i++) rest += (displaced(-rest) - dry) * 0.024
 
+// Pre-tension before the first wet step. Starting every float at its
+// isolated equilibrium snaps both ends up to the raised fairleads.
+const profiles = new Map()
+function unloaded(count) {
+  if (!profiles.has(count)) {
+    const y = new Float64Array(count).fill(rest)
+    // Relax the static cable balance in still water. Same axial tension,
+    // end half-links and Archimedes force as the time integration.
+    for (let k = 0; k < 350; k++) {
+      let extra = 0
+      for (let i = 0; i <= count; i++) {
+        const l = i && i < count ? pitch : pitch / 2
+        extra += Math.hypot(l, (y[i] ?? 0.17) - (y[i - 1] ?? 0.17)) - l
+      }
+      const tension = 650 + (16000 * extra) / (count * pitch)
+      for (let i = 0; i < count; i++) {
+        const slope = (j) => {
+          const h = (y[j] ?? 0.17) - y[i]
+          return h / Math.hypot(h, y[j] === undefined ? pitch / 2 : pitch)
+        }
+        const force = tension * (slope(i + 1) + slope(i - 1)) + g * (displaced(-y[i]) - dry)
+        y[i] += force / ((4 * tension) / pitch + 350)
+      }
+    }
+    profiles.set(count, y)
+  }
+  return profiles.get(count)
+}
 export function rigCable(b) {
   const count = Math.round(b.l / pitch)
+  const initial = unloaded(count)
   b.floats = Array.from({ length: count }, (_, i) => ({
     x: b.x0,
     s: b.s0 + (i + 0.5 - count / 2) * pitch,
-    y: rest,
+    y: initial[i],
     vx: 0,
     vy: 0,
-    wet: dry,
+    wet: displaced(-initial[i]),
     tilt: 0,
     yaw: 0,
   }))

@@ -39,7 +39,7 @@ A second source of point impacts turned up under the fountains in 1-3. The old s
 | Individual bright rims | Air fraction sets coverage and typical radius. Irregular sub-cell rims follow the flow and average out in the distance. No entrained air means no foam. | Approximated. Resolving millimetre gas bubbles individually would exceed the particle budget. |
 | Sinking specks | World positions integrate current and small random steps, stronger in moving water. Depth attenuates drift and light. Removed the extra animation applied only while drawing. | Approximated. The little eddies are below grid scale. |
 | Murk, beams, caustics, the eye and the surrounding hide | Fixture light bends and concentrates according to surface slope and curvature. The same seawater coefficients absorb and scatter light along the wet part of each ray. | Approximated. Three colour samples, a lighting volume and single scattering stand in for full light transport. |
-| Reflections, refraction and mirrors | Surface slopes steer rays through the room image, a reflected camera and a room capture. Wall mirrors use the same heights and lights with a simpler view. | Approximated. A screen has no data behind the camera and mirrors cannot recurse indefinitely. |
+| Reflections, refraction and mirrors | Surface slopes steer rays through the room image, a reflected camera and a room capture. A wall mirror renders the room, lights, ocean and surface again from the reflected eye. The glass reflects more light at grazing angles. | Approximated. Recursive reflections use the room capture and secondary wet-floor reflections are limited to keep frame time bounded. |
 | Solid-colour mirror water, bright ribs on glass, coloured crest highlights and a halo at the ending | Removed colour overrides, drawn rails, added glints, the extra water-only distance tint and the fixed glow on the hide. The ending uses the simulated slopes, reflected scene and an overcast sky. | Fake, removed. The distant horizon beyond the simulated patch remains an optical approximation. |
 | Diving and losing sight of the room | The lens compares its position with the local surface and traces to the nearer solid or animal. The death transition blurs that view and fades to restart. | Approximated. A short lens transition covers near-plane clipping. The fade is presentation. |
 | A head just above the waves | Waterline peekers now sample their local height in every room. Removed the separate predicted wave used to position them. | Fake, converted. The character still chooses when to hide. |
@@ -52,7 +52,17 @@ A second source of point impacts turned up under the fountains in 1-3. The old s
 - `mpm.js` selects local regions. `particles.wgsl` advances the 3D fluid. `coupling.js` accounts for transfers. `particle-view.js`, `spray.js` and `foam.js` draw the results.
 - `turnstiles.js`, `view.js`, `panels.js`, `sediment.js`, `lighting.js`, `optics.js`, `hide.js` and `ocean.js` cover light transport, motes, glass, immersion and the final doorway. `peekers.js` reads the local level.
 
-## Reading the measurements
+## Moving platforms and water in mirrors
+
+Pump Hall used to force the water under an entire pad toward the motor speed on every solver step. That acted like a pump at the edge of the mask. The two hulls now move water at the bow and leave room at the stern. The solver compares the submerged volume before and after each move at the same local water level. It spreads that change across the hull footprint, including heave and tilt. Water can pass below the keel. Moving ladder rails, hanging trays and tipping surfaces use the same calculation. The footprints are simplified cross sections because the grid cannot resolve the hardware. A steep but unbroken wake alone cannot launch spray.
+
+On High in 2-2, the first three seconds of patrol peaked at **0.391 m/s** in a single cell and **0.281 m/s** at the hull sampling scale. The test continues to 13 seconds so the animal passes under the platforms and the surge comes back. The peaks reached **0.806 and 0.723 m/s** with no spray bursts or 3D transfers. The fastest cells must also stay within 0.30 m/s of their four neighbours' average. The separate 60-second Low idle run keeps platform drives running. Its peak in 2-2 was **0.277 m/s** at cell scale.
+
+Wall mirrors clip the reflected view at the glass and draw only the visible rectangle, with one reflected pixel per rendered pixel and the main view's multisampling. Coplanar panes share a camera. High and Balanced render up to two planes, Low one. Other planes, mirrors seen in mirrors and views with live reflection disabled use the room capture. The mirrored ocean reads the same simulation tick without advancing it.
+
+## Historical measurements from the first water audit
+
+These figures predate the platform fix. The old harness stepped the water without advancing the pad motors.
 
 The patrol comparison runs three seconds with the camera stationary, the animal moving and the plant operating. The 3-2 wave machine is powered here. Peak speed is the largest absolute vertical speed in the same averaged samples used by the hulls. Parcel exchanges count transfers **in both directions**, not unique particles. They help identify where a surface spike also caused 3D activity.
 
@@ -86,13 +96,21 @@ $env:AUDIT = '1'
 $env:QUALITY = 'low'
 $env:STUDY_MODE = 'rest'
 node tools/playthrough.mjs
+$env:QUALITY = 'high'
 $env:STUDY_MODE = 'moving'
 node tools/playthrough.mjs
-$env:QUALITY = 'high'
+$env:STUDY_MODE = 'pads'
+node tools/playthrough.mjs 6
 $env:STUDY_MODE = 'stripe'
 node tools/playthrough.mjs
 $env:STUDY_MODE = 'movie'
 node tools/playthrough.mjs
+$env:AUDIT = '0'
+$env:PEEKS = '1'
+$env:STUDY_MODE = 'mirror'
+node tools/playthrough.mjs 7 8
+$env:STUDY_MODE = 'sites'
+node tools/playthrough.mjs 1 2 3 4 5 6 7 8 9 10 11 12
 ```
 
 The stripe check moves the camera over 100 frames. It projects 21 patches back to the threshold each frame and compares their mean green channel with the tiles 24 cm to either side. It fails below 60% of the neighbours or above a six-count jump on an eight-bit scale. On the original mesh the lowest ratio was 12.7% and the biggest jump was 56.7 counts. The repaired mesh measured 79.9% and 0.45 counts.

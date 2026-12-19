@@ -210,7 +210,6 @@ export function machinery(b, p, dt) {
   } else if (b.type === 'grille') {
     if (on || b.age) b.age += dt
     b.drop = clamp((b.age - 0.88) * 2.2, 0, 1.34)
-    if (b.y > 0.16 && b.top - b.drop <= 0.16) p.sea?.impact(b.x, b.s, 4)
     b.y = b.top - b.drop
   } else if (b.type === 'bank') {
     b.roll += ((on ? clamp((b.x - p.x) * 0.53, -0.36, 0.36) : 0) - b.roll) * (1 - Math.exp(-5 * dt))
