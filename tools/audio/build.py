@@ -195,7 +195,7 @@ save('slide', norm(seamless(norm(rush[:n], rms=-20) + 0.5 * norm(pipe[:n], rms=-
 # Distant PA: a store chime, and a stretch of airport announcement that the
 # game band-limits and buries in reverb so it is never intelligible.
 bank('chime', [trim(filt(load('fs238428'), 'high', 200), 55, 0.5)], peak=-3)
-bank('pa', [trim(filt(load('fs159719', 12, 9), 'band', [250, 3500]), 60, 0.6), trim(filt(load('fs159719', 60, 9), 'band', [250, 3500]), 60, 0.6)], peak=-3)
+bank('pa', [trim(filt(load('fs159719', 12, 9), 'band', [250, 3500]), 60, 0.6), trim(filt(load('fs159719', 60, 9), 'band', [250, 3500]), 60, 0.6), trim(filt(load('fs588487', 2, 9.5), 'band', [250, 3500]), 60, 0.6)], peak=-3)
 
 # Zone 2 machinery ------------------------------------------------------
 # Ballast ticks and a second, rougher fixture hum for the plant's tube lights.
