@@ -356,13 +356,9 @@ function simulate(input) {
 function advance(dt) {
   if (p.death) {
     p.death += dt
-    if (!p.sea.plunge) {
-      p.sea.impact(p.x, p.s, 6)
-      p.sea.plunge = true
-    }
     while (p.time + p.death >= p.sea.time + 1 / 60)
       solve(p, room.blocks, room.n, room.length, room.n === 10 ? crest : () => 0)
-    if (p.death >= 1.04) {
+    if (p.death >= (p.grab?.end ?? 10)) {
       const key = tallyKey(room.n)
       localStorage.setItem(key, String(Number(localStorage.getItem(key)) + 1))
       // Towels are persistent saves. A fall retries this room in the same session.

@@ -1,3 +1,4 @@
+import { advanceGrab } from './grab.js'
 import { thickness } from './boundaries.js'
 import { Basin, dt } from './waves.js'
 import { stepCable, rigCable, strike } from './cable.js'
@@ -128,6 +129,17 @@ function body(b, p, sea, tide) {
     }
   const dx = bound(p.x - b.x, w),
     ds = bound(p.s - b.s, l)
+  const grip = p.grab
+  const load = grip?.support === b ? grip.load : 0
+  if (load) {
+    // About 600 litres of exposed tissue bearing on the near lip.
+    const normal = load * 600 * 9.81
+    force -= normal
+    roll -= normal * grip.dx * w
+    pitch += normal * grip.ds * l
+    dragX += (grip.dx * normal * 0.13) / mass
+    dragS += (grip.ds * normal * 0.13) / mass
+  }
   const g = 9.81 * payload
   force -= g
   roll -= dx * g
@@ -155,11 +167,12 @@ function body(b, p, sea, tide) {
     r.vs *= 0.36
   }
   r.dz += r.vz * dt
-  if (abs(r.dz) > r.heave * 0.56) {
-    r.dz = bound(r.dz, r.heave * 0.56)
+  const allowance = r.heave + (p.death ? 0.34 * load : 0)
+  if (abs(r.dz) > allowance * 0.56) {
+    r.dz = bound(r.dz, allowance * 0.56)
     r.vz *= 0.25
   }
-  const limit = r.heave * 0.22
+  const limit = allowance * 0.22
   b.roll = bound(b.roll + r.spin * dt, Math.atan(limit / (b.w * 0.5 + 0.3)))
   b.tilt = bound(b.tilt + r.pitch * dt, Math.atan(limit / (b.l * 0.5 + 0.3)))
   r.spin = bound(r.spin, 1.2)
@@ -213,6 +226,7 @@ const flat = () => 0
 export function solve(p, blocks, n, length, tide) {
   const sea = basinFor(p, n, length, blocks)
   if (p.time + p.death < sea.time + dt - 1e-6) return
+  advanceGrab(p, sea, blocks)
   sea.displace(p)
   if (sea.stream) tide = flat
   // The fountain jets enter the surface grid directly, outside the

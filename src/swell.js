@@ -79,6 +79,7 @@ const u = {
   walls: {},
   rates: {},
   history: {},
+  runoff: { value: new T.Vector3() },
 }
 const shared = `
 uniform sampler2D shape,now,then,old,flux,rates,history;
@@ -192,6 +193,7 @@ void main(){
  gl_FragColor=vec4(e.x,s.x,e.y,s.y);
 }`)
 const balance = program(`
+uniform vec3 runoff;
 // Local Lax-Friedrichs flux for steep fronts. Apply only to the
 // continuity update, never accumulate this as momentum. Reconstruct
 // both sides over the higher bed so a dry cell cannot donate water.
@@ -219,6 +221,13 @@ void main(){
  float capacity=cap.x<1.8?.68:1.;
  float h=a.x+(source-dt*(div.x+(deck?0.:div.y)))/capacity;
  float water=deck?max(0.,a.y-dt*div.y):0.;
+ // Deposit the collected runoff over its footprint and remove the
+ // same volume from the column that supplied the film.
+ if(runoff.z>0.){
+   vec2 d=gl_FragCoord.xy*dx-runoff.xy;
+   float dw=runoff.z*dt*exp(-dot(d,d)/.18)/.565487;
+   if(deck){water+=dw;h-=dw/capacity;}
+ }
  // Outgoing-wave sponge is entirely outside the playable footprint.
  h*=exp(-dt*7.*pow(1.-smoothstep(0.,17.,edge),2.));
  // Resolve the stagnation pressure of vertical squeeze flow. The
@@ -294,6 +303,15 @@ export function advanceSwell(renderer, sea, tier) {
   u.now.value = top[1].texture
   u.then.value = top[0].texture
   u.span.value = sea.frames.length / 60
+  const pool = sea.spill
+  if (pool?.v)
+    u.runoff.value.set(
+      pool.x / pool.v - left + pad,
+      pool.s / pool.v + pad,
+      (pool.v * 0.001) / u.span.value,
+    )
+  else u.runoff.value.z = 0
+  sea.spill = null
   u.pressure.value = sea.pressure ?? 1
   u.walls.value = sea.confined ?? true
   u.history.value = memory[0].texture
