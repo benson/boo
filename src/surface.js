@@ -53,6 +53,8 @@ const u = {
   linked: { value: false },
   moving: { value: false },
   sweptBed: film,
+  armActive: { value: false },
+  armColumns: { value: new Float32Array(128) },
   volume: { value: Array.from({ length: 2 }, () => new T.Vector4()) },
 }
 const quad = pass(
@@ -80,6 +82,8 @@ vec4 packet(ivec2 c){
 uniform bool linked,activePlant;
 uniform sampler2D services;
 uniform float clock;
+uniform bool armActive;
+uniform vec4 armColumns[32];
 uniform vec4 sources[${maxSources}],volume[2];
 layout(location=1) out vec4 flow;
 layout(location=2) out vec4 aux;
@@ -194,6 +198,9 @@ void main(){
    if(a<8.)impulse+=q.w*(1.-a)*exp(-a);
  }
  float swept=displaced(volume[0],p)-displaced(volume[1],p);
+ if(armActive && distance(p,armColumns[0].xy)<12.){
+    for(int i=0;i<16;i++)swept+=displaced(armColumns[i],p)-displaced(armColumns[i+16],p);
+ }
  float bed=moving?texelFetch(sweptBed,c,0).r:0.;
  float v=-D*div+impulse+(m.x<=0.?m.w:m.x*m.w)+bed+intake;
  if(waveRoom){
@@ -446,6 +453,8 @@ export function surface(renderer, sea, tier, p) {
     raster.update(sea.frames.length)
     u.mask.value.needsUpdate = true
     for (const frame of sea.frames) {
+      u.armActive.value = !!frame.arm
+      if (frame.arm) u.armColumns.value = frame.arm
       u.clock.value = frame.time
       u.count.value = frame.inputs.length / 4
       u.sources.value.set(frame.inputs)

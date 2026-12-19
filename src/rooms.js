@@ -359,11 +359,7 @@ export function pose(room, p) {
   showDrops(room, p.sea)
   room.trim()
   room.rails()
-  camera.position.set(
-    p.x,
-    T.MathUtils.lerp(p.y + 1.65, -1.35, clamp((p.death - 0.16) * 2.3, 0, 1)),
-    -p.s,
-  )
+  camera.position.set(p.x, p.y + 1.65, -p.s)
   camera.rotation.set(p.pitch, p.yaw, (-p.sway * Math.PI) / 15, 'YXZ')
   if (p.swimming) camera.rotateX(0.022 * Math.sin(2 * Math.PI * p.stroke))
   if (p.sea && p.stare > 5.1) {

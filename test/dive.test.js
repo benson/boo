@@ -97,3 +97,14 @@ test('diving into the real hide ends a swim', () => {
   run(p, 0.6, 'KeyC')
   assert.ok(p.death)
 })
+
+
+test('vertical legs contact the hide before a horizontal diver at the same eye height', () => {
+  for (const diving of [false, true]) {
+    const p = submerged()
+    p.diving = diving
+    p.sea.bed.fill(-3.4)
+    run(p, dt)
+    assert.equal(!!p.death, !diving)
+  }
+})

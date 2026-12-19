@@ -69,6 +69,7 @@ export class Basin {
           4 * k,
         )
       }
+    this.arm = new Float32Array(32 * 4)
     this.volumes = new Float32Array(8)
     this.time = 0
     this.count = 0
@@ -96,6 +97,25 @@ export class Basin {
   displace(p) {
     // A replay or spectator camera can be metres from the actual hull.
     this.swimmer = p.swimming ? p : null
+    this.arm.copyWithin(64, 0, 64)
+    this.arm.fill(0, 0, 64)
+    const nodes = p.grab?.joints
+    // Project the signed change of each immersed frustum into the
+    // surface mode. Normalized horizontal kernel preserves its integral.
+    if (nodes)
+      for (let i = 0; i < 16; i++) {
+        const a = nodes[i * 4],
+          b = nodes[min(nodes.length - 1, i * 4 + 4)]
+        const x = (a.x + b.x) * 0.5,
+          s = (a.s + b.s) * 0.5
+        const r = (a.r + b.r) * 0.5,
+          depth = this.sample(x, s) - (a.y + b.y) * 0.5
+        const length = hypot(b.x - a.x, b.y - a.y, b.s - a.s)
+        const wet = min(1, max(0, 0.5 + depth / (2 * r + abs(b.y - a.y))))
+        const width2 = 0.22 + r * r + 0.35 * max(0, depth) ** 2
+        const column = (r * r * length * wet * exp(-max(0, depth) / 1.45)) / width2
+        this.arm.set([x, s, 1 / width2, column], 4 * i)
+      }
     const volume = this.volumes
     volume.copyWithin(4, 0, 4)
     const immersed =
@@ -149,6 +169,7 @@ export class Basin {
         impacts: this.impacts.splice(0),
         inputs: this.inputs.slice(0, 4 * this.count),
         volumes: this.volumes.slice(),
+        arm: this.arm[2] || this.arm[66] ? this.arm.slice() : null,
         time: this.time,
       })
       this.count = 0

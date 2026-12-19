@@ -57,15 +57,15 @@ export function entrain(renderer, camera, p, immersion, size) {
   wetLens.value = false
   if (owner !== p) {
     owner = p
-    last = p.time
+    last = p.time + p.death
     seed = 121
     prior = 2
     gas = []
     drops = []
     next = 0
   }
-  const dt = Math.min(0.08, Math.max(0, p.time - last))
-  last = p.time
+  const dt = Math.min(0.08, Math.max(0, p.time + p.death - last))
+  last = p.time + p.death
   if (!p.sea || (!p.swimming && !p.escape && !gas.length && !drops.length)) return
   const sea = p.sea
   if (p.swimming && dt) {
@@ -86,9 +86,9 @@ export function entrain(renderer, camera, p, immersion, size) {
         r: 0.00065 + random() ** 4 * 0.01,
       })
     }
-    if (immersion < -0.15 && p.time >= next) {
-      const panic = 1 - p.air
-      next = p.time + 1.9 - 1.52 * panic
+    if (immersion < -0.15 && p.time + p.death >= next) {
+      const panic = p.death ? 1 : 1 - p.air
+      next = p.time + p.death + 1.9 - 1.52 * panic
       for (let i = 0; i < 12 + panic * 25; i++) {
         const d = 0.12 + 0.22 * random()
         gas.push({

@@ -31,6 +31,8 @@ export function puddles(renderer, scene, camera, size, enabled) {
 export const uniforms = {
   ...field,
   ...lighting,
+  grasping: { value: false },
+  claw: { value: Array.from({ length: 16 }, () => new T.Vector4()) },
   shift: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
   lean: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
   plant: { value: false },
@@ -168,6 +170,8 @@ function glaze(material, lightMap, corners) {
         )
     shader.fragmentShader =
       `varying vec3 bathPoint;
+      uniform bool grasping;
+      uniform vec4 claw[16],eyeshine[8];
       #ifdef CORNER_BAKE
         varying vec3 bounce;
       #endif
@@ -272,6 +276,27 @@ function glaze(material, lightMap, corners) {
           #endif
           outgoingLight=mix(vec3(.14,.16,.16),plaster,.34)*bank(-bathPoint.z);
         }
+      }
+      if(grasping && distance(bathPoint.xz,claw[6].xz)<9.){
+        // Finite penumbra, cast onto the real deformed tiles by the
+        // centre of each of the two nearest active fixture rectangles.
+        float sum=.01,shade=0.;
+        for(int k=0;k<2;k++){
+          vec3 ray=eyeshine[k].xyz-bathPoint;
+          float l2=max(.001,dot(ray,ray));
+          float watt=eyeshine[k].w/l2;
+          float occlusion=0.;
+          for(int i=0;i<16;i++){
+            vec3 v=claw[i].xyz-bathPoint;
+            float t=dot(ray,v)/l2;
+            if(t<=0.||t>=1.)continue;
+            float r=claw[i].w;
+            occlusion=max(occlusion,1.-smoothstep(r*.69,r+.12+t*.61,length(v-t*ray)));
+          }
+          sum+=watt;
+          shade+=watt*occlusion;
+        }
+        outgoingLight*=1.-.78*shade/sum;
       }
       outgoingLight+=haze(bathPoint);
       #include <opaque_fragment>`,
@@ -624,7 +649,8 @@ export function poolMaterial(base) {
           depth=border(sampleUV)>0.?opaque-surface:350.;
         }
       }
-      vec3 structure=texture2D(viewTex,glassUV).rgb;
+      vec4 sceneHit=texture2D(viewTex,glassUV);
+      vec3 structure=sceneHit.rgb;
       // Bend the actual world ray. A screen-space offset scales with
       // aspect and rotates with the lens, especially away from centre.
       // The ocean camera already looks into the water. Reproject the
@@ -711,13 +737,14 @@ export function poolMaterial(base) {
       froth*=exp(-7.*depthAerated)*(1.+.85*lace);
       pool=mix(pool,froth,cover);
       pool+=haze(wp);
-      // Opaque geometry leaves alpha at 1. Only visible water pixels
-      // contribute exposure, independently of the final water colour.
+      // The arm writes the same exposure channel as the submerged body.
+      // Otherwise it can hide the eye and stall its own approach.
       // Recognition is gameplay-only. Never use the head weight in RGB.
       vec3 local=(toSculpt*vec4(cameraPosition+rayIn*hit,1.)).xyz;
       float head=1.-smoothstep(9.,20.,length(local.xy));
       float visible=smoothstep(.001,.022,transmission(waterPath).g)*smoothstep(.18,.52,facing)*(1.-solid);
       float danger=visible*mix(.48,1.,head)*smoothstep(.29,.58,facing);
+      danger=max(danger,solid*(1.-sceneHit.a)*smoothstep(.06,.31,transmission(depth).g));
       float airPath=airFog.w*distance(cameraPosition,wp);
       gl_FragColor=vec4(mix(pool,airFog.rgb,1.-exp(-airPath*airPath)),1.-danger);
       #ifdef PARTICLE_PHASE
