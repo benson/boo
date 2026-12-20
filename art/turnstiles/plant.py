@@ -14,8 +14,10 @@ from lido_kit import (
     length,
     marker,
     material,
+    moving,
     names,
     pipe,
+    pivot,
     rod,
     room,
     scene,
@@ -121,9 +123,17 @@ def gallery(height, bays, title, accent):
                 continue
             lamp(d * (2 if room != 6 else 3), y, height - 0.2, pi / 2, 268 if room == 6 else 145)
         if k % 2 == 0:
-            sign(0, y, height - 1.04, title)
-            for x in (-1.41, 1.41):
-                rod((x, y, height - 1), (x, y, height), 0.015, "Steel")
+            with moving(pivot(7, 0, y, height-.25, (1,0,0), .79)):
+                sign(0, y, height - 1.04, title)
+                for x in (-1.41, 1.41):
+                    for i in range(14):
+                        path = []
+                        for j in range(12):
+                            t = j*pi/6
+                            d = .017*cos(t)
+                            path.append((x+(d if i%2 else 0), y+(0 if i%2 else d),
+                                         height-.266-i*.039+.026*sin(t)))
+                        pipe(path,.0045,"Steel",6,(0,1,0) if i%2 else (1,0,0),True)
 
 
 def filters():

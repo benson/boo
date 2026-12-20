@@ -510,7 +510,8 @@ export function waterSource(p, n, out) {
   swim(sampleBody, n, p)
   out.x = sampleBody.position.x - x
   out.s = z - sampleBody.position.z
-  out.depth = Math.max(0, -sampleBody.position.y - 12)
+  out.y = sampleBody.position.y + 12
+  out.depth = Math.max(0, -out.y)
   return out
 }
 export function prepareOcean(camera, p, room, clock, quality) {

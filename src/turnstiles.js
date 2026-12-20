@@ -1,3 +1,5 @@
+import { motion, hingeShader, swayNormals, swayPosition } from './sway.js'
+import { footprintShader, tracks } from './prints.js'
 import { condensate, finish, surfaceHash, tileSurface } from './patina.js'
 import { lighting, incident } from './lighting.js'
 import { transport, columnLight } from './optics.js'
@@ -31,6 +33,8 @@ export function puddles(renderer, scene, camera, size, enabled) {
 
 export const uniforms = {
   ...field,
+  ...tracks,
+  ...motion,
   ...lighting,
   grasping: { value: false },
   claw: { value: Array.from({ length: 16 }, () => new T.Vector4()) },
@@ -145,6 +149,7 @@ function glaze(material, lightMap, corners) {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader =
       `varying vec3 bathPoint,originalPoint;
+      ${hingeShader}
       attribute vec4 rig;
       uniform vec3 shift[17], lean[17];
       #ifdef CORNER_BAKE
@@ -153,10 +158,12 @@ function glaze(material, lightMap, corners) {
       #endif
       \n` +
       shader.vertexShader
+        .replace('#include <beginnormal_vertex>', swayNormals)
         .replace(
           '#include <begin_vertex>',
           `
       #include <begin_vertex>
+      ${swayPosition}
       if(rig.w>0.){
         int slot=int(rig.w);
         vec3 tilt=lean[slot];
@@ -185,9 +192,22 @@ function glaze(material, lightMap, corners) {
       \n` +
       projection +
       surfaceHash +
+      footprintShader +
       shader.fragmentShader
         .replace('#include <map_fragment>', tileSurface)
-        .replace('#include <roughnessmap_fragment>', finish)
+        .replace(
+          '#include <roughnessmap_fragment>',
+          finish +
+            `
+      vec3 restNormal=normalize(cross(dFdx(originalPoint),dFdy(originalPoint)));
+      float pixel=max(.0013,length(fwidth(originalPoint.xz))*.52);
+      float imprint=0.;
+      if(hasTracks && restNormal.y>.85 && pixel<.024){
+        imprint=transfer(originalPoint,pixel)*(1.-smoothstep(.009,.024,pixel));
+        roughnessFactor=mix(roughnessFactor,.057,imprint);
+        diffuseColor.rgb*=1.-.52*imprint;
+      }`,
+        )
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
@@ -227,12 +247,12 @@ function glaze(material, lightMap, corners) {
         float light=clamp(flux.a/max(.03,flux.r)-1.,0.,1.);
         outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a)*transmission(travel/toEmitter(flux).y);
       }
-      if(hallId!=13 && abs(bathPoint.y-.5)<.024){
+      if(hallId!=13 && abs(bathPoint.y-.5)<.047){
         vec3 N=inverseTransformDirection(normal,viewMatrix);
         vec3 V=normalize(cameraPosition-bathPoint);
         if(wetEnabled && N.y>.84){
           vec4 projected=wetMatrix*vec4(bathPoint.x,-bathPoint.z,0.,1.);
-          float waterFilm=smoothstep(bathPoint.y-.04,bathPoint.y,texture2D(heights,basinUV(bathPoint)).w);
+          float waterFilm=max(imprint,smoothstep(bathPoint.y-.04,bathPoint.y,texture2D(heights,basinUV(bathPoint)).w));
           vec2 st=projected.xy/projected.w+N.xz*mix(.024,.003,waterFilm);
           vec3 sheen=textureLod(wetGlass,st,.48+roughnessFactor*9.*(1.-waterFilm)).rgb;
           float grazing=pow(1.-clamp(dot(V,N),0.,1.),3.);
@@ -499,6 +519,7 @@ export async function prepareBath({ scene: hall, parser }) {
       o.geometry.attributes.uv1 ? lightMap : null,
       o.geometry.attributes._irradiance,
     )
+    if (o.geometry.attributes._sway) o.material.defines.SWING = 1
     o.raycast = () => {}
   })
   hall.userData.wheels = []

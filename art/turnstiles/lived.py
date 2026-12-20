@@ -10,8 +10,11 @@ from lido_kit import (
     length,
     letters,
     material,
+    moving,
     names,
     pipe,
+    pivot,
+    pivots,
     rod,
     room,
     strip,
@@ -26,6 +29,7 @@ def place(fn, x, y, z, a=0):
     # Work directly in the static batches, including nested assemblies.
     starts = {k: len(b[0]) for k, b in batches.items()}
     first = len(letters)
+    start_joints = len(pivots)
     fn()
 
     def move(u, v, w):
@@ -34,6 +38,10 @@ def place(fn, x, y, z, a=0):
     for key, (verts, _, _) in batches.items():
         for i in range(starts.get(key, 0), len(verts)):
             verts[i] = move(*verts[i])
+    for joint in pivots[start_joints:]:
+        joint[1:4] = move(*joint[1:4])
+        u, v = joint[4:6]
+        joint[4:6] = cos(a) * u - sin(a) * v, sin(a) * u + cos(a) * v
     for obj in letters[first:]:
         obj.location = move(*obj.location)
         obj.rotation_euler.z += a
@@ -74,7 +82,8 @@ def telephone():
                 0.84 - 0.134 * t - 0.395 * sin(t * pi),
             )
         )
-    pipe(lead, 0.005, "Coal", 6, axis=(0, 1, 0), bevel=False)
+    with moving(pivot(1, *lead[0], [b - a for a, b in zip(lead[0], lead[-1])], 0.34)):
+        pipe(lead, 0.005, "Coal", 6, axis=(0, 1, 0), bevel=False)
     label(0.061, -0.091, 0.782, "999", 0.066, "Milk")
 
 
@@ -113,6 +122,7 @@ def hoop(x, y, z, r, t, m, n=36):
 def stopped():
     for i, (r, m) in enumerate([(0.335, "Petrol"), (0.312, "Steel"), (0.295, "Milk")]):
         rod((0, -0.027 * i, 1.78), (0, -0.027 * (i + 1), 1.78), r, m, 64)
+
     def hand(t, r, y=-0.085):
         return sin(t) * r, y, 1.78 + cos(t) * r
 
@@ -132,6 +142,7 @@ def stopped():
 
 
 def reel():
+    drum = pivot(2, 0, 0, 0.576, (1, 0, 0), 0.34)
     # Small portable take-up trolley. Both flanges have a continuous rim.
     for d in [-1, 1]:
         x = d * 0.387
@@ -140,28 +151,38 @@ def reel():
             rod((x - 0.039, v, 0.066), (x + 0.039, v, 0.066), 0.028, "Chrome")
             rod((x, v, 0.1), (x, 0, 0.576), 0.024, "Petrol")
         rod((x, -0.288, 0.124), (x, 0.288, 0.124), 0.024, "Steel")
-        pipe(
-            [(d * 0.34, 0.34 * cos(i * pi / 24), 0.576 + 0.34 * sin(i * pi / 24)) for i in range(48)],
-            0.017,
-            "Chrome",
-            10,
-            closed=True,
-        )
-        for i in range(6):
-            t = i * pi / 3 + 0.39
-            rod((d * 0.34, 0, 0.576), (d * 0.34, 0.34 * cos(t), 0.576 + 0.34 * sin(t)), 0.013, "Steel")
-    rod((-0.44, 0, 0.576), (0.466, 0, 0.576), 0.049, "Chrome", 18)
-    rod((0.46, 0, 0.576), (0.46, -0.063, 0.414), 0.016)
-    rod((0.46, -0.063, 0.414), (0.59, -0.063, 0.414), 0.026, "Rubber")
-    rod((-0.32, 0, 0.576), (0.32, 0, 0.576), 0.122, "Petrol", 28)
-    for i in range(65):
-        a = i * 0.479
-        x = -0.282 + i * 0.0088
+        with moving(drum):
+            pipe(
+                [
+                    (d * 0.34, 0.34 * cos(i * pi / 24), 0.576 + 0.34 * sin(i * pi / 24))
+                    for i in range(48)
+                ],
+                0.017,
+                "Chrome",
+                10,
+                closed=True,
+            )
+            for i in range(6):
+                t = i * pi / 3 + 0.39
+                rod(
+                    (d * 0.34, 0, 0.576),
+                    (d * 0.34, 0.34 * cos(t), 0.576 + 0.34 * sin(t)),
+                    0.013,
+                    "Steel",
+                )
+    with moving(drum):
+        rod((-0.44, 0, 0.576), (0.466, 0, 0.576), 0.049, "Chrome", 18)
+        rod((0.46, 0, 0.576), (0.46, -0.063, 0.414), 0.016)
+        rod((0.46, -0.063, 0.414), (0.59, -0.063, 0.414), 0.026, "Rubber")
+        rod((-0.32, 0, 0.576), (0.32, 0, 0.576), 0.122, "Petrol", 28)
+        for i in range(65):
+            a = i * 0.479
+            x = -0.282 + i * 0.0088
 
-        def point(t, x=x, a=a):
-            return x + 0.018 * (t - a), 0.193 * cos(t), 0.576 + 0.193 * sin(t)
+            def point(t, x=x, a=a):
+                return x + 0.018 * (t - a), 0.193 * cos(t), 0.576 + 0.193 * sin(t)
 
-        rod(point(a), point(a + 0.427), 0.057, "Ring" if (i // 8) % 2 else "Bone", 12)
+            rod(point(a), point(a + 0.427), 0.057, "Ring" if (i // 8) % 2 else "Bone", 12)
 
 
 def first_aid():
@@ -202,15 +223,19 @@ def rescue():
     for h in [0.74, 1.74]:
         box(0, -0.055, h, 0.084, 0.11, 0.12, "Steel", 0.006)
         rod((0, -0.103, h - 0.033), (0, -0.103, h + 0.033), 0.043, "Coal")
-    rod((0, -0.105, 0.14), (0, -0.105, 2.24), 0.026, "Chrome")
-    rod((0, -0.105, 0.14), (0, -0.105, 0.55), 0.034, "Ring")
-    pipe(
-        [(0.203 - 0.203 * cos(i * pi / 24), -0.105, 2.24 + 0.33 * sin(i * pi / 24)) for i in range(31)],
-        0.023,
-        "Ring",
-        12,
-        (0, 1, 0),
-    )
+    with moving(pivot(3, 0, -0.105, 1.74, (0, 1, 0), 0.92)):
+        rod((0, -0.105, 0.14), (0, -0.105, 2.24), 0.026, "Chrome")
+        rod((0, -0.105, 0.14), (0, -0.105, 0.55), 0.034, "Ring")
+        pipe(
+            [
+                (0.203 - 0.203 * cos(i * pi / 24), -0.105, 2.24 + 0.33 * sin(i * pi / 24))
+                for i in range(31)
+            ],
+            0.023,
+            "Ring",
+            12,
+            (0, 1, 0),
+        )
 
 
 def sandal():
@@ -381,16 +406,17 @@ def key_board():
 def loose_panel():
     # A service panel hanging off its last two clips, held by a safety lead.
     box(0, 0, -0.009, 0.632, 0.63, 0.022, "Coal", 0.004)
-    strip(
-        [
-            [(-0.297, y, z), (0.297, y, z), (0.297, y, z - 0.017), (-0.297, y, z - 0.017)]
-            for y, z in [(-0.29, -0.111), (0.29, -0.019)]
-        ],
-        "Bone",
-        0.004,
-    )
-    for d in [-1, 1]:
-        rod((d * 0.227, -0.255, 0), (d * 0.227, -0.255, -0.105), 0.005, "Steel")
+    with moving(pivot(4, 0, 0.29, -0.019, (1, 0, 0), 0.58)):
+        strip(
+            [
+                [(-0.297, y, z), (0.297, y, z), (0.297, y, z - 0.017), (-0.297, y, z - 0.017)]
+                for y, z in [(-0.29, -0.111), (0.29, -0.019)]
+            ],
+            "Bone",
+            0.004,
+        )
+        for d in [-1, 1]:
+            rod((d * 0.227, -0.255, 0), (d * 0.227, -0.255, -0.105), 0.005, "Steel")
 
 
 def slack():
@@ -401,16 +427,17 @@ def slack():
         for z in [-0.067, 0.067]:
             rivet(x, -0.105, z)
     for i in range(2):
-        pipe(
-            [
-                (1.189 * t, -0.064, -(0.23 + i * 0.135) * (1 - t * t) + 0.054 * i)
-                for t in [j / 14 for j in range(-14, 15)]
-            ],
-            0.012,
-            "Rubber",
-            8,
-            (0, 1, 0),
-        )
+        with moving(pivot(5, 0, -0.064, 0.054 * i, (1, 0, 0), 0.23 + i * 0.135)):
+            pipe(
+                [
+                    (1.189 * t, -0.064, -(0.23 + i * 0.135) * (1 - t * t) + 0.054 * i)
+                    for t in [j / 14 for j in range(-14, 15)]
+                ],
+                0.012,
+                "Rubber",
+                8,
+                (0, 1, 0),
+            )
 
 
 def lifebuoy():
@@ -452,6 +479,24 @@ def populate():
 
     def mount(fn, s, gap=0, yaw=0):
         place(fn, side * (width - gap), s, h, angle + yaw)
+
+    if room in (1, 3, 4, 8, 9, 10, 12):
+        # Emergency pull with a weighted triangular grip.
+        x = side * (width - 0.364)
+        s = {1: -0.83, 10: -1.23}.get(room, -0.41)
+        roof = h + {1: 3.195, 8: 3.145}.get(room, 3.11 if room >= 9 else 3)
+        rod((x, s, roof), (x, s, roof - 0.078), 0.064, "Milk", 20)
+        with moving(pivot(6, x, s, roof - 0.078, (1, 0, 0), 1.48)):
+            bottom = roof - 1.54
+            rod((x, s, roof - 0.078), (x, s, bottom), 0.009, "Ring", 8)
+            pipe(
+                [(x, s, bottom), (x, s - 0.086, bottom - 0.14), (x, s + 0.086, bottom - 0.14)],
+                0.016,
+                "Ring",
+                10,
+                closed=True,
+            )
+            rod((x, s - 0.063, bottom - 0.14), (x, s + 0.063, bottom - 0.14), 0.021, "Bone")
 
     if room == 1:
         mount(telephone, -1.09)

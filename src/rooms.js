@@ -1,3 +1,5 @@
+import { swing, supports } from './sway.js'
+import { mobileDeck, wetDeck, resolveDeck } from './prints.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mountServices, showDrops } from './services.js'
 import { mountLadders } from './ladders.js'
@@ -241,6 +243,7 @@ export async function enter(n, deaths) {
     for (const b of blocks)
       if (templates[b.type] && b.type !== 'rope') {
         b.model = templates[b.type].clone()
+        mobileDeck(b)
         hall.add(b.model)
       }
   }
@@ -260,6 +263,8 @@ export async function enter(n, deaths) {
   scene.add(hall)
   current = {
     n,
+    structure: supports(hall, hall.getObjectByName('room').userData.length),
+    deck: wetDeck(n),
     encounters: encounters(n, Math.random, hall.userData.peekHistory),
     hall,
     length: hall.getObjectByName('room').userData.length,
@@ -331,6 +336,8 @@ function bindTrays(hall, trays) {
 }
 const transform = new T.Object3D()
 export function pose(room, p) {
+  swing(room, p)
+  resolveDeck(room.deck, p.time)
   const { hall } = room
   if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
   for (const m of hall.userData.ropes) m.count = 0

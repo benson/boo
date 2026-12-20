@@ -1,3 +1,4 @@
+import { soles, walk } from './soles.js'
 import { installServices } from './services.js'
 import { basinFor, solve } from './buoyancy.js'
 import { FrameBudget, tiers } from './quality.js'
@@ -139,8 +140,11 @@ async function change(n, restart = false, transition = false) {
     $('main').hidden = active
     wash.classList.add('wait')
   }
+  const carry = !restart && transition && room?.n + 1 === n && !p?.death ? p?.feet : null
   room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
   p = Object.assign(spawn(n), retry)
+  p.feet = soles()
+  if (carry) Object.assign(p.feet, { left: carry.left, right: carry.right })
   const basin = basinFor(p, n, room.length, room.blocks)
   basin.stream = true
   basin.access = room.access
@@ -348,6 +352,7 @@ function frame(now) {
 }
 function simulate(input) {
   tick(p, room.blocks, room.n, room.length, input, step)
+  walk(p.feet, p, room.deck.add, step)
   retry ??= retryPoint(room.n, p.grounded)
   const key = tallyKey(room.n)
   if (p.grounded?.type === 'towel' && localStorage.getItem(key) === null)
