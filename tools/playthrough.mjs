@@ -1,3 +1,4 @@
+import { railDiff } from './rail-diff.mjs'
 import { ending } from './ending.mjs'
 import { heap } from './heap.mjs'
 import { coldChrome, sample, peek, matrix } from './cold.mjs'
@@ -32,6 +33,12 @@ const server = await createServer({
     {
       name: 'route-probe',
       transform(code, id) {
+        if (process.env.RAIL_DIFF && id.endsWith('/src/ladders.js'))
+          return code.replace('return diameter',`if(window.testRail && Math.abs(diameter-window.testRail.d)<.01){
+            window.testRail.matches++
+            return window.testRail.far
+          }
+          return diameter`)
         if (process.env.ENDING && id.endsWith('/src/ocean.js'))
           return code + '\nwindow.offshoreProbe = () => typeof reach === "undefined" ? null : {fields:reach.fields,hit,eye,T};'
         if (process.env.AUDIT && id.endsWith('/src/view.js'))
@@ -40,7 +47,7 @@ const server = await createServer({
             `
           window.probe={T,hdr,water,stepWater(p,n,move){
             if(move) prepareOcean(camera,p,n,uniforms.clock,quality)
-            surface(renderer,p.sea,quality,p)
+            surface(renderer,p.sea,quality,p); sealCopies()
           }}`
           )
         if (
@@ -228,6 +235,7 @@ async function routes(page, errors) {
   const reviews = {
     ENDING: ending,
     BENCH: bench,
+    RAIL_DIFF: railDiff,
     LANDMARKS: landmarks,
     GRAB: grab,
     WATCH: watch,

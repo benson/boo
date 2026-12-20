@@ -1,3 +1,4 @@
+import distant from './rail-lod.json' with { type: 'json' }
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { access, grip } from './swimming.js'
@@ -15,7 +16,23 @@ function gallery(blocks) {
 const steel = new T.MeshStandardMaterial({ metalness: 0.64, roughness: 0.28, vertexColors: true })
 const beacon = new T.MeshBasicMaterial({ color: new T.Color(1.45, 0.86, 0.26) })
 const axis = new T.Vector3(0, 1, 0)
-function ladder(top) {
+function returnBend(far) {
+  if (!far) return new T.TorusGeometry(0.2, 0.036, 10, 20, Math.PI)
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(distant.pos, 3))
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(distant.normal, 3))
+  geometry.setAttribute(
+    'uv',
+    new T.BufferAttribute(new Float32Array((distant.pos.length / 3) * 2), 2),
+  )
+  geometry.setIndex(distant.indices)
+  return geometry
+}
+export function ladderLOD(diameter, far) {
+  // At the switch the entire 72 mm handrail is under three pixels.
+  return diameter < (far ? 2.8 : 2.4)
+}
+function ladder(top, far) {
   const metal = [],
     lights = []
   function part(geo, c) {
@@ -35,7 +52,7 @@ function ladder(top) {
   for (const x of [-0.32, 0.32]) {
     tube(new T.Vector3(x, bottom, 0), new T.Vector3(x, 0.58, 0), 0.036)
     tube(new T.Vector3(x, 0.58, -0.4), new T.Vector3(x, 0, -0.4), 0.036)
-    const arc = new T.TorusGeometry(0.2, 0.036, 10, 20, Math.PI)
+    const arc = returnBend(far)
     part(arc.rotateY(-Math.PI / 2).translate(x, 0.58, -0.2), 0xdde6e5)
     part(new T.CylinderGeometry(0.084, 0.097, 0.045, 18).translate(x, 0.024, -0.4), 0x647579)
     tube(new T.Vector3(x, -0.15, 0), new T.Vector3(x, -0.15, -0.27), 0.031, 0x6c8380)
@@ -69,24 +86,35 @@ export function mountLadders(room) {
   const rescue = setupAccess(blocks, n, hall.getObjectByName('room').userData.foundations)
   room.access = rescue
   if (!hall.userData.ladders) {
-    const models = new Map()
+    const batches = new Map()
+    const size = rescue.ladders.length
+    function instances(geometry, material) {
+      const mesh = new T.InstancedMesh(geometry, material, size)
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+      mesh.frustumCulled = false
+      hall.add(mesh)
+      return mesh
+    }
     hall.userData.ladders = rescue.ladders.map(({ b, builtIn }) => {
-      if (builtIn) {
-        // Match the existing steel rails on the three wall landings.
-        const sleeves = new T.Group()
-        for (const x of [-0.32, 0.32]) {
-          const band = new T.Mesh(new T.CylinderGeometry(0.048, 0.048, 0.16, 12), beacon)
-          band.position.set(x, 0.445, 0)
-          sleeves.add(band)
+      const key = builtIn ? 'sleeves' : b.top
+      if (!batches.has(key)) {
+        if (builtIn) {
+          const bands = [-0.32, 0.32].map((x) =>
+            new T.CylinderGeometry(0.048, 0.048, 0.16, 12).translate(x, 0.445, 0),
+          )
+          batches.set(key, { lights: instances(mergeGeometries(bands), beacon) })
+        } else {
+          const model = ladder(b.top, false)
+          batches.set(key, {
+            lights: instances(model.children[0].geometry, beacon),
+            near: instances(model.geometry, steel),
+            far: instances(ladder(b.top, true).geometry, steel),
+          })
         }
-        hall.add(sleeves)
-        return sleeves
       }
-      if (!models.has(b.top)) models.set(b.top, ladder(b.top))
-      const rails = models.get(b.top).clone()
-      hall.add(rails)
-      return rails
+      return batches.get(key)
     })
+    hall.userData.railMeshes = [...batches.values()].flatMap((group) => Object.values(group))
     if (n === 4) {
       const frame = new T.MeshStandardMaterial({ color: 0x69918d, metalness: 0.46 })
       for (const b of blocks.filter((b) => ['service', 'span'].includes(b.type))) {
@@ -102,11 +130,23 @@ export function mountLadders(room) {
       }
     }
   }
-  return () =>
+  const pose = new T.Object3D()
+  const far = new Uint8Array(rescue.ladders.length)
+  return (p, focal) => {
+    for (const m of hall.userData.railMeshes) m.count = 0
     rescue.ladders.forEach((l, i) => {
       const { x, s, y } = grip(l)
-      const o = hall.userData.ladders[i]
-      o.position.set(x, y, -s)
-      o.rotation.set(0, Math.atan2(l.dx, -l.ds), 0)
+      const group = hall.userData.ladders[i]
+      pose.position.set(x, y, -s)
+      pose.rotation.set(0, Math.atan2(l.dx, -l.ds), 0)
+      pose.updateMatrix()
+      group.lights.setMatrixAt(group.lights.count++, pose.matrix)
+      if (!group.near) return
+      const distance = Math.max(0.01, Math.hypot(x - p.x, s - p.s) - 0.6)
+      far[i] = +ladderLOD((0.072 * focal) / distance, far[i])
+      const m = far[i] ? group.far : group.near
+      m.setMatrixAt(m.count++, pose.matrix)
     })
+    for (const m of hall.userData.railMeshes) if (m.count) m.instanceMatrix.needsUpdate = true
+  }
 }

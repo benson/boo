@@ -1,0 +1,41 @@
+Room 1 · 120 frames · 29.0 ms
+1556×1083 CSS · DPR 2 · 1556×1083
+Internal 1167×812
+185 calls · 3571583 tris
+~104 MiB GL textures + attachments
+Grid 448×732 · 3.5 steps · 0.0 MPM
+Startup ms · first frame 13034 · reveal 13094
+Top gaps ≤60s (ms @ s) 217@1.1 183@5.2 167@0.4 166@0.8 150@3.8
+146 links · 0 late
+Pass                      CPU     GPU
+Physics                 0.070       —
+Feedback               19.277   3.015
+Pose                    0.166   0.000
+Wet footprints          0.002   0.000
+Water setup             0.004   0.000
+Thin film               0.102  25.772
+Swell                   0.125   7.066
+Water + foam            1.187  27.183
+Capillaries             0.019   4.433
+MPM transfer            0.017   0.000
+Light atlas             0.060  11.560
+Condensation            0.008   0.000
+Ocean                   0.035  10.560
+Shadow                  0.034  10.728
+Mirror                  0.000   0.000
+Sediment                0.029   8.692
+Bubbles                 0.007   0.000
+Puddles                 0.614   4.468
+Refraction              0.381   5.301
+Peeker depth            0.012   0.000
+Planar                  0.383   5.106
+Room + surface          0.038   9.655
+Breach                  0.001   0.000
+Particle fluid          0.003   0.000
+Spray                   0.001   0.000
+Gaze                    0.018   8.093
+Post                    0.012   8.150
+Upscale                 0.012   8.468
+ms/frame · GL timer true · MPM timer true
+ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)
+Chrome 159, macOS, MacBook Air 15in M3 2024 (10-core GPU, fanless)

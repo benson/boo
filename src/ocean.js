@@ -1,3 +1,5 @@
+import { partition } from './cells.js'
+import { omit } from './ablate.js'
 import { retireDepth } from './tiles.js'
 import { mark } from './perf.js'
 import { clearance, planSize, deckContact } from './displacement.js'
@@ -113,12 +115,14 @@ const shadow = new T.WebGLRenderTarget(1, 1, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const hideDepth = { value: shadow.texture }
-const plan = new T.OrthographicCamera(-1, 1, 1, 0, 0.1, 340)
-plan.rotation.x = -Math.PI / 2
+const localTop = new T.OrthographicCamera(-1, 1, 1, 0, 0.1, 340)
+localTop.rotation.x = -Math.PI / 2
+const openTop = localTop.clone()
 // Orthographic x,s coordinates coincide with the staggered fluid grid.
 // Use the same vertex program (including lid morphs) as the colour pass.
 function captureTop(renderer, rt, domain) {
   const { left, right, length } = domain
+  const plan = domain.bottom < 0 ? openTop : localTop
   Object.assign(plan, { left, right, top: length, bottom: domain.bottom ?? 0 })
   plan.position.copy(lighting.oceanOrigin.value)
   plan.position.y = 40
@@ -249,6 +253,10 @@ export async function loadCreature(loader, clock) {
     scene.traverse((o) => {
       if (!o.isMesh) return
       const name = o.material.name
+      // In mesh-local glTF coordinates Z is up. Include breathing,
+      // clearance deflection and the full sweep of the deep folds.
+      if (high && (name === 'Strata' || name === 'Vault'))
+        partition(o, name === 'Vault' ? new T.Vector3(25, 16, 12) : new T.Vector3(0.1, 0.1, 12), 96)
       o.material = new T.ShaderMaterial({
         side: T.DoubleSide,
         uniforms: {
@@ -549,9 +557,36 @@ export function mirrorOcean(renderer, camera, time, room) {
   renderer.getClearColor(clear)
   renderer.setClearColor(sea, 1)
   renderer.setRenderTarget(hit)
+  reflectionEye.cellKey = camera
   drawAnimal(renderer, reflectionEye)
+  reflectionEye.cellKey = null
   renderer.setClearColor(clear, alpha)
   renderSediment(renderer, camera, hit, time, room)
+}
+// There are no static casters in this texture. Only reuse an identical
+// animated pose (paused frames or multiple views of the same instant).
+const lastShadow = { matrix: new T.Matrix4(), pupil: new T.Quaternion() }
+function shadowChanged(room, res) {
+  const c = lastShadow
+  if (
+    c.room === room &&
+    c.elapsed === elapsed &&
+    c.lid === blink.value &&
+    c.detail === useDetail &&
+    shadow.width === res &&
+    c.deck === clearance.value &&
+    c.matrix.equals(body.matrixWorld) &&
+    c.pupil.equals(pupil)
+  )
+    return false
+  c.room = room
+  c.elapsed = elapsed
+  c.detail = useDetail
+  c.lid = blink.value
+  c.deck = clearance.value
+  c.matrix.copy(body.matrixWorld)
+  c.pupil.copy(pupil)
+  return true
 }
 export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   const tunnel = room === 4 && p.ride && p.s >= 39
@@ -581,7 +616,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     horizon.visible = true
   }
   mark('Shadow')
-  if (!daylight.value) {
+  if (!daylight.value && !omit('Shadow') && shadowChanged(room, quality.grid * 2)) {
     const res = quality.grid * 2
     shadow.setSize(res, res)
     overhead.position.copy(lighting.oceanOrigin.value)
@@ -590,6 +625,10 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     renderer.setRenderTarget(shadow)
     renderer.setClearColor(0xffffff, 1)
     drawAnimal(renderer, overhead, 'shadow')
+  }
+  if (omit('Ocean + sediment')) {
+    renderer.setClearColor(clear, alpha)
+    return
   }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))

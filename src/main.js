@@ -1,4 +1,5 @@
 import { startup, progress, nextFrame, drained } from './startup.js'
+import { experiment } from './ablate.js'
 import { pollCopies } from './readback.js'
 import { begin, enabled, simulationTime, copyTime } from './perf.js'
 import { soles, walk } from './soles.js'
@@ -39,7 +40,8 @@ const cadence = new Cadence()
 const previous = { x: 0, y: 0, s: 0 }
 let interpolate = false
 const quality = $('#quality')
-const requested = new URLSearchParams(location.search).get('quality')
+const requested =
+  new URLSearchParams(location.search).get('quality') ?? (experiment ? 'balanced' : null)
 const preference = Object.hasOwn(tiers, requested) ? requested : localStorage.getItem('boo.quality')
 if (Object.hasOwn(tiers, preference)) quality.value = preference
 function size() {
@@ -59,11 +61,10 @@ quality.onchange = () => {
 $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
 function render(state = p, from = null, fraction = 1) {
-  const t = enabled ? performance.now() : 0
-  pollCopies()
-  if (enabled) copyTime(t)
+  pollFeedback()
   begin(renderer, room.n, tiers[quality.value] ?? tiers[budget.tier], state.sea)
   pose(room, state, from, fraction)
+  feedbackDue = true
   return draw(state, room.n, room)
 }
 
@@ -92,7 +93,7 @@ if (levelSelect) {
   })
 }
 function menu() {
-  $('main').hidden = active
+  $('main').hidden = active || !!experiment
   $('main').classList.toggle('paused', started && !finished)
   $('main').classList.toggle('ending', finished)
   const level = levels[room.n - 1]
@@ -265,7 +266,7 @@ class ListenerContext extends AudioContext {
 }
 let listener
 function play(reset, target) {
-  if (loading || pending) return
+  if (loading || pending || experiment) return
   pending = { reset, target }
   listener ??= new ListenerContext()
   startAudio(listener)
@@ -350,6 +351,19 @@ function frame(now) {
   const frameTime = now - previousFrame
   previousFrame = now
   if (loading || (finished && active)) return
+  if (experiment && !started && room.n === 1) {
+    if (!startup.eligible(now)) return opening()
+    experiment.tick(now, document.hidden)
+    if (document.hidden || experiment.done) return
+    // Equal workload in every block, including the original 3.5 substeps.
+    // Use the entrance without pointer lock, audio, or a stare attack.
+    pollFeedback()
+    p.pitch = -0.38
+    p.time += 7 / 240
+    while (p.time >= p.sea.time + 1 / 60) solve(p, room.blocks, 1, room.length, () => 0)
+    render()
+    return
+  }
   if (
     !document.hidden &&
     (!started || active) &&
@@ -382,10 +396,17 @@ function frame(now) {
   last = now
   return advance(cadence.consume((now - lastPresented) / 1000))
 }
-function simulate(input) {
+let feedbackDue = false
+function pollFeedback() {
+  if (!feedbackDue) return
+  feedbackDue = false
   const t = enabled ? performance.now() : 0
   pollCopies()
-  const after = enabled ? copyTime(t) : 0
+  if (enabled) copyTime(t)
+}
+function simulate(input) {
+  pollFeedback()
+  const after = enabled ? performance.now() : 0
   tick(p, room.blocks, room.n, room.length, input, step)
   walk(p.feet, p, room.deck.add, step)
   if (enabled) simulationTime(after)
@@ -443,9 +464,11 @@ function advance(dt) {
 }
 
 change(
-  levelSelect && new URLSearchParams(location.search).has('room')
-    ? startRoom(location.search)
-    : resume(),
+  experiment
+    ? 1
+    : levelSelect && new URLSearchParams(location.search).has('room')
+      ? startRoom(location.search)
+      : resume(),
 )
   .then(() => requestAnimationFrame(frame))
   .catch(fail)

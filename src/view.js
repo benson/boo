@@ -1,3 +1,4 @@
+import { experiment, omit } from './ablate.js'
 import { aperture, restrictPlanar } from './planar.js'
 import { collect, prelinkProbe, textures, upload, warmBatch } from './warm.js'
 import { progress, nextFrame } from './startup.js'
@@ -6,7 +7,7 @@ import { horizontal, swellPasses } from './swell.js'
 import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
 import { retireDepth, waterRows } from './tiles.js'
-import { channel } from './readback.js'
+import { channel, sealCopies } from './readback.js'
 import { initPerf, mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { limbPasses, showArm } from './arm.js'
@@ -81,6 +82,7 @@ const mirror = water.onBeforeRender
 water.onBeforeRender = () => {}
 water.renderOrder = 1
 const clip = new T.Matrix4(),
+  paneBounds = new T.Box3(),
   frustum = new T.Frustum()
 scene.onAfterRender = (r) => {
   // Puddle and planar reflectors have no subsequent depth consumers.
@@ -88,9 +90,10 @@ scene.onAfterRender = (r) => {
   if (rt === deckReflection || rt === water.getRenderTarget()) retireDepth(r)
 }
 function planarView(eye) {
-  if (!reflect.value) return
+  if (!reflect.value || omit('Planar')) return
   mark('Planar')
   water.updateMatrixWorld()
+  water.camera.cellKey = eye.planarKey ??= {}
   mirror.call(water, reflectedRenderer, scene, eye)
 }
 const mat = water.material
@@ -282,6 +285,22 @@ const submergedPost = new T.ShaderMaterial({
   fragmentShader: dryPost.fragmentShader,
 })
 const upscale = reconstruction(quad.geometry)
+// Keep compositing and presentation active when measuring reconstruction.
+// Skipping the backbuffer completely can cap Chrome at a background cadence.
+const present =
+  experiment &&
+  new T.Mesh(
+    quad.geometry,
+    new T.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: upscale.pass.material.uniforms,
+      vertexShader: upscale.pass.material.vertexShader,
+      fragmentShader:
+        'uniform sampler2D source;varying vec2 st;void main(){gl_FragColor=texture2D(source,st);}',
+    }),
+  )
+if (present) present.frustumCulled = false
 let quality
 // Separate, resident programs for all four lens/output combinations.
 // Changing Auto or surfacing never changes a material's defines.
@@ -347,7 +366,10 @@ export async function prepareView(room) {
     ['16', animal.list],
     ['16', sprayPasses],
     ['8', [visibility, probe, snapshot]],
-    ['display', [quadWith(post[0]), quadWith(post[1]), upscale.pass]],
+    [
+      'display',
+      [quadWith(post[0]), quadWith(post[1]), upscale.pass, ...(present ? [present] : [])],
+    ],
     ['8', [quadWith(post[2]), quadWith(post[3])]],
   ]
   if (particle)
@@ -362,6 +384,22 @@ export async function prepareView(room) {
     const cube = new T.WebGLCubeRenderTarget(512, { type: T.HalfFloatType })
     placeholder = await prelinkProbe(renderer, cube.texture)
     cube.dispose()
+  }
+  // Three injects a texture background at draw time, outside scene traversal.
+  // Include the same program in compile/poll before entering the Dry Room,
+  // including a direct level-select jump without a previous ocean view.
+  if (n === 13) {
+    const shader = T.ShaderLib.background
+    const material = new T.ShaderMaterial({
+      name: 'BackgroundMaterial',
+      uniforms: T.UniformsUtils.clone(shader.uniforms),
+      vertexShader: shader.vertexShader,
+      fragmentShader: shader.fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+    })
+    material.map = material.uniforms.t2D.value = submerged.value
+    hall.push(new T.Mesh(new T.PlaneGeometry(2, 2).deleteAttribute('normal'), material))
   }
   for (const [i, tier] of [tiers.high, tiers.low].entries()) {
     setCluster(scene, tier)
@@ -431,8 +469,8 @@ const probe = new T.Mesh(
   }),
 )
 probe.frustumCulled = false
-const gazeCopy = channel(),
-  siteCopy = channel()
+const gazeCopy = channel(true),
+  siteCopy = channel(true)
 let recent,
   owner,
   valid = 0
@@ -534,7 +572,7 @@ export function draw(p, room, hall) {
     deepEnd = room >= 9 && !dry
   const plant = room >= 5 && room <= 8
   mark('Light atlas')
-  illuminate(renderer, scene, camera, quality, time.value)
+  if (!omit('Light atlas')) illuminate(renderer, scene, camera, quality, time.value)
   scene.fog.color
     .copy(plant ? plantAir : air)
     .multiplyScalar(0.51)
@@ -567,12 +605,17 @@ export function draw(p, room, hall) {
   quad.material.uniforms.airBox.value = scene.environment
   mark('Condensation')
   humidify(hall, camera, p, room)
-  const panels = room === 7 || room === 8 || hall?.glass
   const live = reflect.value && immersion > 0
   camera.updateMatrixWorld()
   frustum.setFromProjectionMatrix(
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
   )
+  // A wired pane only needs its reflected water while the actual rectangle
+  // intersects the camera frustum. Its bounding sphere spans most of a hall.
+  const panels =
+    room === 7 ||
+    room === 8 ||
+    (hall?.glass && frustum.intersectsBox(paneBounds.setFromObject(hall.glass)))
   // Side windows, mirrors and the slide use independent cameras. Preserve
   // the complete grid for them and for any interaction with the interface.
   const shared = dry || panels || room === 4 || immersion < 0.22
@@ -645,21 +688,22 @@ export function draw(p, room, hall) {
     retireDepth(renderer)
   }
   mark('Puddles')
-  puddles(
-    renderer,
-    scene,
-    camera,
-    size.value,
-    !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
-  )
+  if (!omit('Puddles'))
+    puddles(
+      renderer,
+      scene,
+      camera,
+      size.value,
+      !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
+    )
   mark('Refraction')
   // High needs a distinct sample at the pixel centre. The fountains
   // have transparent jets interleaved with water in the main pass.
   const reuse = !hdr.samples && !dry && !deep && visible && room !== 3
   if (!dry && !deep && visible) {
     renderer.setRenderTarget(reuse ? hdr : refract)
-    renderer.render(scene, camera)
-    if (reuse) {
+    if (!omit('Room + refraction')) renderer.render(scene, camera)
+    if (reuse && !omit('Room + refraction')) {
       renderer.setRenderTarget(refract)
       renderer.render(snapshot, camera)
     }
@@ -694,11 +738,11 @@ export function draw(p, room, hall) {
     camera.layers.enable(3)
     scene.background = null
     renderer.autoClear = false
-    renderer.render(scene, camera)
+    if (!omit('Room + refraction')) renderer.render(scene, camera)
     renderer.autoClear = true
     camera.layers.disable(3)
     camera.layers.enable(0)
-  } else renderer.render(scene, camera)
+  } else if (!omit('Room + refraction')) renderer.render(scene, camera)
   mark('Breach')
   if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
   mark('Particle fluid')
@@ -711,6 +755,7 @@ export function draw(p, room, hall) {
   scene.background = skyColor
   mark('Gaze')
   const testing =
+    !omit('Feedback + gaze') &&
     visible &&
     !dry &&
     !p.title &&
@@ -727,17 +772,19 @@ export function draw(p, room, hall) {
   quad.material = post[(quality.upscale ? 2 : 0) + (immersion < 0.22 ? 1 : 0)]
   mark('Post')
   renderer.setRenderTarget(quality.upscale ? upscale.image : null)
-  renderer.render(quad, camera)
+  if (!omit('Post')) renderer.render(quad, camera)
+  else if (!quality.upscale) renderer.clear()
   if (quality.upscale) {
     mark('Upscale')
     renderer.setRenderTarget(null)
-    renderer.render(upscale.pass, camera)
+    renderer.render(omit('Upscale') ? present : upscale.pass, camera)
   }
   if (placeholder?.dispose && scene.environment) {
     // The real probe now owns the PMREM programs and filtered texture.
     placeholder.dispose()
     placeholder = { texture: scene.environment }
   }
+  sealCopies()
   finish(field.heights.value, size.value)
   return rate
 }
