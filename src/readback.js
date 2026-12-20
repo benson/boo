@@ -3,6 +3,8 @@
 // No read may wait for a busy slot or reinterpret a failed fence as ready.
 const streams = []
 export const transfers = {
+  asyncReads: 0,
+  submit: 0,
   polls: 0,
   misses: 0,
   skipped: 0,
@@ -27,6 +29,10 @@ export function sealCopies() {
 
 // Water (the first and largest copy), sight and gaze occupy consecutive
 // ranges in ONE pack buffer. One fence and one browser round-trip per frame.
+let bridge
+export function setFeedbackBridge(value) {
+  bridge = value
+}
 let gameplay
 export function channel(defer = false) {
   if (defer && gameplay) return gameplay
@@ -91,6 +97,10 @@ export function channel(defer = false) {
   }
   streams.push({ poll, seal })
   function copy(renderer, width, height, array, owner, done, failed) {
+    if (defer && bridge) {
+      const queued = bridge.enqueue(renderer, width, array, owner, done)
+      if (queued !== null) return queued
+    }
     gl ??= renderer.getContext()
     const target = gl.PIXEL_PACK_BUFFER
     if (packet && packet.used + array.byteLength > packet.bytes.length) seal()

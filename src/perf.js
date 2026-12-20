@@ -310,6 +310,10 @@ function format(r) {
         .filter(([, v]) => v > 1000)
         .map(([name, v]) => name + ' ' + Math.round(v / 1000) + 'k')
         .join(' · '),
+    'WebGPU feedback ' +
+      transfers.asyncReads +
+      ' · CPU ms/submit ' +
+      (transfers.submit / Math.max(1, transfers.asyncReads)).toFixed(3),
     'PBO reads ' +
       transfers.reads +
       ' · busy polls ' +
@@ -321,7 +325,7 @@ function format(r) {
       ' · ms/read map ' +
       (transfers.map / Math.max(1, transfers.reads)).toFixed(3) +
       ' apply ' +
-      (transfers.apply / Math.max(1, transfers.reads)).toFixed(3),
+      (transfers.apply / Math.max(1, transfers.reads + transfers.asyncReads)).toFixed(3),
     r.gpuName,
   ].join('\n')
 }

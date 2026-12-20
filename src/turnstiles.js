@@ -24,13 +24,38 @@ const mirror = deckReflection
 mirror.texture.generateMipmaps = true
 mirror.texture.minFilter = T.LinearMipmapLinearFilter
 
-export function puddles(renderer, scene, camera, size, enabled) {
+// The first hall has fixed fixtures. Reuse only at a stationary eye,
+// and bound the age of reflected caustics to four simulation frames.
+const lastEye = new T.Matrix4(),
+  lastLens = new T.Matrix4()
+let lastPlayer, lastTime
+export function puddles(renderer, scene, camera, size, enabled, player) {
   // Unbind before rendering to this texture, including on a respawn.
   uniforms.wetGlass.value = null
   uniforms.wetEnabled.value = false
-  if (!enabled || camera.position.y <= 0.5) return
-  mirror.setSize(Math.ceil(size.x / 2), Math.ceil(size.y / 2))
-  deck.onBeforeRender(renderer, scene, camera)
+  if (!enabled || camera.position.y <= 0.5) {
+    lastPlayer = null
+    return
+  }
+  const width = Math.ceil(size.x / 2),
+    height = Math.ceil(size.y / 2)
+  if (
+    !player ||
+    player !== lastPlayer ||
+    player.time < lastTime ||
+    player.time - lastTime >= 1 / 15 ||
+    mirror.width !== width ||
+    mirror.height !== height ||
+    !lastEye.equals(camera.matrixWorld) ||
+    !lastLens.equals(camera.projectionMatrix)
+  ) {
+    mirror.setSize(width, height)
+    deck.onBeforeRender(renderer, scene, camera)
+    lastEye.copy(camera.matrixWorld)
+    lastLens.copy(camera.projectionMatrix)
+    lastPlayer = player
+    lastTime = player?.time
+  }
   uniforms.wetGlass.value = mirror.texture
   uniforms.wetEnabled.value = true
 }

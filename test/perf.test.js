@@ -1,4 +1,5 @@
-import { retireDepth, waterRows } from '../src/tiles.js'
+import { PlaneGeometry } from 'three'
+import { clipBands, retireDepth, waterRows } from '../src/tiles.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { channel, pollCopies } from '../src/readback.js'
@@ -107,4 +108,30 @@ test('readback never waits or maps a busy buffer and retires in order', () => {
   ready = 4
   pollCopies()
   assert.deepEqual(results, [1, 2, 3, 5])
+})
+
+test('lateral water clipping preserves source order and restores the full grid for mirrors', () => {
+  const mesh = new PlaneGeometry(18, 110, 128, 64)
+  const full = mesh.index
+  const planes = [{ normal: { x: 1, y: 0, z: 0 }, constant: 0 }]
+  const clip = (shared = false) => {
+    mesh.setDrawRange(0, full.count)
+    return clipBands(planes, 32, 11, 1.8, mesh, shared)
+  }
+  assert.equal(clip(), true)
+  const index = mesh.index
+  const version = index.version
+  assert.equal(mesh.drawRange.count, 96 * 64 * 6)
+  for (let row = 0; row < 64; row++)
+    assert.deepEqual(
+      index.array.subarray(row * 96 * 6, (row + 1) * 96 * 6),
+      full.array.subarray((row * 128 + 32) * 6, (row + 1) * 128 * 6),
+    )
+  clip()
+  assert.equal(index.version, version)
+  planes[0].constant = -12
+  assert.equal(clip(), false)
+  assert.equal(clip(true), true)
+  assert.equal(mesh.index, full)
+  assert.equal(mesh.drawRange.count, Infinity)
 })
