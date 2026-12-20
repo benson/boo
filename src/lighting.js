@@ -32,6 +32,7 @@ let lamps, blocks, mounts
 const seconds = { value: 0 },
   movingBank = { value: false }
 export const lighting = {
+  indirectOnly: { value: false },
   cells: { value: new Uint32Array(128) },
   portFlux: { value: 0 },
   eyeshine: { value: Array.from({ length: 8 }, () => new T.Vector4()) },

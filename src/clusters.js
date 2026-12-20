@@ -29,10 +29,11 @@ export function binLight(words, index, position, normal, width, length, origin) 
   }
 }
 export const receiverMask = `
-uniform highp uvec4 cells[32];
+uniform bool indirectOnly;
 uint lightsAt(vec3 p){
   vec3 q=vec3((p.x-bounds.x)*4./bounds.y,p.y,-p.z*16./bounds.z);
   if(any(lessThan(q,vec3(0.))) || any(greaterThanEqual(q,vec3(4.,8.,16.))))return 255u;
+  if(indirectOnly)return 0u;
   ivec3 k=ivec3(q);
   return (cells[k.z*2+k.y/4][k.y%4] >> uint(8*k.x)) & 255u;
 }

@@ -212,7 +212,16 @@ export function section(sea, grid) {
       }
     }
   }
+  // Keep a dirty rectangle per horizontal slab, including cleared texels.
+  // Before the first dynamic sweep the GPU can already hold the static base.
+  const patches = Array.from({ length: Math.ceil(ns / 64) }, () => ({}))
   return {
+    patches,
+    prime() {
+      data.set(base)
+      previous.set(words)
+      initial = false
+    },
     base,
     data,
     update(ticks = 1) {
@@ -287,12 +296,24 @@ export function section(sea, grid) {
           ring ? 0.48 : 0,
         )
       }
+      for (const rect of patches) {
+        rect.left = nx
+        rect.right = 0
+        rect.top = ns
+        rect.bottom = 0
+      }
       let changed = initial
       if (initial) previous.set(words)
       for (let j = 0; j < ns; j++) {
         const end = j * nx + Math.max(hi[j], oldHi[j])
         for (let i = j * nx + Math.min(lo[j], oldLo[j]); i < end; i++) {
           if (words[i] === previous[i]) continue
+          const rect = patches[j >> 6]
+          const x = i - j * nx
+          rect.left = Math.min(rect.left, x)
+          rect.right = Math.max(rect.right, x + 1)
+          rect.top = Math.min(rect.top, j)
+          rect.bottom = j + 1
           previous[i] = words[i]
           changed = true
         }

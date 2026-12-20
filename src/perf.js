@@ -1,6 +1,7 @@
 import { measureTransfers, transfers } from './readback.js'
 import { experiment } from './ablate.js'
 import { guardFeedback } from './feedback-guard.js'
+import { HitchLog, traceGL, describe } from './hitches.js'
 import { startup } from './startup.js'
 // Diagnostic only. End the current interval before starting another, even
 // inside Reflector.onBeforeRender. WebGL forbids nested elapsed queries.
@@ -130,7 +131,18 @@ export function initPerf(r) {
       deviceInfo.timer = false
     }
     measureTransfers()
+    // Keep the A/B timer free of the optional state observer.
     startup.watch(gl)
+    if (!experiment) {
+      startup.trace = new HitchLog()
+      startup.trace.reset()
+      traceGL(
+        gl,
+        startup.trace,
+        () => r.getRenderTarget(),
+        () => label ?? 'load',
+      )
+    }
     trackMemory()
     if (import.meta.env?.DEV) deviceInfo.guard = guardFeedback(gl, () => label ?? 'warmup')
     renderer.info.autoReset = false
@@ -157,7 +169,7 @@ export function initPerf(r) {
     if (experiment) {
       const status = setInterval(() => {
         if (experiment.done) {
-          panel.textContent = format(report())
+          panel.textContent = format(report(), true)
           clearInterval(status)
         }
       }, 500)
@@ -230,11 +242,15 @@ export function finish(field, size) {
     internal: size.x + '×' + size.y,
     res: field?.image?.width + '×' + field?.image?.height,
   })
+  if (startup.trace) {
+    frame.submit = performance.now() - last
+    startup.trace.submission = frame
+  }
   frames.push(frame)
   if (frames.length > 120) frames.shift()
   frame = null
   if (start >= next) {
-    panel.textContent = format(report())
+    panel.textContent = format(report(), true)
     next = start + 600
   }
 }
@@ -273,7 +289,7 @@ function report() {
   }
   return data
 }
-function format(r) {
+function format(r, compact = false) {
   const row = (k, c, g) =>
     k.padEnd(21) + [c, g].map((v) => (v == null ? '—' : v.toFixed(3)).padStart(8)).join('')
   return [
@@ -302,6 +318,9 @@ function format(r) {
       r.startup.late.length +
       ' late ' +
       r.startup.late.map((l) => '#' + l.program + ' R' + l.room + ' +' + l.ms + 'ms').join(' '),
+    ...r.startup.stalls
+      .slice(compact ? -1 : -120)
+      .map((f) => (compact ? describe(f).slice(0, 120) : describe(f))),
     'Pass                      CPU     GPU',
     ...[...new Set([...Object.keys(r.cpu), ...Object.keys(r.gpu)])].map((k) =>
       row(k, r.cpu[k], r.gpu[k]),

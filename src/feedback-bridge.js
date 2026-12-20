@@ -43,7 +43,8 @@ export function feedbackBridge(device, stats) {
   let packet,
     disabled = false,
     serial = 0,
-    applied = 0
+    applied = 0,
+    cursor = 0
   device.lost.then(() => {
     disabled = true
   })
@@ -53,7 +54,14 @@ export function feedbackBridge(device, stats) {
     const n = name === 'water' ? array.length : 0
     if (disabled || canvas.width < width || canvas.height * width < n + 34) return null
     if (!packet) {
-      packet = slots.find((s) => !s.busy)
+      for (let tries = 0; tries < slots.length; tries++) {
+        const slot = slots[cursor]
+        cursor = (cursor + 1) % slots.length
+        if (!slot.busy) {
+          packet = slot
+          break
+        }
+      }
       if (!packet) {
         stats.skipped++
         return false
@@ -71,6 +79,29 @@ export function feedbackBridge(device, stats) {
     disabled = true
     console.warn('Falling back to fenced WebGL feedback', error)
   }
+  // A gaze-only packet is one row. Never shrink a water slot for it.
+  // On displays faster than the fluid clock this used to destroy both
+  // resources on practically every packet.
+  function reserve(slot, height) {
+    const bytes = width * height * 4
+    if (slot.bytes >= bytes || slot.busy) return
+    slot.texture?.destroy()
+    slot.buffer?.destroy()
+    slot.texture = device.createTexture({
+      size: [width, height],
+      format: 'rgba8unorm',
+      usage:
+        GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    slot.buffer = device.createBuffer({
+      size: bytes,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    })
+    slot.bytes = bytes
+  }
+  function prepare(sea) {
+    for (const slot of slots) reserve(slot, Math.ceil((8 * sea.nx * sea.ns + 34) / width))
+  }
   function flush(renderer, camera) {
     if (!packet) return
     const slot = packet
@@ -82,21 +113,7 @@ export function feedbackBridge(device, stats) {
     const bytes = width * height * 4
     const start = performance.now()
     try {
-      if (slot.bytes !== bytes) {
-        slot.texture?.destroy()
-        slot.buffer?.destroy()
-        slot.texture = device.createTexture({
-          size,
-          format: 'rgba8unorm',
-          usage:
-            GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT,
-        })
-        slot.buffer = device.createBuffer({
-          size: bytes,
-          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-        })
-        slot.bytes = bytes
-      }
+      reserve(slot, height)
       renderer.setRenderTarget(null)
       renderer.setViewport(0, 0, width, height)
       renderer.autoClear = false
@@ -159,5 +176,5 @@ export function feedbackBridge(device, stats) {
       fail(error)
     }
   }
-  return { enqueue, flush, strip }
+  return { enqueue, flush, strip, prepare }
 }

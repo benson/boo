@@ -9,13 +9,14 @@ import { reconstruction } from './reconstruct.js'
 import { retireDepth, waterRows, clipBands, sourceRect } from './tiles.js'
 import { feedbackBridge } from './feedback-bridge.js'
 import { channel, sealCopies, transfers, setFeedbackBridge } from './readback.js'
+import { updateHall } from './hall-block.js'
 import { initPerf, mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { limbPasses, showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
 import { bubbles, entrain, beads, wetLens } from './entrainment.js'
 import { drawFluid, particlePasses } from './particle-view.js'
-import { computeDevice, mpmReady, boundaryPass } from './mpm.js'
+import { prepareMPM, computeDevice, mpmReady, boundaryPass } from './mpm.js'
 import {
   setCluster,
   mask,
@@ -391,12 +392,13 @@ function copyOpaque(rect) {
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, renderer.properties.get(refract).__webglFramebuffer)
 }
 const sourceRegion = new T.Vector4()
-const indirectOnly = new Uint32Array(128)
+
 water.layers.enable(3)
 const readyRooms = new Set()
 let placeholder
-export async function prepareView(room) {
+export async function prepareView(room, sea) {
   const n = room.n
+  updateHall(renderer, uniforms)
   camera.updateMatrixWorld()
   const animal = oceanPasses(n)
   const fluid = particlePasses(camera, water.material)
@@ -407,6 +409,10 @@ export async function prepareView(room) {
   await images
   progress(0.38, 'Preparing particle fluid')
   const particle = await mpmReady
+  renderer.initRenderTarget(probeTarget)
+  renderer.initRenderTarget(sight)
+  if (sea) feedback?.prepare(sea)
+  prepareMPM(sea, quality)
   if (readyRooms.has(n)) {
     progress(0.96, 'Preparing first frame')
     return
@@ -414,8 +420,8 @@ export async function prepareView(room) {
   const { quad: wave, continuation, resolve, gather, detailPass } = waterPasses
   const common = [
     ...animal.warm,
-    ['16/3', [wave, continuation]],
-    ['16/2', [resolve]],
+    ['16/3/0/none', [wave, continuation]],
+    ['16/2/0/none', [resolve]],
     [
       '16',
       [
@@ -433,10 +439,15 @@ export async function prepareView(room) {
     ],
     ['red16', [mask, ...animal.shadow]],
     ['red32', animal.top],
-    ['32', [...swellPasses, advection]],
-    ['rg32', [horizontal]],
-    ['rg16', [microSlope]],
+    ['32/1/0/none', [...swellPasses, advection]],
+    ['rg32/1/0/none', [horizontal]],
+    ['rg16/1/0/none', [microSlope]],
     ['16', animal.list],
+    [
+      '16/1/0/none',
+      [gather, detailPass, ...filmPasses(), dust, shafts, fixed, interfaceLight, derivatives],
+    ],
+    ['red16/1/0/none', [mask]],
     ['16', sprayPasses],
     [
       '8',
@@ -457,6 +468,7 @@ export async function prepareView(room) {
         ...(present ? [present] : []),
       ],
     ],
+    ['8/1/0/none', [visibility, probe]],
     ['8', [quadWith(post[2]), quadWith(post[3])]],
   ]
   if (particle)
@@ -497,6 +509,7 @@ export async function prepareView(room) {
     const groups = [
       ['8', roomPasses, scene],
       ['16', hall, scene],
+      ['16/1/0/stencil', [...roomPasses, aperture], scene],
     ]
     if (tier.samples)
       groups.push(['16/1/4', hall, scene], ['16/1/4', animal.list], ['16/1/4', sprayPasses])
@@ -673,6 +686,7 @@ export function draw(p, room, hall) {
   const { r, g, b } = scene.fog.color
   uniforms.airFog.value.set(r, g, b, scene.fog.density)
   showArm(scene, p.grab)
+  updateHall(renderer, uniforms)
   water.visible = false
   const length = uniforms.poolLength.value
   water.position.z = -length / 2
@@ -805,21 +819,21 @@ export function draw(p, room, hall) {
       shared || sea.zones?.visible
         ? sourceRegion.set(0, 0, w, h)
         : sourceRect(sourceRegion, clip, length, height, camera.near, w, h)
-    const old = lighting.cells.value
+    const old = lighting.indirectOnly.value
     if (!reuse) {
       refract.scissor.copy(rect)
       refract.scissorTest = rect.z < w || rect.w < h
       // Only in the separate transmission capture. Keep the bake, wet
       // response, volumetric light and caustics. The room, planar, wet
       // lens and shared Balanced draw always retain the analytic lamps.
-      if (!shared) lighting.cells.value = indirectOnly
+      if (!shared) lighting.indirectOnly.value = true
     }
     renderer.setRenderTarget(reuse ? hdr : refract)
     if (!omit('Room + refraction')) {
       renderer.render(scene, camera)
       if (reuse) copyOpaque(rect)
     }
-    lighting.cells.value = old
+    lighting.indirectOnly.value = old
     refract.scissorTest = false
     water.visible = immersion > 0
   }

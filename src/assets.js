@@ -1,3 +1,4 @@
+import { ahead } from './idle.js'
 export function asset(name) {
   return import.meta.env.BASE_URL + 'assets/' + name + '?v=' + __ASSET_VERSIONS__[name]
 }
@@ -23,9 +24,9 @@ export function prefetch(name) {
   next = null
   if (!name || navigator.connection?.saveData) return
   const controller = new AbortController()
-  const bytes = request(name, 'low', controller.signal)
-    .then((r) => r.arrayBuffer())
-    .catch(() => null)
+  const bytes = ahead(() => request(name, 'low', controller.signal), controller.signal).catch(
+    () => null,
+  )
   next = { name, controller, bytes }
 }
 
@@ -34,12 +35,13 @@ export async function model(loader, name, priority = 'auto') {
   if (next?.name === name) {
     const pending = next
     next = null
-    data = await pending.bytes
+    const parts = await pending.bytes
+    if (parts) data = new Blob(parts)
   }
   if (!data && !packed) return loader.loadAsync(asset(name))
   const response = data ? new Response(data) : await request(name, priority)
   const bytes = packed
     ? await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-    : data
+    : await response.arrayBuffer()
   return loader.parseAsync(bytes, '')
 }
