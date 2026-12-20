@@ -81,7 +81,12 @@ uniform sampler2D state,transport,detail,mask;
 uniform vec3 extent;
 uniform vec2 stepSize;
 uniform int count;
-uniform bool first,waveRoom,moving,fountains;
+#ifdef CONTINUE_WAVE
+const bool first=false;
+#else
+uniform bool first;
+#endif
+uniform bool waveRoom,moving,fountains;
 uniform sampler2D sweptBed,exchange;
 uniform int patchCount;
 uniform vec2 patchOrigin[4];
@@ -277,6 +282,10 @@ void main(){
 }`,
 )
 
+// The second half of a fixed step never reads the impulse list.
+// Strip its dynamic loop and uniform array before linking on Metal.
+const continuation = pass(u, quad.material.fragmentShader)
+continuation.material.defines = { CONTINUE_WAVE: 1 }
 const targets = [0, 1].map(
   () => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, count: 3, depthBuffer: false }),
 )
@@ -368,15 +377,24 @@ export const sampleField = `
  }
  float shortLevel(vec2 uv){vec4 h=texture2D(ripples,uv);return h.r+h.a;}
  float elevation(vec2 uv){return longLevel(uv)+shortLevel(uv);}
- vec2 slope(vec2 st){
+ // The atlas uses both slope and curvature. Other consumers compile
+ // out the unused centre tap, with the same four-neighbour stencil.
+ vec2 slope(vec2 st,out float lap){
    vec2 d=stepSize/extent.yz;
-   vec2 large=vec2(longLevel(st-vec2(d.x,0.))-longLevel(st+vec2(d.x,0.)),
-               longLevel(st+vec2(0.,d.y))-longLevel(st-vec2(0.,d.y)))/(2.*stepSize);
+   vec2 u=vec2(d.x,0.),v=vec2(0.,d.y);
+   vec4 h=vec4(texture2D(heights,st+u).r,texture2D(heights,st-u).r,
+               texture2D(heights,st+v).r,texture2D(heights,st-v).r);
+   lap=h.x+h.y+h.z+h.w-4.*texture2D(heights,st).r;
+   vec2 a=texture2D(capillary,st+u).yz,b=texture2D(capillary,st-u).yz;
+   vec2 c=texture2D(capillary,st+v).yz,e=texture2D(capillary,st-v).yz;
+   vec2 large=vec2((h.y+b.x+b.y)-(h.x+a.x+a.y),
+                   (h.z+c.x+c.y)-(h.w+e.x+e.y))/(2.*stepSize);
    vec2 texel=1./vec2(textureSize(ripples,0));
    vec2 X=vec2(texel.x,0.),Y=vec2(0.,texel.y);
    return large+vec2(shortLevel(st-X)-shortLevel(st+X),
                  shortLevel(st+Y)-shortLevel(st-Y))/(2.*texel*extent.yz);
  }
+ vec2 slope(vec2 st){float lap;return slope(st,lap);}
 `
 
 // One small readback per rendered frame. Rigs and the swimmer consume
@@ -544,7 +562,8 @@ export function surface(renderer, sea, tier, p) {
       u.count.value = frame.inputs.length / 4
       u.sources.value.set(frame.inputs)
       for (let i = 0; i < 2; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
-      for (const first of [true, false]) {
+      for (let sub = 0; sub < 2; sub++) {
+        const first = sub === 0
         u.first.value = first
         u.state.value = targets[0].texture
         u.transport.value = targets[0].textures[1]
@@ -568,7 +587,7 @@ export function surface(renderer, sea, tier, p) {
           }) ?? receive(sea, u)
         u.linked.value = !!u.exchange.value
         renderer.setRenderTarget(targets[1])
-        renderer.render(quad, eye)
+        renderer.render(first ? quad : continuation, eye)
         targets.reverse()
       }
       mark('Capillaries')
@@ -576,11 +595,13 @@ export function surface(renderer, sea, tier, p) {
         u.shortState.value = fine[0].texture
         u.transport.value = targets[0].textures[1]
         u.impactCount.value = Math.min(4, frame.impacts.length)
-        frame.impacts
-          .slice(0, 4)
-          .forEach(({ x, s, vy, r }, i) =>
-            u.impacts.value.set([x, s, (vy * vy * 4 * Math.PI * r * r * r) / 3, 0], 4 * i),
-          )
+        const entries = u.impacts.value
+        for (let i = 0; i < u.impactCount.value; i++) {
+          const { x, s, vy, r } = frame.impacts[i]
+          entries[i * 4] = x
+          entries[i * 4 + 1] = s
+          entries[i * 4 + 2] = (vy * vy * 4 * Math.PI * r * r * r) / 3
+        }
         renderer.setRenderTarget(fine[1])
         renderer.render(detailPass, eye)
         fine.reverse()
@@ -620,4 +641,4 @@ export function surface(renderer, sea, tier, p) {
   renderer.setRenderTarget(null)
 }
 
-export const waterPasses = { quad, resolve, gather, detailPass }
+export const waterPasses = { quad, continuation, resolve, gather, detailPass }

@@ -265,9 +265,12 @@ export function locate(m, sea, p) {
       i++
     ) {
       const k = j * nx + i
+      // At low vertical speeds no slope can trigger a zone. Skip the
+      // four neighbours unless the hide has reached this column.
+      const breach = bed[k] > h[k] - 0.16 && bed[k] > -0.5
+      if (v[k] <= 0.23 && !breach) continue
       const slope =
         Math.hypot((h[k + 1] - h[k - 1]) / sea.dx, (h[k + nx] - h[k - nx]) / sea.ds) * 0.5
-      const breach = bed[k] > h[k] - 0.16 && bed[k] > -0.5
       if (
         v[k] > 1.1 ||
         (slope > 0.55 && v[k] > 0.23 && Math.hypot(sea.u[k], sea.w[k]) * slope > 0.42) ||

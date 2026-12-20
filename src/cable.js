@@ -58,7 +58,29 @@ export function rigCable(b) {
     wet: displaced(-initial[i]),
     tilt: 0,
     yaw: 0,
+    oldY: initial[i],
+    level: 0,
+    bed: -300,
   }))
+  // Keep the five internal tension/drag substeps in contiguous binary64
+  // storage. Only publish once to the objects shared with rendering and
+  // collision. Slots zero and n+1 are the two fixed fairleads.
+  const a = () => new Float64Array(count + 2)
+  b.chain = {
+    x: a(),
+    y: a(),
+    vx: a(),
+    vy: a(),
+    tx: a(),
+    ty: a(),
+    mass: a(),
+    bed: a(),
+    up: a(),
+    across: a(),
+    level: a(),
+    share: a(),
+    hit: a(),
+  }
   b.y = rest + radius
   b.load = 0
 }
@@ -82,79 +104,82 @@ export function stepCable(b, p, sea) {
     n = list.length,
     on = p.grounded === b
   const oldX = on ? footing(b, p.s, 'x') : 0
+  const { x, y, vx, vy, tx, ty, mass, bed, up, across, level, share, hit } = b.chain
   let weight = 0,
     impact = 0
-  for (const f of list) {
-    f.oldY = f.y
-    f.level = sea.sample(f.x, f.s)
-    f.bed = sea.sample(f.x, f.s, sea.bed)
-    f.up = sea.sample(f.x, f.s, sea.v)
-    f.across = sea.sample(f.x, f.s, sea.u)
-    f.share = on ? max(0, 1 - abs(f.s - p.s) / 0.48) : 0
-    f.hit = b.load ? max(0, 1 - abs(f.s - b.strike) / 0.54) : 0
-    weight += f.share
-    impact += f.hit
+  x[0] = x[n + 1] = b.x0
+  y[0] = y[n + 1] = 0.17
+  for (let i = 1; i <= n; i++) {
+    const f = list[i - 1]
+    x[i] = f.x
+    f.oldY = y[i] = f.y
+    vx[i] = f.vx
+    vy[i] = f.vy
+    level[i] = f.level = sea.sample(f.x, f.s)
+    bed[i] = f.bed = sea.sample(f.x, f.s, sea.bed)
+    up[i] = sea.sample(f.x, f.s, sea.v)
+    across[i] = sea.sample(f.x, f.s, sea.u)
+    share[i] = on ? max(0, 1 - abs(f.s - p.s) / 0.48) : 0
+    hit[i] = b.load ? max(0, 1 - abs(f.s - b.strike) / 0.54) : 0
+    weight += share[i]
+    impact += hit[i]
   }
   const steps = 5,
     h = dt / steps
+  const extra = p.grab?.support === b ? 130 * p.grab.load : 0
   for (let k = 0; k < steps; k++) {
     let extension = 0
     for (let i = 0; i <= n; i++) {
-      const a = list[i - 1],
-        c = list[i]
-      const dx = (c?.x ?? b.x0) - (a?.x ?? b.x0),
-        dy = (c?.y ?? 0.17) - (a?.y ?? 0.17)
-      const l = a && c ? pitch : pitch / 2
+      const dx = x[i + 1] - x[i],
+        dy = y[i + 1] - y[i]
+      const l = i && i < n ? pitch : pitch / 2
       const len = sqrt(l * l + dx * dx + dy * dy)
       extension += len - l
-      const x = dx / len,
-        y = dy / len
-      if (a) {
-        a.tx += x
-        a.ty += y
+      const u = dx / len,
+        v = dy / len
+      if (i) {
+        tx[i] += u
+        ty[i] += v
       }
-      if (c) {
-        c.tx = -x
-        c.ty = -y
-      }
+      tx[i + 1] = -u
+      ty[i + 1] = -v
     }
     const tension = 650 + (16000 * extension) / b.l
-    for (const f of list) {
-      const extra = p.grab?.support === b ? 130 * p.grab.load : 0
-      const load = ((72 + extra) * f.share) / (weight || 1)
-      f.wet = displaced(f.level - f.y)
-      // Includes entrained water accelerating with each float, and
-      // partially submerged projected area for cross-flow drag.
-      const wet = min(1, f.wet / 4)
-      const mass = dry + 0.5 + f.wet * 0.72
-      const ux = f.across - f.vx,
-        uy = f.up - f.vy
-      const kick = (b.load * f.hit) / (impact || 1)
-      f.vx += (h * (tension * f.tx + ux * (4 + wet * (9 + 26 * abs(ux))))) / mass
-      f.vy +=
+    for (let i = 1; i <= n; i++) {
+      const load = ((72 + extra) * share[i]) / (weight || 1)
+      mass[i] = displaced(level[i] - y[i])
+      const wet = min(1, mass[i] / 4)
+      const inertia = dry + 0.5 + mass[i] * 0.72
+      const ux = across[i] - vx[i],
+        uy = up[i] - vy[i]
+      const kick = (b.load * hit[i]) / (impact || 1)
+      vx[i] += (h * (tension * tx[i] + ux * (4 + wet * (9 + 26 * abs(ux))))) / inertia
+      vy[i] +=
         (h *
-          (tension * f.ty +
-            g * (f.wet - dry - load) +
+          (tension * ty[i] +
+            g * (mass[i] - dry - load) +
             uy * (5 + wet * (13 + 16 * abs(uy))) -
             kick / dt)) /
-        (mass + load)
-      f.x += h * f.vx
-      f.y += h * f.vy
-      // Unilateral contact when the back actually breaks through.
-      if (f.y < f.bed + radius) {
-        f.y = f.bed + radius
-        f.vy = max(0, f.vy)
+        (inertia + load)
+      x[i] += h * vx[i]
+      y[i] += h * vy[i]
+      if (y[i] < bed[i] + radius) {
+        y[i] = bed[i] + radius
+        vy[i] = max(0, vy[i])
       }
     }
   }
   b.load = 0
-  for (let i = 0; i < n; i++) {
-    const f = list[i],
-      a = list[i - 1],
-      c = list[i + 1]
-    const span = (a && c ? 2 : 1.5) * pitch
-    f.tilt = Math.atan2((c?.y ?? 0.17) - (a?.y ?? 0.17), span)
-    f.yaw = Math.atan2((a?.x ?? b.x0) - (c?.x ?? b.x0), span)
+  for (let i = 1; i <= n; i++) {
+    const f = list[i - 1]
+    f.x = x[i]
+    f.y = y[i]
+    f.vx = vx[i]
+    f.vy = vy[i]
+    f.wet = mass[i]
+    const span = (i > 1 && i < n ? 2 : 1.5) * pitch
+    f.tilt = Math.atan2(y[i + 1] - y[i - 1], span)
+    f.yaw = Math.atan2(x[i - 1] - x[i + 1], span)
   }
   if (on) p.x += footing(b, p.s, 'x') - oldX
   b.x = footing(b, b.s, 'x')

@@ -4,7 +4,7 @@ import { begin, enabled, simulationTime, copyTime } from './perf.js'
 import { soles, walk } from './soles.js'
 import { installServices } from './services.js'
 import { basinFor, solve } from './buoyancy.js'
-import { FrameBudget, tiers } from './quality.js'
+import { FrameBudget, Cadence, tiers } from './quality.js'
 import { crest, spawn, tick, stare, atExit, retryPoint } from './game.js'
 import { renderer, resize, draw, prepareView } from './view.js'
 import { pose, enter, stream } from './rooms.js'
@@ -35,6 +35,9 @@ let active = false,
   acc = 0
 
 const budget = new FrameBudget()
+const cadence = new Cadence()
+const previous = { x: 0, y: 0, s: 0 }
+let interpolate = false
 const quality = $('#quality')
 const requested = new URLSearchParams(location.search).get('quality')
 const preference = Object.hasOwn(tiers, requested) ? requested : localStorage.getItem('boo.quality')
@@ -55,12 +58,12 @@ quality.onchange = () => {
 }
 $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
-function render(state = p) {
+function render(state = p, from = null, fraction = 1) {
   const t = enabled ? performance.now() : 0
   pollCopies()
   if (enabled) copyTime(t)
   begin(renderer, room.n, tiers[quality.value] ?? tiers[budget.tier], state.sea)
-  pose(room, state)
+  pose(room, state, from, fraction)
   return draw(state, room.n, room)
 }
 
@@ -139,6 +142,8 @@ async function change(n, restart = false, transition = false) {
   if (!restart) retry = undefined
   loading = true
   startup.begin(n)
+  interpolate = false
+  cadence.reset()
   progress(0, 'Loading room')
   $('#play').disabled = true
   $('#rooms').inert = true
@@ -275,6 +280,7 @@ $('#new').onclick = () => play(true)
 
 function capture(locked) {
   active = locked
+  cadence.reset()
   const request = pending
   let transition
   pending = undefined
@@ -372,8 +378,9 @@ function frame(now) {
     return
   }
   if (!active) return
+  const lastPresented = last
   last = now
-  return advance(dt)
+  return advance(cadence.consume((now - lastPresented) / 1000))
 }
 function simulate(input) {
   const t = enabled ? performance.now() : 0
@@ -401,6 +408,10 @@ function advance(dt) {
   } else {
     acc += dt
     while (acc >= step && !p.death) {
+      previous.x = p.x
+      previous.y = p.y
+      previous.s = p.s
+      interpolate = true
       simulate(keys)
       acc -= step
     }
@@ -423,7 +434,9 @@ function advance(dt) {
       return
     }
   }
-  const rate = render()
+  // Blend only the camera translation. Inputs, collision and the
+  // player's position in the water stay on exact simulation ticks.
+  const rate = render(p, interpolate && !p.death && !p.ride ? previous : null, acc / step)
   if (!p.ride && !p.death) stare(p, rate, dt, room.n)
   listener?.listen(p)
   sound(p, room.audio ?? room)

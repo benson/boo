@@ -42,7 +42,9 @@ function furnish(room) {
 }
 function load(n, priority) {
   if (!cache.has(n)) {
-    const request = model(loader, 'room' + n + '.glb', priority).then(prepareBath)
+    const request = model(loader, 'room' + n + '.glb', priority).then((data) =>
+      prepareBath(data, n),
+    )
     cache.set(n, request)
     request.catch(() => cache.delete(n))
   }
@@ -346,7 +348,7 @@ function bindTrays(hall, trays) {
   })
 }
 const transform = new T.Object3D()
-export function pose(room, p) {
+export function pose(room, p, from = null, fraction = 1) {
   swing(room, p)
   mark('Wet footprints')
   resolveDeck(room.deck, p.time)
@@ -399,6 +401,12 @@ export function pose(room, p) {
   room.trim()
   room.rails()
   camera.position.set(p.x, p.y + 1.65, -p.s)
+  if (from) {
+    const t = 1 - fraction
+    camera.position.x += t * (from.x - p.x)
+    camera.position.y += t * (from.y - p.y)
+    camera.position.z -= t * (from.s - p.s)
+  }
   camera.rotation.set(p.pitch, p.yaw, (-p.sway * Math.PI) / 15, 'YXZ')
   if (p.swimming) camera.rotateX(0.022 * Math.sin(2 * Math.PI * p.stroke))
   if (p.sea && p.stare > 5.1) {

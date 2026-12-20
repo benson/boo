@@ -1,3 +1,4 @@
+import { binLight } from './clusters.js'
 import * as T from 'three'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import { grip } from './swimming.js'
@@ -18,12 +19,14 @@ const flux = rectTarget(),
     depthBuffer: false,
   })
 const clearColor = new T.Color()
-let lastCount = -1
+let lastCount = -1,
+  cachedFrom = 20
 const eye = new T.Camera()
 let lamps, blocks, mounts
 const seconds = { value: 0 },
   movingBank = { value: false }
 export const lighting = {
+  cells: { value: new Uint32Array(128) },
   portFlux: { value: 0 },
   eyeshine: { value: Array.from({ length: 8 }, () => new T.Vector4()) },
   lampX: { value: Array.from({ length: 8 }, () => new T.Vector3()) },
@@ -107,6 +110,7 @@ export function fixtures(hall, n, list, trays, ladders) {
   lighting.bounds.value.set(n === 1 ? -10.8 : -half, 2 * half, marker.userData.length)
   const out = []
   lastCount = -1
+  cachedFrom = 20
   mounts = []
   for (const l of lamps) {
     if (l.port) continue
@@ -262,10 +266,10 @@ const shafts = batch({
      return;
    }
    vec2 uv=(foot-vec2(bounds.x,0.))/bounds.yz;
-   vec2 delta=stepSize/extent.yz;
    vec2 st=(foot-vec2(extent.x,0.))/extent.yz;
    // Transform the water normal into this fixture's footprint basis.
-   vec2 normal=(slope(st)*vec2(1.,-1.))*mat2(right,-right.y,right.x);
+   float lap;
+   vec2 normal=(slope(st,lap)*vec2(1.,-1.))*mat2(right,-right.y,right.x);
    vec2 bent=local-normal*min(1.4,spread*.17);
    float block=textureLod(occluders,uv,min(4.,log2(1.+spread*.29))).r;
    // A diffuser has a wide shoulder as well as its central beam. Put
@@ -275,9 +279,7 @@ const shafts = batch({
    float direct=.68*exp(-1.52*r2);
    float wide=(.32/4.)*exp((-.38)*r2)*(1.-smoothstep(10.,14.44,r2));
    float energy=power*(direct+wide)*(1.-.89*block);
-   float lap=texture2D(heights,st+vec2(delta.x,0.)).r+texture2D(heights,st-vec2(delta.x,0.)).r+
-     texture2D(heights,st+vec2(0.,delta.y)).r+texture2D(heights,st-vec2(0.,delta.y)).r-
-     4.*texture2D(heights,st).r;
+
    float focus=clamp(1.-lap*min(11.,1.+spread)*.13/dot(stepSize,stepSize),.18,3.);
    gl_FragColor=energy*vec4(1.,beam,focus);
  }`,
@@ -308,6 +310,7 @@ export function setCluster(scene, tier) {
   const count = tier.shadows > 35 ? 8 : tier.shadows > 20 ? 5 : 3
   while (cluster.length < count) {
     const lamp = new T.RectAreaLight()
+    lamp.layers.enable(3)
     scene.add(lamp)
     cluster.push(lamp)
   }
@@ -316,6 +319,9 @@ export function setCluster(scene, tier) {
 }
 export function illuminate(renderer, scene, camera, tier, time) {
   const count = setCluster(scene, tier)
+  // Underwater slices respond to every wave. Air slices only depend on
+  // fixtures. Cache complete rows above both current and previous mounts.
+  let dynamic = movingBank.value ? 20 : 12
   if (mounts.length) {
     const data = shafts.geometry.attributes.source.data
     for (const { deck: b, position: p, rest: r, start } of mounts) {
@@ -324,6 +330,7 @@ export function illuminate(renderer, scene, camera, tier, time) {
         r.y + b.y - b.top + b.roll * (r.x - b.x0) + b.tilt * (r.z + b.s0),
         r.z + b.s0 - b.s,
       )
+      dynamic = Math.max(dynamic, p.y + 0.18 > 4 * lighting.airStep.value ? 20 : 16)
       for (let i = start; i < start + layers * stride; i += stride) {
         data.array[i] = p.x
         data.array[i + 1] = p.y
@@ -335,6 +342,8 @@ export function illuminate(renderer, scene, camera, tier, time) {
   for (const l of lamps) l.distance = l.position.distanceTo(camera.position)
   lamps.sort((a, b) => a.distance - b.distance)
   const limit = lamps[count]?.distance ?? 100
+  const words = lighting.cells.value
+  words.fill(0)
   cluster.forEach((o, i) => {
     const l = lamps[i]
     if (!l) {
@@ -356,6 +365,10 @@ export function illuminate(renderer, scene, camera, tier, time) {
     o.intensity =
       (0.068 * l.power * dim * T.MathUtils.smoothstep(limit - l.distance, 0, 1.6)) /
       (l.width * l.height)
+    if (o.intensity > 0) {
+      const d = lighting.bounds.value
+      binLight(words, i, o.position, l.normal, d.y, d.z, d.x)
+    }
   })
   // Keep reflected rectangles on the cornea in hall space.
   lighting.eyeshine.value.forEach((light, i) => {
@@ -375,7 +388,12 @@ export function illuminate(renderer, scene, camera, tier, time) {
   let dirty = lastCount !== blocks.length || cover.width !== res * 2 || cover.height !== rows * 2
   lastCount = blocks.length
   cover.setSize(res * 2, rows * 2)
+  if (flux.width !== res * 4 || flux.height !== rows * 5) cachedFrom = 20
   flux.setSize(res * 4, rows * 5)
+  const live = Math.max(cachedFrom, dynamic)
+  flux.scissor.set(0, 0, res * 4, (rows * live) / 4)
+  flux.scissorTest = live < 20
+  cachedFrom = dynamic
   seconds.value = time
   mask.geometry.instanceCount = blocks.length
   const data = hulls.array
@@ -393,7 +411,13 @@ export function illuminate(renderer, scene, camera, tier, time) {
       data[k + 6] !== +(b.type === 'ring')
     ) {
       dirty = true
-      data.set([b.x, b.s, b.w, b.l, Math.cos(a), Math.sin(a), +(b.type === 'ring'), 0], k)
+      data[k] = b.x
+      data[k + 1] = b.s
+      data[k + 2] = b.w
+      data[k + 3] = b.l
+      data[k + 4] = Math.cos(a)
+      data[k + 5] = Math.sin(a)
+      data[k + 6] = +(b.type === 'ring')
     }
   }
   const color = renderer.getClearColor(clearColor),

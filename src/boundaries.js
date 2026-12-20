@@ -230,7 +230,12 @@ export function section(sea, grid) {
         const vx = (x - old.x) / elapsed,
           vs = (s - old.s) / elapsed,
           vz = (old.y - b.y) / elapsed
-        history.set(b, { x, s, y: b.y })
+        if (old === b) history.set(b, { x, s, y: b.y })
+        else {
+          old.x = x
+          old.s = s
+          old.y = b.y
+        }
         // Surface floats reflect part of the flux, transmitting the rest
         // underneath. Account for immersion and retain the ring aperture.
         const ring = type === 'ring'

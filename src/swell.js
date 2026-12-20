@@ -94,10 +94,11 @@ const u = {
   walls: {},
   rates: {},
   history: {},
+  localRate: {},
   runoff: { value: new T.Vector3() },
 }
 const shared = `
-uniform sampler2D shape,now,then,old,flux,rates,history;
+uniform sampler2D shape,now,then,old,flux,rates,history,localRate;
 uniform vec2 dx;
 uniform float fraction,span,pressure;
 uniform bool reset,walls;
@@ -168,7 +169,7 @@ void main(){
  vec2 prior=reset?vec2(0.):texelFetch(history,i,0).rg;
  v=mix(prior,v,1.-exp(-span*sqrt(g/scale)));`
  }
- gl_FragColor=vec4(v,local.z,0.);
+ gl_FragColor=vec4(v,${horizontal ? '0.' : 'texelFetch(localRate,i,0).z'},0.);
 }`)
 }
 const horizontal = spread(true),
@@ -274,6 +275,9 @@ const pair = (filter = T.LinearFilter) =>
   )
 const transfer = pair(T.NearestFilter),
   memory = pair(T.NearestFilter)
+// The top layer never spreads. Keep it in the source texture until
+// the vertical pass, so all 57 vertical taps use two-channel storage.
+transfer[1].texture.format = T.RGFormat
 const state = pair(),
   q = pair(),
   eye = new T.Camera()
@@ -356,6 +360,7 @@ export function advanceSwell(renderer, sea, tier) {
   u.history.value = memory[0].texture
   renderer.setRenderTarget(transfer[0])
   renderer.render(split, eye)
+  u.localRate.value = transfer[0].texture
   u.rates.value = transfer[0].texture
   renderer.setRenderTarget(transfer[1])
   renderer.render(horizontal, eye)
@@ -380,7 +385,10 @@ export function advanceSwell(renderer, sea, tier) {
   top.reverse()
   longMode.surge.value = state[0].texture
   longMode.discharge.value = q[0].texture
-  sea.longMode = { L, pad, state: state[0], top: top[0], shape: u.shape.value, dx: u.dx.value }
+  if (reset) sea.longMode = { L, pad, shape: u.shape.value, dx: u.dx.value }
+  sea.longMode.state = state[0]
+  sea.longMode.top = top[0]
 }
 
-export const swellPasses = [split, horizontal, vertical, rinse, faces, balance]
+export const swellPasses = [split, vertical, rinse, faces, balance]
+export { horizontal }

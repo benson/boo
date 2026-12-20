@@ -17,7 +17,11 @@ function target(kind) {
       kind,
       new T.WebGLRenderTarget(4, 4, {
         type,
-        format: precision.startsWith('red') ? T.RedFormat : T.RGBAFormat,
+        format: precision.startsWith('red')
+          ? T.RedFormat
+          : precision === 'rg32'
+            ? T.RGFormat
+            : T.RGBAFormat,
         count: Number(count) || 1,
         samples: Number(samples) || 0,
         resolveDepthBuffer: false,
