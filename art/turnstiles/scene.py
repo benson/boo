@@ -2,6 +2,7 @@
 
 import sys
 from collections import defaultdict
+from contextlib import contextmanager
 from math import cos, pi, radians, sin
 from pathlib import Path
 from random import Random
@@ -113,7 +114,28 @@ material("Spray", "a3eef2", 0.09, emit=0.23)
 names = list(materials)
 
 
+pivots = []
+joint = 0
+
+
+def pivot(kind, x, s, y, axis, length):
+    pivots.append([float(kind), x, s, y, *axis, length])
+    return len(pivots)
+
+
+@contextmanager
+def moving(slot):
+    global joint
+    joint = slot
+    try:
+        yield
+    finally:
+        joint = 0
+
+
 def solid(points, faces, mat, bevel, batch="Detail", segments=1):
+    if joint:
+        batch += f"@{joint}"
     verts, polys, indices = batches[batch, bevel, segments]
     offset = len(verts)
     verts.extend(points)
@@ -191,6 +213,8 @@ def label(x, y, z, text, size, mat="Coal", angle=0):
     obj = bpy.data.objects.new(text, curve)
     scene.collection.objects.link(obj)
     obj.location, obj.rotation_euler = (x, y, z), (pi / 2, 0, angle)
+    if joint:
+        obj["joint"] = joint
     letters.append(obj)
 
 
@@ -549,9 +573,15 @@ def entrance():
             rod(arm(0.88), arm(1.04), 0.041, "Petrol")
 
 
+def bind_joint(mesh, slot):
+    attribute = mesh.attributes.new("_sway", "FLOAT", "POINT")
+    attribute.data.foreach_set("value", [float(slot)] * len(mesh.vertices))
+
+
 def assemble():
     groups = defaultdict(list)
     for (batch, radius, count), (vertices, faces, indices) in batches.items():
+        batch, _, slot = batch.partition("@")
         mesh = bpy.data.meshes.new(batch)
         mesh.from_pydata(vertices, [], faces)
         for m in materials.values():
@@ -580,6 +610,8 @@ def assemble():
                 loop[uv].uv = (a / 1.6, b / 1.6)
         bm.to_mesh(mesh)
         bm.free()
+        if slot:
+            bind_joint(mesh, slot)
         obj = bpy.data.objects.new(batch, mesh)
         scene.collection.objects.link(obj)
         groups[batch].append(obj)
@@ -596,6 +628,9 @@ def assemble():
         o.select_set(True)
     bpy.context.view_layer.objects.active = letters[0]
     bpy.ops.object.convert(target="MESH")
+    for obj in bpy.context.selected_objects:
+        if "joint" in obj:
+            bind_joint(obj.data, obj["joint"])
     bpy.ops.object.join()
     bpy.context.object.name = "Wayfinding"
     for name in ("Rope", "Raft", "Noodle", "Ring", "Grille", "Pad", "Bank", "Wheel", "Board", "Leaf"):
@@ -680,6 +715,8 @@ import lived
 lived.populate()
 assemble()
 bpy.data.objects["room"]["emitters"] = emitters
+if pivots:
+    bpy.data.objects["room"]["pivots"] = [v for row in pivots for v in row]
 if foundations:
     bpy.data.objects["room"]["foundations"] = foundations
 if "--preview" in sys.argv and room < 5:
@@ -775,6 +812,7 @@ def export():
     bpy.ops.export_scene.gltf(
         filepath=str(cache / "shell.glb"),
         export_extras=True,
+        export_attributes=True,
         export_format="GLB",
         export_image_format="NONE",
         export_vertex_color="ACTIVE",

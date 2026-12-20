@@ -391,7 +391,7 @@ void main(){
  vec2 point=vec2(st.x,fract(st.y*2.));
  if(st.y>.5){
    vec2 flow=texture2D(transport,point-.5/vec2(textureSize(state,0))).xy;
-   gl_FragColor=vec4(flow,moving?texture2D(sweptBed,point).b:-300.,0.);return;
+   gl_FragColor=vec4(flow,moving?texture2D(sweptBed,point).b:-300.,texture2D(state,point).w);return;
  }
  vec2 sum=vec2(0.);
  vec2 unit=1./vec2(textureSize(state,0));
@@ -429,6 +429,7 @@ function feedback(renderer, sea) {
   const half = T.DataUtils.fromHalfFloat
   for (let i = 0; i < sea.h.length; i++) {
     sea.h[i] = half(buffer[4 * i])
+    sea.wet[i] = half(buffer[4 * (sea.h.length + i) + 3])
     sea.bed[i] = half(buffer[4 * (sea.h.length + i) + 2])
     sea.u[i] = half(buffer[4 * (sea.h.length + i)])
     sea.w[i] = half(buffer[4 * (sea.h.length + i) + 1])

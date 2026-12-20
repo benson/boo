@@ -20,6 +20,41 @@ export function rescue({ n, mode }) {
   const ctx = canvas.getContext('2d')
   const shots = {}
   const trace = []
+  const clip = document.createElement('canvas')
+  clip.width = 1280
+  clip.height = 720
+  const save = (name, index) => {
+    clip.getContext('2d').drawImage(renderer.domElement, 0, 0, 1280, 720)
+    shots[name + '-' + String(index).padStart(4, '0')] = clip.toDataURL('image/webp', 0.9)
+  }
+  if (mode === 'cord') {
+    Object.assign(p, { x: 0.98, s: -1.13, y: 0.5, yaw: -1.11, pitch: 0.16 })
+    const joint = room.structure.joints.find((j) => j.kind === 6)
+    let peak = 0
+    for (let i = 0; i < 1136; i++) {
+      simulate(new Set())
+      simulate(new Set())
+      render()
+      stare(p, 1, 1 / 60, n)
+      const travel = joint.l * Math.hypot(joint.primary.x, joint.secondary.x)
+      peak = Math.max(peak, travel)
+      if (i % 60 === 0) trace.push([i / 60, Math.round(travel * 1000)])
+      if (i >= 536 && !(i % 2)) save('cord', (i - 536) / 2)
+    }
+    return { shots, peak, trace }
+  }
+  if (mode === 'trail') {
+    Object.assign(p, { x: 0.39, s: 0.56, y: 0.5, yaw: 0, pitch: -0.93 })
+    for (let i = 0; i < 15; i++) {
+      simulate(new Set())
+      simulate(new Set())
+      render()
+    }
+    shots.trail = renderer.domElement.toDataURL('image/webp', 0.96)
+    return { shots }
+  }
+  let record = false,
+    index = 0
   let frame = 0,
     spent = 0
   const grab = (name, slot) => {
@@ -41,6 +76,7 @@ export function rescue({ n, mode }) {
   function step(move, ascend = false) {
     const start = performance.now()
     const keys = ascend ? new Set(['Space', ...(move ? go : stop)]) : move ? go : stop
+    if (mode === 'steps' && move && !p.swimming && !p.escape && record) keys.add('ShiftLeft')
     simulate(keys)
     simulate(keys)
     if (frame % 60 === 0) trace.push([p.x, p.s, p.y, p.roof ?? 0].map((v) => +v.toFixed(2)))
@@ -63,6 +99,7 @@ export function rescue({ n, mode }) {
           }),
       )
     const rate = render()
+    if (record && frame % 2 === 0) save('walk', index++)
     if (mode === 'audit' && frame % 60 === 0)
       shots['second' + frame / 60] = renderer.domElement.toDataURL('image/webp', 0.94)
     stare(p, rate, 1 / 60, n)
@@ -88,6 +125,7 @@ export function rescue({ n, mode }) {
   while (p.swimTime < 3.85) step(false)
   grab('rising', 3)
   p.pitch = 0.13
+  record = mode === 'steps'
   while (p.swimming) {
     if (mode === 'audit' && frame >= 420) return { shots, trace, blocked: true }
     p.yaw = -Math.atan2(g.x - p.x, g.s - p.s)
@@ -98,6 +136,27 @@ export function rescue({ n, mode }) {
   if (p.grounded !== l.b || p.death || !shots.ladder) throw Error('Expected a clean climb')
   p.pitch = -0.65
   grab('out', 5)
+  if (record) {
+    const yaw = p.yaw
+    for (let i = 0; i < 367; i++) {
+      const turn = Math.min(1, i / 51),
+        back = Math.min(1, Math.max(0, (i - 220) / 68))
+      p.yaw =
+        yaw +
+        (Math.PI - yaw) * turn * turn * (3 - 2 * turn) -
+        Math.PI * back * back * (3 - 2 * back)
+      p.pitch = -0.65 - 0.19 * turn - 0.12 * back
+      step(i > 34 && i < 220)
+    }
+    grab('prints')
+    if (room.deck.marks.length < 5) throw Error('Missing walk back prints')
+  }
   shots.strip = canvas.toDataURL('image/webp', 0.95)
-  return { shots, seconds: frame / 60, panic: p.stare, fps: Math.round((frame * 1000) / spent) }
+  return {
+    shots,
+    marks: record ? room.deck.marks : undefined,
+    seconds: frame / 60,
+    panic: p.stare,
+    fps: Math.round((frame * 1000) / spent),
+  }
 }

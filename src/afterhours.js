@@ -4,10 +4,7 @@ import * as T from 'three'
 // the takeoff line. Tall screens have matching barriers on the apron.
 const dressing = [
   [],
-  [
-    ['Sandals', 1.32, 2.7, 0.5, -0.54],
-    ['trail', 0.46, 3.79],
-  ],
+  [['Sandals', 1.32, 2.7, 0.5, -0.54]],
   [
     ['Crate', -1.46, 2.5, 0.5, 0.28],
     ['Goggles', -1.18, 3.06, 0.5, -0.31],
@@ -41,10 +38,7 @@ const dressing = [
     ['Stall', 1.46, 2.95, 0.5, -0.15],
     ['Whistle', 1.49, 2.47, 0.5, -0.21],
   ],
-  [
-    ['trail', -0.68, 3.81],
-    ['Ball', 1.46, 3.39, 0.5, 0.66],
-  ],
+  [['Ball', 1.46, 3.39, 0.5, 0.66]],
   [
     ['Crate', -1.46, 52.28, 0.5, 0.48],
     ['Goggles', -0.96, 7, 0.55, -0.24],
@@ -101,23 +95,6 @@ export function dress(hall, n, kit) {
   group.name = 'Remnants'
   hall.add(group)
   for (const [type, x, s, h = 0.5, yaw = 0] of dressing[n]) {
-    if (type === 'trail') {
-      for (let i = 0; i < 6; i++) {
-        const foot = kit.getObjectByName('Print').clone()
-        const d = i % 2 ? 1 : -1
-        foot.position.set(x + d * 0.093 + 0.12 * Math.sin(i * 0.7), h + 0.002, -s + i * 0.38)
-        foot.rotation.y = -d * 0.13 + 0.18 * Math.cos(i * 0.7)
-        foot.scale.x = d
-        foot.material = new T.MeshBasicMaterial({
-          color: 0x164754,
-          transparent: true,
-          opacity: 0.6 - 0.07 * i,
-          depthWrite: false,
-        })
-        group.add(foot)
-      }
-      continue
-    }
     const prop = kit.getObjectByName(type).clone()
     prop.position.set(x, h + 0.002, -s)
     prop.rotation.y = yaw

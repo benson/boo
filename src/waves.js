@@ -43,6 +43,7 @@ export class Basin {
     Object.assign(this, { nx, ns, dx, ds })
     const N = nx * ns
     this.h = new Float32Array(N)
+    this.wet = new Float32Array(N)
     this.bed = new Float32Array(N).fill(-300)
     this.u = new Float32Array(N)
     this.w = new Float32Array(N)

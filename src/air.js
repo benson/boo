@@ -1,5 +1,31 @@
 import * as T from 'three'
 
+function jetSpeed(n, a, b, u, v, velocity, spread) {
+  const r = (a * u + b * v) * (n === 1 ? -1 : 1)
+  const lateral = a * v - b * u
+  return (
+    velocity *
+    (r >= 0 ? 1 : Math.exp(r / 0.65)) *
+    Math.exp(-0.5 * (lateral / spread) ** 2 - Math.abs(r) / 11)
+  )
+}
+
+// Use the same jet at the suspension's height as at the free surface.
+export function draftAt(n, vents, x, s, height) {
+  let across = 0,
+    along = 0
+  for (const jet of vents) {
+    const distance = Math.max(0, jet.y - height)
+    const spread = 1.1 + 0.26 * distance
+    const a = x - jet.x,
+      b = s - jet.s
+    const speed = jetSpeed(n, a, b, jet.u, jet.v, 3.6 / Math.sqrt(1 + 0.22 * distance), spread)
+    across += jet.u * speed
+    along += jet.v * speed
+  }
+  return [across, along]
+}
+
 // Static forcing in hall coordinates. RG = acceleration of the shallow
 // layer, B = net inlet volume per area per second, A = air dynamic pressure.
 export function forcing(sea, depth) {
@@ -21,12 +47,7 @@ export function forcing(sea, depth) {
       if (Math.abs(z) > spread * 5) continue
       for (let i = 0; i < nx; i++) {
         const a = (i + 0.5) * dx + left - x
-        const r = (a * u + z * v) * (sea.n === 1 ? -1 : 1)
-        const lateral = a * v - z * u
-        const plume =
-          velocity *
-          (r >= 0 ? 1 : Math.exp(r / 0.65)) *
-          Math.exp(-0.5 * (lateral / spread) ** 2 - Math.abs(r) / 11)
+        const plume = jetSpeed(sea.n, a, z, u, v, velocity, spread)
         const k = 4 * (j * nx + i)
         map[k] += plume * u
         map[k + 1] += plume * v
