@@ -13,6 +13,17 @@ export const seawater = {
   g: 0.924,
 }
 
+// A marine layer above the last doorway. Integrate constant haze and a
+// linear increase in extinction above 14 m along the sight line.
+export const coastalMist = `
+const vec3 overcast=vec3(1.48,1.58,1.5);
+vec3 aerial(vec3 colour,float metres,float lower,float upper){
+  float cloud=max(0.,upper-14.);
+  float mean=.00075+.00016*cloud*cloud/max(.001,upper-lower);
+  return mix(overcast,colour,exp(-mean*metres));
+}
+`
+
 export const transport = `
 const vec3 absorption=vec3(${seawater.absorption.join(',')});
 const vec3 scattering=vec3(${seawater.scattering.join(',')});

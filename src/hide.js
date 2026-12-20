@@ -1,12 +1,13 @@
 import { incident } from './lighting.js'
 
-import { transport } from './optics.js'
+import { transport, coastalMist } from './optics.js'
 
 // Pigment and strata stay in the rest frame. Light, shadows and the
 // reflected rectangles use the displaced world point.
 export const hideShader = `
 ${incident}
 ${transport}
+${coastalMist}
 uniform vec3 oceanOrigin,lampX[8],lampY[8];
 uniform vec4 eyeshine[8];
 uniform vec3 bathSize;
@@ -151,11 +152,15 @@ void main(){
     clamp(light.a/max(.02,light.r),.45,1.65);
  vec3 reflected=reflect(-v,normal);
  if(daylight){
-   if(world.y<.5)discard;
+   // In the direct view the displaced ocean depth-tests the waterline.
+   if(cameraPosition.y<.5 && world.y<.5)discard;
    float key=max(0.,dot(normal,normalize(vec3(.62,.64,.44))));
    vec3 air=albedo*(.75+1.73*key);
    air+=polish*vec3(.76,.89,.93)*(.018+.12*smoothstep(-.04,.06,reflected.y));
-   gl_FragColor=vec4(mix(air,vec3(1.48,1.58,1.5),smoothstep(32.,405.,d)),1.);
+   // In the virtual camera, only integrate to the plane. The ocean
+   // shader handles the leg from there to the real camera.
+   float path=cameraPosition.y<.5?d*(world.y-.5)/(world.y-cameraPosition.y):d;
+   gl_FragColor=vec4(aerial(air,path,max(.5,cameraPosition.y),world.y),1.);
    return;
  }
  float spec=0.;
