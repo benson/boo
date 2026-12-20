@@ -6,7 +6,7 @@ import { filmPasses } from './displacement.js'
 import { horizontal, swellPasses } from './swell.js'
 import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
-import { retireDepth, waterRows, clipBands } from './tiles.js'
+import { retireDepth, waterRows, clipBands, sourceRect } from './tiles.js'
 import { feedbackBridge } from './feedback-bridge.js'
 import { channel, sealCopies, transfers, setFeedbackBridge } from './readback.js'
 import { initPerf, mark, finish } from './perf.js'
@@ -20,7 +20,10 @@ import {
   setCluster,
   mask,
   shafts,
+  fixed,
+  interfaceLight,
   derivatives,
+  microSlope,
   illuminate,
   lighting,
   incident,
@@ -340,21 +343,30 @@ for (const pass of [dryPost, submergedPost]) {
 // refraction source. Keep the original normalized colour/depth formats
 // on the sampling side. Neither texture is attached while being read.
 const opaqueDepth = new T.DepthTexture(1, 1)
-const snapshot = new T.Mesh(
-  quad.geometry,
-  new T.ShaderMaterial({
-    depthFunc: T.AlwaysDepth,
-    uniforms: { image: { value: hdr.texture }, z: { value: opaqueDepth } },
-    vertexShader: quad.material.vertexShader,
-    fragmentShader: `uniform sampler2D image,z;
-  void main(){
-    ivec2 i=ivec2(gl_FragCoord.xy);
-    gl_FragColor=texelFetch(image,i,0);
-    gl_FragDepth=texelFetch(z,i,0).r;
-  }`,
-  }),
-)
-snapshot.frustumCulled = false
+// Both single-sample depth attachments use DEPTH_COMPONENT24. Blit
+// directly to normalized colour and depth without a fragment-depth
+// export or binding the two opaque textures for sampling.
+function copyOpaque(rect) {
+  renderer.setRenderTarget(refract)
+  const gl = renderer.getContext()
+  const { x, y, z: w, w: h } = rect
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, renderer.properties.get(hdr).__webglFramebuffer)
+  gl.blitFramebuffer(
+    x,
+    y,
+    x + w,
+    y + h,
+    x,
+    y,
+    x + w,
+    y + h,
+    gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT,
+    gl.NEAREST,
+  )
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, renderer.properties.get(refract).__webglFramebuffer)
+}
+const sourceRegion = new T.Vector4()
+const indirectOnly = new Uint32Array(128)
 water.layers.enable(3)
 const readyRooms = new Set()
 let placeholder
@@ -379,14 +391,29 @@ export async function prepareView(room) {
     ...animal.warm,
     ['16/3', [wave, continuation]],
     ['16/2', [resolve]],
-    ['16', [aperture, gather, detailPass, ...filmPasses(), dust, bubbles, shafts]],
+    [
+      '16',
+      [
+        aperture,
+        gather,
+        detailPass,
+        ...filmPasses(),
+        dust,
+        bubbles,
+        shafts,
+        fixed,
+        interfaceLight,
+        derivatives,
+      ],
+    ],
     ['red16', [mask, ...animal.shadow]],
     ['red32', animal.top],
-    ['32', [...swellPasses, advection, derivatives]],
+    ['32', [...swellPasses, advection]],
     ['rg32', [horizontal]],
+    ['rg16', [microSlope]],
     ['16', animal.list],
     ['16', sprayPasses],
-    ['8', [visibility, probe, snapshot]],
+    ['8', [visibility, probe]],
     [
       'display',
       [
@@ -730,12 +757,28 @@ export function draw(p, room, hall) {
   // have transparent jets interleaved with water in the main pass.
   const reuse = !hdr.samples && !dry && !deep && visible && room !== 3
   if (!dry && !deep && visible) {
-    renderer.setRenderTarget(reuse ? hdr : refract)
-    if (!omit('Room + refraction')) renderer.render(scene, camera)
-    if (reuse && !omit('Room + refraction')) {
-      renderer.setRenderTarget(refract)
-      renderer.render(snapshot, camera)
+    const { width: w, height: h } = refract
+    // A detached particle sheet can leave the heightfield bounds.
+    const rect =
+      shared || sea.zones?.visible
+        ? sourceRegion.set(0, 0, w, h)
+        : sourceRect(sourceRegion, clip, length, height, camera.near, w, h)
+    const old = lighting.cells.value
+    if (!reuse) {
+      refract.scissor.copy(rect)
+      refract.scissorTest = rect.z < w || rect.w < h
+      // Only in the separate transmission capture. Keep the bake, wet
+      // response, volumetric light and caustics. The room, planar, wet
+      // lens and shared Balanced draw always retain the analytic lamps.
+      if (!shared) lighting.cells.value = indirectOnly
     }
+    renderer.setRenderTarget(reuse ? hdr : refract)
+    if (!omit('Room + refraction')) {
+      renderer.render(scene, camera)
+      if (reuse) copyOpaque(rect)
+    }
+    lighting.cells.value = old
+    refract.scissorTest = false
     water.visible = immersion > 0
   }
   mark('Peeker depth')
@@ -744,9 +787,9 @@ export function draw(p, room, hall) {
       hall,
       camera,
       p,
-      dry || !visible
+      dry || !visible || sourceRegion.z < refract.width || sourceRegion.w < refract.height
         ? (site) => {
-            // No refraction pass. Only draw depth on a spawn attempt.
+            // A site can be outside the water crop. Refresh on a spawn attempt only.
             renderer.setRenderTarget(refract)
             renderer.render(scene, camera)
             return clearSite(site)

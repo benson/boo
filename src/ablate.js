@@ -26,7 +26,17 @@ export class Ablation {
     this.resetBlock()
   }
   resetBlock() {
-    this.bucket = { count: 0, ms: 0 }
+    this.bucket = {
+      count: 0,
+      ms: 0,
+      ticks: 0,
+      uploads: 0,
+      impulses: 0,
+      maxTicks: 0,
+      atlas: 0,
+      direct: 0,
+      longest: 0,
+    }
     this.frame = 0
     this.total = 0
     this.skip = schedule[this.means.length]
@@ -39,7 +49,10 @@ export class Ablation {
       this.previous = hidden ? 0 : now
       return
     }
-    if (++this.frame > 30) this.total += now - this.previous
+    if (++this.frame > 30) {
+      this.total += now - this.previous
+      this.bucket.longest = Math.max(this.bucket.longest, now - this.previous)
+    }
     this.previous = now
     if (this.frame === 120) {
       this.gpu.push(this.bucket)
@@ -74,6 +87,19 @@ export class Ablation {
       .filter((row) => row.pair.length)
       .sort((a, b) => b.delta - a.delta)
   }
+  waterRuns() {
+    const rows = []
+    for (let i = 1; i < this.means.length - 1; i += 2) {
+      if (schedule[i] !== 'Water + foam') continue
+      for (let j = i - 1; j <= i + 1; j++) {
+        const b = this.gpu[j]
+        rows.push(
+          `${j === i ? 'Water skipped' : 'Water control'} ${this.means[j].toFixed(2)} ms, max ${b.longest.toFixed(1)} ms, ${b.ticks} ticks due (max ${b.maxTicks}), ${b.uploads} mask uploads, ${b.impulses} impulses, ${b.atlas} atlas updates (${b.direct} direct)`,
+        )
+      }
+    }
+    return rows
+  }
   format() {
     const base = this.means.filter((_, i) => !(i % 2))
     return [
@@ -97,6 +123,8 @@ export class Ablation {
           ']    ' +
           (gpu?.toFixed(2) ?? '—'),
       ),
+      ...(this.atlasInfo ? [this.atlasInfo] : []),
+      ...this.waterRuns(),
       'Vsync can hide gains. Deltas are not additive.',
     ].join('\n')
   }

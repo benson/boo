@@ -1,4 +1,5 @@
 import { binLight } from './clusters.js'
+import { experiment } from './ablate.js'
 import * as T from 'three'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import { grip } from './swimming.js'
@@ -6,13 +7,13 @@ import { field, sampleField, surfaceRevision } from './surface.js'
 
 RectAreaLightUniformsLib.init()
 const cluster = []
-const layers = 20,
-  stride = 12 // five rows of four slices, three vec4s per instance
+const stride = 12 // one source, axis and panel per light
 const axis = new T.Vector3()
 const basis = new T.Matrix4()
 const rectTarget = () =>
   new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
-const flux = rectTarget(),
+const direct = rectTarget(),
+  flux = rectTarget(),
   cover = new T.WebGLRenderTarget(1, 1, {
     format: T.RedFormat,
     type: T.HalfFloatType,
@@ -22,28 +23,6 @@ const clearColor = new T.Color()
 let lastSurface = -1,
   lastCount = -1,
   rebuild = true
-// Normalized dirty bounds in each air slice. Repaint the union of old
-// and new splats in the original additive order, including static overlap.
-const airTiles = Array.from({ length: 8 }, () => new T.Box2())
-const point = new T.Vector2()
-function touch(a, i) {
-  const { x: left, y: w, z: l } = lighting.bounds.value
-  const x = a[i],
-    y = a[i + 1],
-    s = a[i + 2]
-  for (let k = 0; k < 8; k++) {
-    const h = k * lighting.airStep.value
-    if (h > y + 0.181) break
-    const air = Math.max(0.1, y - h)
-    const reach = 0.36 + Math.min(1.35, air * 0.12) + 0.86
-    const r = 2.3 * Math.hypot(a[i + 8] * 0.48 + reach, a[i + 9] * 0.48 + reach)
-    const f = air * 1.45 * (y < 0.5 ? 0.39 : 0.63)
-    const u = x - left + f * a[i + 4],
-      v = s + f * a[i + 6]
-    airTiles[k].expandByPoint(point.set((u - r) / w, (v - r) / l))
-    airTiles[k].expandByPoint(point.set((u + r) / w, (v + r) / l))
-  }
-}
 function bankActive(t) {
   const phase = ((t % 18) + 18) % 18
   return phase > 11.89 && phase < 16.31
@@ -159,8 +138,7 @@ export function fixtures(hall, n, list, trays, ladders) {
     // cannot shine down through the fibreglass into the main tank.
     if (n === 4 && Math.abs(p.x) < 1.55 && p.y < 16 && -p.z > 19) continue
     if (deck) mounts.push({ deck, position: p, rest: p.clone(), start: out.length })
-    for (let i = 0; i < layers; i++)
-      out.push(p.x, p.y, -p.z, energy, d.x, d.y, -d.z, i, width, height, along.x, along.y)
+    out.push(p.x, p.y, -p.z, energy, d.x, d.y, -d.z, 0, width, height, along.x, along.y)
   }
   // The low rescue lamps shine out along the ladder normal. Couple
   // their submerged beams to the same occlusion, spill and scattering
@@ -171,16 +149,26 @@ export function fixtures(hall, n, list, trays, ladders) {
     const g = grip(ladder)
     const p = new T.Vector3(g.x + dx * 0.06, g.y - 0.155, -g.s - ds * 0.06)
     if (trays.includes(b)) mounts.push({ deck: b, position: p, rest: p.clone(), start: out.length })
-    for (let i = 0; i < layers; i++)
-      out.push(p.x, p.y, -p.z, 19, dx, -0.32, ds, i, 0.42, 0.024, -ds, dx)
+    out.push(p.x, p.y, -p.z, 19, dx, -0.32, ds, 0, 0.42, 0.024, -ds, dx)
   }
-  const buffer = new T.InstancedInterleavedBuffer(new Float32Array(out), stride)
-  const geom = shafts.geometry
-  geom.dispose()
-  geom.setAttribute('source', new T.InterleavedBufferAttribute(buffer, 4, 0))
-  geom.setAttribute('axisSlice', new T.InterleavedBufferAttribute(buffer, 4, 4))
-  geom.setAttribute('panel', new T.InterleavedBufferAttribute(buffer, 4, 8))
-  geom.instanceCount = out.length / stride
+  // The direct cache has a permanent row and a moving row. A swaying
+  // tray cannot invalidate the bank of tubes behind it. Only room 11
+  // actually modulates its entire lamp bank.
+  const records = new Float32Array(out)
+  if (movingBank.value) for (let i = 7; i < records.length; i += stride) records[i] = 1
+  for (const m of mounts) records[m.start + 7] = 1
+  for (const [mesh, repeats] of [
+    [shafts, 11],
+    [fixed, 9],
+  ]) {
+    const buffer = new T.InstancedInterleavedBuffer(records, stride, repeats)
+    const geom = mesh.geometry
+    geom.dispose()
+    geom.setAttribute('source', new T.InterleavedBufferAttribute(buffer, 4, 0))
+    geom.setAttribute('axisSlice', new T.InterleavedBufferAttribute(buffer, 4, 4))
+    geom.setAttribute('panel', new T.InterleavedBufferAttribute(buffer, 4, 8))
+    geom.instanceCount = (repeats * out.length) / stride
+  }
 }
 
 const bankShader = `
@@ -221,14 +209,12 @@ const hulls = new T.InstancedInterleavedBuffer(new Float32Array(128 * 8), 8)
 mask.geometry.setAttribute('footprint', new T.InterleavedBufferAttribute(hulls, 4, 0))
 mask.geometry.setAttribute('pose', new T.InterleavedBufferAttribute(hulls, 4, 4))
 
-// Pack twelve logarithmic depth slices and eight air layers in a 4 x 5 atlas. Splat a
-// refracted footprint into each slice per emitter. R stores downwelling
-// flux, GB the first directional moment, A the focused contribution.
-// The grid stencil is linear. Evaluate it once per source texel rather
-// than once per overlapping fixture and depth. Include the one-cell halo
-// so filtering at the clamped edge still sees the correct differences.
-// Ripples have a different spacing and remain on their native lattice.
-const gradient = new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false })
+// Cache the eight air layers as two RGBA tiles and the unoccluded
+// surface flux as a third. Refraction has zero reach at the interface,
+// so every lamp there has exactly the same occlusion and focus factor.
+// The linear derivative stencil commutes with filtering. Keep a one-cell
+// halo at clamped edges. Only its output is rounded, never the solver.
+const gradient = rectTarget()
 export const derivatives = new T.Mesh(
   new T.PlaneGeometry(2, 2),
   new T.ShaderMaterial({
@@ -248,14 +234,39 @@ export const derivatives = new T.Mesh(
   }),
 )
 derivatives.frustumCulled = false
+// Keep the two lattices separate. Interpolating a finite difference
+// commutes with differencing the interpolant only at the original pitch.
+// The rim is one cell wide because the stencil has radius one.
+const micro = new T.WebGLRenderTarget(1, 1, {
+  format: T.RGFormat,
+  type: T.HalfFloatType,
+  depthBuffer: false,
+})
+export const microSlope = new T.Mesh(
+  derivatives.geometry,
+  new T.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: field,
+    vertexShader: derivatives.material.vertexShader,
+    fragmentShader:
+      sampleField +
+      `
+  void main(){
+    vec2 uv=(gl_FragCoord.xy-1.)/vec2(textureSize(ripples,0));
+    gl_FragColor=vec4(shortSlope(uv),0.,1.);
+  }`,
+  }),
+)
+microSlope.frustumCulled = false
 const shafts = batch({
   uniforms: {
     ...field,
     airStep: lighting.airStep,
     bounds: lighting.bounds,
     occluders: { value: cover.texture },
-    gradient: { value: null },
-    filtered: { value: false },
+    gradient: { value: gradient.texture },
+    wavelets: { value: micro.texture },
     movingBank,
     seconds,
   },
@@ -266,6 +277,9 @@ const shafts = batch({
   vertexShader: `
  attribute vec4 source,axisSlice;
  attribute vec4 panel;
+ #ifdef DIRECT_ATLAS
+ flat varying int slotId;
+ #endif
  uniform vec3 bounds;
  uniform bool movingBank;
  uniform float seconds,airStep;
@@ -273,7 +287,12 @@ const shafts = batch({
  varying float spread,power;
  ${bankShader}
  void main(){
-   float layer=axisSlice.w;
+   #ifdef DIRECT_ATLAS
+   int index=gl_InstanceID%9;
+   float layer=index==8?0.:float(12+index);
+   #else
+   float layer=float(1+gl_InstanceID%11);
+   #endif
    bool above=layer>=12.;
    float altitude=max(0.,layer-12.)*airStep;
    float depth=above?0.:2.*(exp(layer*.45)-1.);
@@ -302,36 +321,32 @@ const shafts = batch({
    // Do not rasterize extinguished air layers, especially low ladder lamps.
    if(power==0.){gl_Position=vec4(2.,2.,2.,1.);return;}
    tile=(q-center)/size+.5;
+   #ifdef DIRECT_ATLAS
+   slotId=index;
+   vec2 slot=vec2(float(index/4),axisSlice.w);
+   gl_Position=vec4((slot+tile)*vec2(2./3.,1.)-1.,tile.x*2.-1.,1.);
+   #else
    vec2 slot=vec2(mod(layer,4.),floor(layer*.25));
    // Clip horizontal spill into adjacent slices before fragment shading.
-   gl_Position=vec4((slot+tile)*vec2(.5,.4)-1.,tile.x*2.-1.,1.);
+   gl_Position=vec4((slot+tile)*vec2(.5)-1.,tile.x*2.-1.,1.);
+   #endif
  }`,
   fragmentShader:
     sampleField +
     `
- uniform sampler2D occluders,gradient;
- uniform bool filtered;
+ uniform sampler2D occluders,gradient,wavelets;
+
  uniform vec3 bounds;
  varying vec2 tile,local,foot,beam,right;
  varying float spread,power;
  void main(){
    if(any(lessThan(tile,vec2(0.)))||any(greaterThan(tile,vec2(1.))))discard;
-   if(spread<0.){
-     gl_FragColor=vec4(power*exp(-1.52*dot(local,local)),0.,0.,0.);
-     return;
-   }
    vec2 uv=(foot-vec2(bounds.x,0.))/bounds.yz;
    vec2 st=(foot-vec2(extent.x,0.))/extent.yz;
-   // Transform the water normal into this fixture's footprint basis.
-   float lap;
-   vec2 normal;
-   if(filtered){
-     vec2 dims=vec2(textureSize(heights,0));
-     vec3 g=texture2D(gradient,(st*dims+1.)/(dims+2.)).xyz;
-     lap=g.z;
-     normal=g.xy;
-   }else normal=longSlope(st,lap);
-   if(spread>0.)normal+=shortSlope(st);
+   vec2 dims=vec2(textureSize(gradient,0)),fine=vec2(textureSize(wavelets,0));
+   vec3 g=texture2D(gradient,(st*(dims-2.)+1.)/dims).xyz;
+   float lap=g.z;
+   vec2 normal=g.xy+texture2D(wavelets,(st*(fine-2.)+1.)/fine).xy;
    normal=(normal*vec2(1.,-1.))*mat2(right,-right.y,right.x);
    vec2 bent=local-normal*min(1.4,spread*.17);
    float block=textureLod(occluders,uv,min(4.,log2(1.+spread*.29))).r;
@@ -347,6 +362,69 @@ const shafts = batch({
    gl_FragColor=energy*vec4(1.,beam,focus);
  }`,
 })
+export const fixed = batch({
+  uniforms: shafts.material.uniforms,
+  defines: { DIRECT_ATLAS: 1 },
+  transparent: true,
+  blending: T.CustomBlending,
+  blendSrc: T.OneFactor,
+  blendDst: T.OneFactor,
+  vertexShader: shafts.material.vertexShader,
+  fragmentShader: `
+ flat varying int slotId;
+ varying vec2 local,tile,beam;
+ varying float power;
+ void main(){
+   if(any(lessThan(tile,vec2(0.)))||any(greaterThan(tile,vec2(1.))))discard;
+   float r2=dot(local,local);
+   float core=exp(-1.52*r2);
+   if(slotId==8){
+     float wide=.08*exp(-.38*r2)*(1.-smoothstep(10.,14.44,r2));
+     gl_FragColor=power*(.68*core+wide)*vec4(1.,beam,1.);
+   }else{
+     vec4 lane=vec4(0.);
+     lane[slotId%4]=power*core;
+     gl_FragColor=lane;
+   }
+ }`,
+})
+export const interfaceLight = new T.InstancedMesh(
+  derivatives.geometry,
+  new T.ShaderMaterial({
+    uniforms: { ...shafts.material.uniforms, roomAir: { value: direct.texture } },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `
+ varying vec2 uv0;
+ void main(){
+    uv0=uv;
+    vec2 slot=gl_InstanceID==0?vec2(0.):vec2(float(gl_InstanceID-1),3.);
+    gl_Position=vec4((uv+slot)*.5-1.,0.,1.);
+ }`,
+    fragmentShader: `
+ uniform vec3 bounds,extent;
+ uniform vec2 stepSize;
+ uniform sampler2D gradient,occluders,roomAir;
+ varying vec2 uv0;
+ void main(){
+    ivec2 px=ivec2(gl_FragCoord.xy),sz=textureSize(roomAir,0);
+    int h=sz.y/2;
+    if(px.y>=3*h){
+      gl_FragColor=texelFetch(roomAir,px-ivec2(0,3*h),0)+texelFetch(roomAir,px-ivec2(0,2*h),0);
+      return;
+    }
+    vec2 st=(uv0*bounds.yz+vec2(bounds.x-extent.x,0.))/extent.yz;
+    vec2 dims=vec2(textureSize(gradient,0));
+    float lap=texture2D(gradient,(st*(dims-2.)+1.)/dims).z;
+    float focus=clamp(1.-lap*.13/dot(stepSize,stepSize),.18,3.);
+    px.x+=sz.x*2/3;
+    vec4 l=texelFetch(roomAir,px,0)+texelFetch(roomAir,px+ivec2(0,h),0);
+    gl_FragColor=l*(1.-.89*textureLod(occluders,uv0,0.).r)*vec4(1.,1.,1.,focus);
+ }`,
+  }),
+  3,
+)
+interfaceLight.frustumCulled = false
 cover.texture.generateMipmaps = true
 cover.texture.minFilter = T.LinearMipmapLinearFilter
 
@@ -355,12 +433,12 @@ export const incident = `
  uniform float airStep;
  uniform vec3 bounds;
  vec4 sliceAt(vec2 xz,float i){
-   float depth=i>=12.?0.:2.*(exp(i*.45)-1.);
+   float depth=2.*(exp(i*.45)-1.);
    vec2 st=(xz-vec2(bounds.x+bounds.y*.5,bounds.z*.5))/(bounds.yz+depth*.83)+.5;
    vec2 fade=smoothstep(vec2(0.),vec2(.038),.5-abs(st-.5));
    vec2 slot=vec2(mod(i,4.),floor(i*.25));
-   vec2 inset=vec2(2.,2.5)/vec2(textureSize(volume,0));
-   return textureLod(volume,(slot+clamp(st,inset,1.-inset))/vec2(4.,5.),0.)*fade.x*fade.y;
+   vec2 inset=vec2(2.)/vec2(textureSize(volume,0));
+   return textureLod(volume,(slot+clamp(st,inset,1.-inset))*.25,0.)*fade.x*fade.y;
  }
  vec4 incidentAt(vec3 point){
    float layer=min(10.999,log(1.+max(0.,-point.y)*.5)/.45);
@@ -383,13 +461,16 @@ export function setCluster(scene, tier) {
 export function illuminate(renderer, scene, camera, tier, time) {
   const count = setCluster(scene, tier)
   // The twelve underwater slices depend on real-time slope and curvature.
-  for (const box of airTiles) box.makeEmpty()
+  let changed = false
   const dataBuffer = shafts.geometry.attributes.source.data
   if (movingBank.value) {
     const a = dataBuffer.array
-    for (let i = 0; i < a.length; i += stride * layers) {
+    for (let i = 0; i < a.length; i += stride) {
       const shift = a[i + 2] / 4.5
-      if (bankActive(time + shift) || bankActive(seconds.value + shift)) touch(a, i)
+      if (bankActive(time + shift) || bankActive(seconds.value + shift)) {
+        changed = true
+        break
+      }
     }
   }
   if (mounts.length) {
@@ -407,16 +488,16 @@ export function illuminate(renderer, scene, camera, tier, time) {
         data.array[start + 2] === Math.fround(-p.z)
       )
         continue
-      touch(data.array, start)
       moved = true
-      for (let i = start; i < start + layers * stride; i += stride) {
-        data.array[i] = p.x
-        data.array[i + 1] = p.y
-        data.array[i + 2] = -p.z
-      }
-      touch(data.array, start)
+      data.array[start] = p.x
+      data.array[start + 1] = p.y
+      data.array[start + 2] = -p.z
     }
-    if (moved) data.needsUpdate = true
+    if (moved) {
+      changed = true
+      data.needsUpdate = true
+      fixed.geometry.attributes.source.data.needsUpdate = true
+    }
   }
   for (const l of lamps) l.distance = l.position.distanceTo(camera.position)
   lamps.sort((a, b) => a.distance - b.distance)
@@ -467,10 +548,9 @@ export function illuminate(renderer, scene, camera, tier, time) {
   let dirty = lastCount !== blocks.length || cover.width !== res * 2 || cover.height !== rows * 2
   lastCount = blocks.length
   cover.setSize(res * 2, rows * 2)
-  if (flux.width !== res * 4 || flux.height !== rows * 5) rebuild = true
-  flux.setSize(res * 4, rows * 5)
-  flux.scissor.set(0, 0, res * 4, rows * 3)
-  flux.scissorTest = !rebuild
+  if (flux.width !== res * 4 || flux.height !== rows * 4) rebuild = true
+  flux.setSize(res * 4, rows * 4)
+  direct.setSize(res * 3, rows * 2)
   seconds.value = time
   mask.geometry.instanceCount = blocks.length
   const data = hulls.array
@@ -506,38 +586,47 @@ export function illuminate(renderer, scene, camera, tier, time) {
     renderer.render(mask, eye)
   }
   // Repeated renders of one simulation tick share even the submerged
-  // slices. Moving emitters invalidate both their old and new footprints.
-  const relight =
-    rebuild || dirty || lastSurface !== surfaceRevision || airTiles.some((box) => !box.isEmpty())
+  // slices. The changing row holds the complete bank of mobile emitters.
+  const relight = rebuild || dirty || lastSurface !== surfaceRevision || changed
   if (!relight) {
     renderer.setClearColor(color, alpha)
     return
   }
-  const u = shafts.material.uniforms
-  if (renderer.extensions.has('OES_texture_float_linear') && lastSurface !== surfaceRevision) {
+  if (rebuild || changed) {
+    direct.scissorTest = !rebuild
+    direct.scissor.set(0, rows, res * 3, rows)
+    renderer.setRenderTarget(direct)
+    renderer.render(fixed, eye)
+  }
+  if (rebuild || lastSurface !== surfaceRevision) {
     const { width, height } = field.heights.value.image
     gradient.setSize(width + 2, height + 2)
     renderer.setRenderTarget(gradient)
     renderer.render(derivatives, eye)
-    u.gradient.value = gradient.texture
-    u.filtered.value = true
+    const fine = field.ripples.value.image
+    micro.setSize(fine.width + 2, fine.height + 2)
+    renderer.setRenderTarget(micro)
+    renderer.render(microSlope, eye)
   }
   lastSurface = surfaceRevision
+  // Keep the air tiles alongside the submerged volume. The room
+  // materials already use all sixteen WebGL2 fragment samplers.
+  interfaceLight.count = rebuild || changed ? 3 : 1
+  const block = experiment?.sample()
+  if (block) {
+    block.atlas++
+    if (interfaceLight.count === 3) block.direct++
+    if (!experiment.atlasInfo)
+      experiment.atlasInfo = `Atlas ${res}x${rows} per slice, ${dataBuffer.array.length / stride} lights, ${mounts.length} mounted`
+  }
+  flux.scissorTest = true
+  flux.scissor.set(0, 0, res * 4, rows * 3)
   renderer.setRenderTarget(flux)
   renderer.render(shafts, eye)
-  if (!rebuild)
-    for (let i = 0; i < 8; i++) {
-      const box = airTiles[i]
-      if (box.isEmpty()) continue
-      const x = Math.max(0, Math.floor(box.min.x * res) - 2),
-        y = Math.max(0, Math.floor(box.min.y * rows) - 2)
-      const width = Math.min(res, Math.ceil(box.max.x * res) + 2) - x
-      const height = Math.min(rows, Math.ceil(box.max.y * rows) + 2) - y
-      if (width > 0 && height > 0) {
-        renderer.setScissor(x + (i % 4) * res, y + (3 + (i >> 2)) * rows, width, height)
-        renderer.render(shafts, eye)
-      }
-    }
+  renderer.setScissorTest(false)
+  renderer.autoClear = false
+  renderer.render(interfaceLight, eye)
+  renderer.autoClear = true
   rebuild = false
   renderer.setRenderTarget(null)
   renderer.setClearColor(color, alpha)
