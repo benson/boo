@@ -15,8 +15,12 @@ test('each shipped room includes usable, one-sided Cycles rectangles', () => {
     )
     const lamps = decode(emitters)
     const previous = [40, 82, 43, 100, 19, 19, 18, 31, 49, 31, 44, 20, 4][n - 1]
+    // Keep the original ceiling/route budget. Account separately for local
+    // fittings added with the landmarks, including the replaced window bay.
+    const added = [0, 3, 1, 1, 2, 3, 1, 0, 12, 2, 4, 2, 0][n - 1]
+    const general = lamps.length - added
     assert.ok(
-      lamps.length >= previous * 0.65 && lamps.length <= previous * 0.75,
+      general >= previous * 0.65 && general <= previous * 0.75,
       `room ${n} has ${lamps.length} lights`,
     )
     for (const l of lamps) {

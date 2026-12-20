@@ -46,7 +46,9 @@ test('every exported foundation seals the waterline without deep piers', async (
     const bases = doc.nodes.find((o) => o.name === 'room').extras.foundations ?? []
     assert.equal(
       bases.length / 4,
-      [31, 44, 26, 22, 37, 28, 48, 0, 54, 8, 70, 20, 0][n - 1],
+      // Split walls under two wired galleries and the stairs. The booth
+      // replaces one service platform in Pump Hall.
+      [31, 46, 26, 22, 37, 27, 48, 0, 55, 8, 72, 20, 0][n - 1],
       'foundation count ' + n,
     )
     const feet = []

@@ -1,3 +1,4 @@
+import { mountGlass } from './glazing.js'
 import { swing, supports } from './sway.js'
 import { mobileDeck, wetDeck, resolveDeck } from './prints.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -263,8 +264,9 @@ export async function enter(n, deaths) {
   scene.add(hall)
   current = {
     n,
+    glass: mountGlass(hall, n),
     structure: supports(hall, hall.getObjectByName('room').userData.length),
-    deck: wetDeck(n),
+    deck: wetDeck(n, hall),
     encounters: encounters(n, Math.random, hall.userData.peekHistory),
     hall,
     length: hall.getObjectByName('room').userData.length,

@@ -1,6 +1,7 @@
 import { motion, hingeShader, swayNormals, swayPosition } from './sway.js'
 import { footprintShader, tracks } from './prints.js'
-import { condensate, finish, surfaceHash, tileSurface } from './patina.js'
+import { dew, moisture } from './glazing.js'
+import { finish, surfaceHash, tileSurface } from './patina.js'
 import { lighting, incident } from './lighting.js'
 import { transport, columnLight } from './optics.js'
 import { sediment } from './sediment.js'
@@ -36,6 +37,7 @@ export const uniforms = {
   ...tracks,
   ...motion,
   ...lighting,
+  reflectedRoom: { value: null },
   grasping: { value: false },
   claw: { value: Array.from({ length: 16 }, () => new T.Vector4()) },
   shift: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
@@ -204,8 +206,8 @@ function glaze(material, lightMap, corners) {
       float imprint=0.;
       if(hasTracks && restNormal.y>.85 && pixel<.024){
         imprint=transfer(originalPoint,pixel)*(1.-smoothstep(.009,.024,pixel));
-        roughnessFactor=mix(roughnessFactor,.057,imprint);
-        diffuseColor.rgb*=1.-.52*imprint;
+        roughnessFactor=mix(roughnessFactor,.042,imprint);
+        diffuseColor.rgb*=1.-(.52+.18*imprint)*imprint;
       }`,
         )
         .replace(
@@ -257,7 +259,7 @@ function glaze(material, lightMap, corners) {
           vec3 sheen=textureLod(wetGlass,st,.48+roughnessFactor*9.*(1.-waterFilm)).rgb;
           float grazing=pow(1.-clamp(dot(V,N),0.,1.),3.);
           outgoingLight*=1.-waterFilm*.27;
-          outgoingLight+=sheen*(.06+.35*waterFilm)*(.54+grazing);
+          outgoingLight+=sheen*(.06+.35*waterFilm+.105*imprint*imprint)*(.54+grazing);
         }
         // Light leaking up from the edge lamps makes the coping readable
         // even in the unlit bays. Keep the grout and wet material visible.
@@ -352,7 +354,7 @@ vec4 obstruction(vec2 uv){
 
 function observationWindow(shaft) {
   return new T.ShaderMaterial({
-    uniforms: shaft ? { ...uniforms, submerged: aperture } : uniforms,
+    uniforms: { ...uniforms, ...moisture, submerged: shaft ? aperture : submerged },
     vertexShader: `
       varying vec3 pane;
       void main(){
@@ -362,40 +364,29 @@ function observationWindow(shaft) {
     fragmentShader:
       projection +
       column +
-      surfaceHash +
+      dew +
       `
       varying vec3 pane;
-      uniform vec4 eyeshine[8];
-      uniform vec3 lampX[8],lampY[8];
+      uniform samplerCube reflectedRoom;
       void main(){
         vec3 ray=normalize(pane-cameraPosition);
         vec2 uv=gl_FragCoord.xy/resolution;
         if(plant || cameraPosition.z < -39.){
-          vec4 animal=texture2D(submerged,uv);
+          vec3 normal=normalize(cross(dFdx(pane),dFdy(pane)));
+          vec3 flatN=normal;
+          vec2 coord=plant?vec2(7.5+15.*atan(pane.x,-pane.z-16.),pane.y-3.7):
+            vec2(-pane.z-48.,3.7+1.58*atan(pane.x,pane.y-14.05+.45*(-pane.z-20.)));
+          vec3 T=plant?normalize(cross(vec3(0,1,0),normal)):normalize(vec3(0,-.45,-1));
+          vec3 B=plant?vec3(0,1,0):normalize(cross(T,normal));
+          float fog=mist(coord,T,B,normal);
+          vec4 animal=texture2D(submerged,bent(pane,ray,normal,flatN,3.));
           float air=distance(pane,cameraPosition);
           float path=max(0.,600.-animal.a-air);
           vec3 sea=throughWater(animal.rgb,path)+scatter(pane,ray,path,0.)+portScatter(plant,path);
-          // The interior fluorescents reflect at the dry glass face.
-          vec3 normal=normalize(cross(dFdx(pane),dFdy(pane)));
-          ${condensate}
-          float grazing=1.-abs(dot(ray,normal));
-          float F=.043+.957*pow(grazing,5.);
+          float F=.043+.957*pow(1.-clamp(-dot(ray,normal),0.,1.),5.);
           vec3 back=reflect(ray,normal);
-          vec3 paneLight=vec3(0.);
-          for(int i=0;i<8;i++){
-            vec3 delta=eyeshine[i].xyz-pane;
-            if(eyeshine[i].w<=0.)continue;
-            vec3 x=lampX[i],y=lampY[i],n=normalize(cross(x,y));
-            float den=dot(n,back);
-            if(den<=.001)continue;
-            float t=dot(n,delta)/den;
-            if(t<=0.)continue;
-            vec3 miss=t*back-delta;
-            vec2 d=max(vec2(0.),abs(vec2(dot(miss,normalize(x)),dot(miss,normalize(y))))-vec2(length(x),length(y)));
-            float width=.009*t+.015;
-            paneLight+=vec3(.72,.88,.92)*min(3.,eyeshine[i].w)*exp(-dot(d,d)/(width*width));
-          }
-          gl_FragColor=vec4(mix(sea,paneLight,F),1.);
+          vec3 paneLight=glints(pane,back)+textureCube(reflectedRoom,back).rgb;
+          gl_FragColor=vec4(mix(mix(sea,vec3(.124,.17,.17),fog),paneLight,F),1.);
           return;
         }
         vec4 form=obstruction(uv);

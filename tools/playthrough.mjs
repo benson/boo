@@ -1,3 +1,4 @@
+import { landmarks } from './landmarks.mjs'
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
 import { grab } from './grab.mjs'
@@ -156,6 +157,7 @@ try {
     ]),
   )
   const reviews = {
+    LANDMARKS: landmarks,
     GRAB: grab,
     WATCH: watch,
     AUDIT: audit,

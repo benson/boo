@@ -713,6 +713,8 @@ else:
 import lived
 
 lived.populate()
+import landmarks
+landmarks.build()
 assemble()
 bpy.data.objects["room"]["emitters"] = emitters
 if pivots:

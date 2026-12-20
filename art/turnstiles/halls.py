@@ -133,8 +133,19 @@ def basin(h, bays, accent):
         wall(0, L, 5.8, 4, 0.4, 0.4)
     wall(0, L / 2, h + 0.12, 18, L, 0.24, "Terrazzo")
     for d in (-1, 1):
-        wall(9 * d, L / 2, h / 2, 0.36, L, h)
+        if room == 2 and d == 1:
+            from landmarks import passage, scoreboard
+            wall(9, 3*pitch, h/2, .36, 6*pitch, h)
+            wall(9, 13.5*pitch, h/2, .36, 9*pitch, h)
+            passage(9,6*pitch,9*pitch,h,.36,"S / 04")
+            scoreboard()
+        else:
+            wall(9 * d, L / 2, h / 2, 0.36, L, h)
         for z, mat in [(0.16, "Petrol"), (1.13, accent), (h - 0.57, "Iris")]:
+            if room==2 and d==1 and z==1.13:
+                for mid,span in [(3,6),(13.5,9)]:
+                    box(8.8,mid*pitch,z,.1,span*pitch,.16,mat)
+                continue
             box(d * 8.8, L / 2, z, 0.1, L, 0.16, mat)
         # A waterline gutter with rolled lips and slotted returns.
         for z in [0.38, 0.54]:
@@ -144,6 +155,8 @@ def basin(h, bays, accent):
             y = (i + 0.5) * pitch
             wall(8.52 * d, y - pitch / 2, h / 2, 0.73, 0.68, h)
             box(8.49 * d, y - pitch / 2, 1.13, 0.82, 0.76, 0.17, accent)
+            if room == 2 and d == 1 and 6 <= i < 9:
+                continue
             depth = ["1.2", "2", "40", "400", "4,000"][min(i, 4)]
             label(8.76 * d, y, 1.89, depth + " m", 0.48, "Petrol", -d * pi / 2)
             if room != 4:

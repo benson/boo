@@ -225,10 +225,11 @@ def pumps():
             for z in (4, 6.5, 7.5):
                 a = y + (1 if z == 4 else 2.9)
                 rod((x, a, z), (x, a, z + 0.15), 0.366, "Steel", 24)
-        kit(15, -5.2 * d, y, 0.36, pi / 2, scale=(1.52,) * 3)
-        wall(-5.2 * d, y, 0.28, 1.19, 6.8, 0.17, "Steel")
-        suspend(-5.2 * d, y, 1.19, 6.8, 0.195, 9.4)
-        kit(46, -5.2 * d, y - 2, 0.38)
+        if i != 1:  # The duty office replaces this access platform.
+            kit(15, -5.2 * d, y, 0.36, pi / 2, scale=(1.52,) * 3)
+            wall(-5.2 * d, y, 0.28, 1.19, 6.8, 0.17, "Steel")
+            suspend(-5.2 * d, y, 1.19, 6.8, 0.195, 9.4)
+            kit(46, -5.2 * d, y - 2, 0.38)
         sign(5.38 * d, y - 2.39, 0.92, "PUMP   /   0" + str(i + 1), w=2.8)
         box(d * 4, y - 3.1, 5.47, 3.14, 1.12, .14, "Steel")
         box(d * 4, y - 3.1, 5.38, 3, 1, .044, "Exit")

@@ -660,14 +660,17 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
 }
 // Depth test the emergent skin against the decks and free surface in
 // the main HDR target. Underwater refraction ends at this contact.
+// Reflections can draw the breach between prepareOcean and the main
+// submerged pass. They must never replace the player's underwater camera.
+const breachEye = new T.PerspectiveCamera()
 export function drawBreach(renderer, camera) {
   if (body.position.y < -14 || !field.film.value) return
-  eye.copy(camera)
-  eye.position.add(lighting.oceanOrigin.value)
+  breachEye.copy(camera)
+  breachEye.position.add(lighting.oceanOrigin.value)
   const auto = renderer.autoClear
   renderer.autoClear = false
   exposed.value = true
-  drawAnimal(renderer, eye)
+  drawAnimal(renderer, breachEye)
   exposed.value = false
   renderer.autoClear = auto
 }

@@ -56,7 +56,17 @@ export function decode(data) {
 export function fixtures(hall, n, list, trays, ladders) {
   const marker = hall.getObjectByName('room')
   blocks = list.filter((b) => b.type !== 'towel' && b.type !== 'barrier')
-  lamps = decode(marker.userData.emitters)
+  // Office and gallery tubes illuminate their own rooms in Cycles. Their
+  // floors intercept the downlight. Keep them out of the pool light atlas
+  // and the unshadowed specular cluster used for the submerged eye.
+  const glass = hall.getObjectByName('wired')
+  lamps = decode(marker.userData.emitters).filter(
+    ({ position: p }) =>
+      !glass ||
+      (p.x - glass.position.x) * glass.userData.side <= 0 ||
+      Math.abs(p.z - glass.position.z) >= glass.userData.span / 2 ||
+      p.y > glass.position.y + glass.userData.rise / 2,
+  )
   if (n === 8) {
     // Two recessed wash lights in each mullion bay. They point out of
     // the room. Keep them out of the downwelling surface-light atlas.
