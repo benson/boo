@@ -7,6 +7,38 @@ export function inspect({ n, mode }) {
     render()
     shots[name] = renderer.domElement.toDataURL('image/webp', 0.95)
   }
+  if (mode === 'lived') {
+    const h = n === 8 ? 12.1 : n === 12 ? 11.35 : 0.5
+    Object.assign(p, { x: 0, s: -3.5, y: h, yaw: 0, pitch: -0.17 })
+    for (let i = 0; i < 6; i++) {
+      window.check.waterStep(true)
+      render()
+    }
+    take('overview')
+    const side = n % 2 ? 1 : -1
+    p.x = side * (n === 13 ? 1.15 : [1, 7, 9, 12].includes(n) ? 0.93 : 0.44)
+    const dx = side * (n === 13 ? 2.98 : n === 8 ? 2.2 : 1.85) - p.x
+    p.s = n === 1 ? -1.58 : -1.94
+    const ds = (n === 13 ? -0.26 : n === 1 ? -1.09 : n === 11 ? -1.3 : -0.95) - p.s
+    p.yaw = -Math.atan2(dx, ds)
+    p.pitch = Math.atan2([7, 9, 12, 13].includes(n) ? -0.08 : -0.46, Math.hypot(dx, ds))
+    take('detail')
+    Object.assign(p, {
+      x: n === 4 ? -0.87 : n === 1 ? 0.1 : 0,
+      s: n === 13 ? 0.6 : 1.91,
+      yaw: n === 8 ? -0.49 : n === 4 ? -0.42 : 0,
+      pitch: n === 4 ? 0.39 : n === 8 ? -0.52 : n === 12 ? -0.32 : -0.12,
+    })
+    take('hall')
+    let tileBatches = 0
+    room.hall.traverse((o) => {
+      if (o.material?.defines?.FIRED) tileBatches++
+    })
+    if (!tileBatches) throw Error('Missing fired-tile finish')
+    if (n === 2 && !room.hall.userData.ropes.some((o) => o.instanceColor))
+      throw Error('Missing lane divider variation')
+    return { shots, tileBatches }
+  }
   if (mode === 'wet' || mode === 'wet-check') {
     const state = room.encounters,
       target = state.sites.find((site) => site.pose === 'Water')

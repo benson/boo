@@ -111,6 +111,19 @@ function makeRopes(source, hall, count) {
       g.translate(0, 0, (-side * 5) / 12)
     }
     const m = new T.InstancedMesh(g, o.material, count * (wire ? 49 : 24))
+    if (!wire) {
+      // One stable service history per bobbin, shared by shell and collar.
+      // Colour is uploaded once. Moving the cable never changes the wear.
+      const tint = new T.Color()
+      for (let i = 0; i < m.count; i++) {
+        const id = i * 2 + Number(side > 0)
+        const salt = ((Math.imul(id + 9, 2654435761) >>> 0) % 997) / 997
+        tint.setScalar(0.74 + 0.26 * salt)
+        if (id % 91 === 4) tint.setRGB(0.42, 0.66, 0.77)
+        if (id % 37 === 6) tint.setRGB(1.08, 1.74, 1.53)
+        m.setColorAt(i, tint)
+      }
+    }
     m.userData.side = wire ? 0 : side
     m.count = 0
     m.frustumCulled = false

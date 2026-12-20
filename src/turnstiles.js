@@ -1,3 +1,4 @@
+import { condensate, finish, surfaceHash, tileSurface } from './patina.js'
 import { lighting, incident } from './lighting.js'
 import { transport, columnLight } from './optics.js'
 import { sediment } from './sediment.js'
@@ -134,11 +135,16 @@ function glaze(material, lightMap, corners) {
       if(travel>0.) reflectVec=bathPoint+reflectVec*travel-probePosition;
     `,
     )
+  const flags = { ...m.defines }
+  if (['ivory', 'wet'].includes(m.userData.finish)) flags.FIRED = 1
+  if (m.metalness > 0.45) flags.PLATED = 1
+  if (m.userData.finish === 'enamel' || m.name === 'Ring') flags.PAINTED = 1
+  m.defines = flags
   if (corners) m.defines = { ...m.defines, CORNER_BAKE: 1 }
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader =
-      `varying vec3 bathPoint;
+      `varying vec3 bathPoint,originalPoint;
       attribute vec4 rig;
       uniform vec3 shift[17], lean[17];
       #ifdef CORNER_BAKE
@@ -162,6 +168,7 @@ function glaze(material, lightMap, corners) {
         .replace(
           '#include <worldpos_vertex>',
           `#include <worldpos_vertex>
+      originalPoint=position;
       bathPoint=(modelMatrix*vec4(transformed,1.)).xyz;
       #ifdef CORNER_BAKE
         bounce=_irradiance.rgb;
@@ -169,7 +176,7 @@ function glaze(material, lightMap, corners) {
       `,
         )
     shader.fragmentShader =
-      `varying vec3 bathPoint;
+      `varying vec3 bathPoint,originalPoint;
       uniform bool grasping;
       uniform vec4 claw[16],eyeshine[8];
       #ifdef CORNER_BAKE
@@ -177,8 +184,10 @@ function glaze(material, lightMap, corners) {
       #endif
       \n` +
       projection +
-      '\n' +
+      surfaceHash +
       shader.fragmentShader
+        .replace('#include <map_fragment>', tileSurface)
+        .replace('#include <roughnessmap_fragment>', finish)
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
@@ -333,6 +342,7 @@ function observationWindow(shaft) {
     fragmentShader:
       projection +
       column +
+      surfaceHash +
       `
       varying vec3 pane;
       uniform vec4 eyeshine[8];
@@ -347,6 +357,7 @@ function observationWindow(shaft) {
           vec3 sea=throughWater(animal.rgb,path)+scatter(pane,ray,path,0.)+portScatter(plant,path);
           // The interior fluorescents reflect at the dry glass face.
           vec3 normal=normalize(cross(dFdx(pane),dFdy(pane)));
+          ${condensate}
           float grazing=1.-abs(dot(ray,normal));
           float F=.043+.957*pow(grazing,5.);
           vec3 back=reflect(ray,normal);

@@ -65,7 +65,22 @@ export function geometry(sea, cell) {
   return { nx, ns, width, height, data }
 }
 
+// Residual rinse water on the apron at load. Height in metres at the
+// centre of each spill. The sheet solver takes over immediately, including
+// drainage over exposed edges. Never feed it again on a quality change.
+const spills = {
+  1: [0.67, 2.21, 0.005],
+  2: [-0.84, 2.58, 0.004],
+  3: [1.05, 1.74, 0.006],
+  5: [-0.53, 2.58, 0.004],
+  6: [-0.94, 1.18, 0.006],
+  7: [0.51, 2.54, 0.005],
+  9: [0.93, 2.17, 0.003],
+  10: [-0.68, 2.78, 0.006],
+  11: [1.14, 1.67, 0.004],
+}
 const u = {
+  rinse: { value: new T.Vector3() },
   shape: {},
   now: {},
   then: {},
@@ -192,6 +207,15 @@ void main(){
  vec2 e=advance(i,i+X,q.xz,dx.x),s=advance(i,i+Y,q.yw,dx.y);
  gl_FragColor=vec4(e.x,s.x,e.y,s.y);
 }`)
+const rinse = program(`
+uniform vec3 rinse;
+void main(){
+ vec2 offset=gl_FragCoord.xy*dx-rinse.xy;
+ float d=dot(offset*vec2(1.9,1.45),offset*vec2(1.9,1.45));
+ float z=profile(ivec2(gl_FragCoord.xy)).y;
+ float depth=abs(z-.5)<.01?rinse.z*max(0.,1.-d):0.;
+ gl_FragColor=vec4(0.,depth,0.,0.);
+}`)
 const balance = program(`
 uniform vec3 runoff;
 // Local Lax-Friedrichs flux for steep fronts. Apply only to the
@@ -288,6 +312,12 @@ export function advanceSwell(renderer, sea, tier) {
       rt.setSize(nx, ns)
       renderer.setRenderTarget(rt)
       renderer.clear()
+    }
+    if (spills[sea.n] && sea !== previous && !sea.swellTier) {
+      const [x, s, height] = spills[sea.n]
+      u.rinse.value.set(x - left + pad, s + pad, height)
+      renderer.setRenderTarget(state[0])
+      renderer.render(rinse, eye)
     }
     renderer.setClearColor(color, alpha)
     sea.swellTier = tier.grid

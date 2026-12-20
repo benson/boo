@@ -21,6 +21,7 @@ from lido_kit import (
     scene,
     solid,
     suspend,
+    tube,
     wall,
 )
 
@@ -62,6 +63,8 @@ def kit(num, x, y, z, angle=0, scale=(1, 1, 1), batch="Detail"):
     # Use the same metric lofts as the review kit. Batch by finish before
     # baking, preserving one separate local-space mesh per movable type.
     fn = num if callable(num) else lambda: studio.catalog[num][0](0)
+    if num in (10, 11, 12):
+        angle += .031 * sin(x * 7 + y * 3 + room)
     studio.place(fn, (x, y, z), angle=angle, scale=scale)
     for m, (points, faces) in studio.parts.items():
         solid(points, faces, finish.get(m, m), 0, batch)
@@ -74,7 +77,9 @@ def sign(x, y, z, text, angle=0, w=3.4):
 
 
 def lamp(x, y, h, angle=0, watts=170):
+    finish["lamp"] = tube(x, y)
     kit(50, x, y, h - 0.982, angle)
+    finish["lamp"] = "Tube"
     area((x, y, h - 0.98), watts, 1.94, 0.56, (0.76, 1, 0.94), spin=angle)
 
 
@@ -97,6 +102,9 @@ def gallery(height, bays, title, accent):
             for k in range(bays):
                 y = (k + 0.5) * length / bays
                 rod((x, y, z), (x, y + 0.09, z), 0.19, "Steel")
+                for side in D:
+                    rod((x + side*.17, y+.045, z), (x + side*.17, y+.045, height), .012)
+                box(x, y+.045, z-.194, .43, .081, .036, "Steel", .004)
         for k in range(bays):
             y = (k + 0.5) * length / bays
             wall(d * 8.25, y, height / 2, 0.78, 0.73, height, "Terrazzo")
@@ -229,7 +237,10 @@ def changing():
     for d in D:
         for j in range(6):
             y = 5 + j * 6
-            kit(11, 5 * d, y, 0.35, -d * pi / 2, scale=(1.32, 1, 1.36))
+            if (d, j) in [(-1, 1), (1, 4)]:
+                kit(lambda: pieces.lockers(4, 1.18, 2), 5*d, y, .35, -d*pi/2, scale=(1.32, 1, 1.36))
+            else:
+                kit(11, 5 * d, y, 0.35, -d * pi / 2, scale=(1.32, 1, 1.36))
             kit(10, 4 * d, y, 0.35, pi / 2)
             wall(6.18 * d, y, 0.25, 5.28, 3.58, 0.2, "Lane")
             for k in D:
