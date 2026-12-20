@@ -10,6 +10,7 @@ import {
   shafts,
   fixed,
   illuminate,
+  litSlices,
   derivatives,
   microSlope,
   interfaceLight,
@@ -100,7 +101,8 @@ test('camera motion reuses the whole volume and tray motion repaints only the mo
   }
   const deck = { x0: 0, s0: 7, x: 0, s: 7, w: 1, l: 1, y: 0.5, top: 0.5, roll: 0, tilt: 0 }
   fixtures(hall, 1, [deck], [deck], [{ dx: 1, ds: 0, reach: 0.2, along: 0, b: deck }])
-  const calls = []
+  const calls = [],
+    slices = []
   const renderer = {
     capabilities: { maxTextureSize: 16384 },
     getClearColor: (c) => c,
@@ -112,6 +114,7 @@ test('camera motion reuses the whole volume and tray motion repaints only the mo
     setScissorTest() {},
     render(mesh) {
       calls.push(mesh)
+      if (mesh === shafts) slices.push(litSlices())
       if (mesh === fixed && this.target.scissorTest)
         assert.deepEqual(this.target.scissor.toArray(), [0, 366, 672, 366])
     },
@@ -134,6 +137,13 @@ test('camera motion reuses the whole volume and tray motion repaints only the mo
   calls.length = 0
   light()
   assert.equal(calls.length, 0)
+  camera.position.y = 2
+  light()
+  light()
+  camera.position.y = -1
+  light()
+  assert.deepEqual(calls, [shafts, interfaceLight, shafts, interfaceLight])
+  assert.deepEqual(slices, [12, 12, 8, 12])
   field.heights.value = field.ripples.value = null
 })
 

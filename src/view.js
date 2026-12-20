@@ -710,7 +710,16 @@ export function draw(p, room, hall) {
   const height = p.stare || p.tide || p.death || p.grab ? 8 : 1.8
   const visible =
     (shared || waterRows(frustum.planes, length, 11, height, water.geometry)) &&
-    clipBands(frustum.planes, length, 11, height, water.geometry, shared)
+    clipBands(
+      frustum.planes,
+      length,
+      11,
+      height,
+      water.geometry,
+      shared,
+      height === 1.8 && !p.swimming ? camera : null,
+      size.value.y,
+    )
   if (!visible) advectSediment(renderer, camera, time.value, room)
   else
     renderOcean(

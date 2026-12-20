@@ -121,7 +121,7 @@ float bank(float s) {
 // Preserve Cycles diffuse and bounced illumination. The near LTC lights
 // supply specular on statics, leaving full direct shading for moving props.
 float glow(vec2 p) {
-  float irr=incidentAt(vec3(p.x,0.,p.y)).r;
+  float irr=sliceAt(vec2(p.x,-p.y),0.).r;
   return irr/(1.+irr);
 }
 
@@ -132,14 +132,16 @@ vec3 haze(vec3 endPoint){
   float dist=length(ray);
   float span=min(22.,dist);
   int count=shadowSteps/4;
+  vec3 travel=ray*(span/max(.01,dist));
+  vec2 inset=vec2(2.)/vec2(textureSize(volume,0));
+  vec2 centre=vec2(bounds.x+bounds.y*.5,bounds.z*.5);
   float fog=0.;
   for(int i=0;i<count;i++){
     float u=(float(i)+.5)/float(count);
-    vec3 at=cameraPosition+ray*(u*u*span/max(.01,dist));
+    vec3 at=cameraPosition+travel*(u*u);
     float layer=clamp(at.y/airStep,0.,7.);
-    vec2 st=(vec2(at.x,-at.z)-vec2(bounds.x+bounds.y*.5,bounds.z*.5))/bounds.yz+.5;
+    vec2 st=(vec2(at.x,-at.z)-centre)/bounds.yz+.5;
     vec2 fade=smoothstep(vec2(0.),vec2(.038),.5-abs(st-.5));
-    vec2 inset=vec2(2.)/vec2(textureSize(volume,0));
     st=clamp(st,inset,1.-inset);
     // Four air layers per texel. Only the middle interval
     // needs a second bilinear gather.
@@ -307,9 +309,12 @@ function glaze(material, lightMap, corners, room) {
       if(bathPoint.y<1.1 && hallId<=4 && totalEmissiveRadiance.g<.1){
         outgoingLight/=1.+.27*max(0.,outgoingLight.g-.52);
       }
+      vec4 waterState=vec4(0.);
+      if((DRY_ROOM==0 && bathPoint.y<2.) || (hallId>=9 && hallId<=12))
+        waterState=texture2D(heights,basinUV(bathPoint));
       if(hallId>=9 && hallId<=12){
         float light=bank(-bathPoint.z);
-        float gap=abs(bathPoint.y-texture2D(heights,basinUV(bathPoint)).r);
+        float gap=abs(bathPoint.y-waterState.r);
         float rim=glow(bathPoint.xz)*exp(-gap*.88);
         outgoingLight*=mix(.16,1.,light);
         outgoingLight+=vec3(.09,.39,.54)*rim;
@@ -320,7 +325,7 @@ function glaze(material, lightMap, corners, room) {
       }
       if(DRY_ROOM==0 && bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
         vec2 p=bathPoint.xz;
-        float travel=abs(bathPoint.y-texture2D(heights,basinUV(bathPoint)).r);
+        float travel=abs(bathPoint.y-waterState.r);
         vec4 flux=incidentAt(vec3(p.x,-travel,p.y));
         float light=clamp(flux.a/max(.03,flux.r)-1.,0.,1.);
         outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a)*transmission(travel/toEmitter(flux).y);
@@ -330,7 +335,7 @@ function glaze(material, lightMap, corners, room) {
         vec3 V=normalize(cameraPosition-bathPoint);
         if(wetEnabled && N.y>.84){
           vec4 projected=wetMatrix*vec4(bathPoint.x,-bathPoint.z,0.,1.);
-          float waterFilm=max(imprint,smoothstep(bathPoint.y-.04,bathPoint.y,texture2D(heights,basinUV(bathPoint)).w));
+          float waterFilm=max(imprint,smoothstep(bathPoint.y-.04,bathPoint.y,waterState.w));
           vec2 st=projected.xy/projected.w+N.xz*mix(.024,.003,waterFilm);
           vec3 sheen=textureLod(wetGlass,st,.48+roughnessFactor*9.*(1.-waterFilm)).rgb;
           float grazing=pow(1.-clamp(dot(V,N),0.,1.),3.);
@@ -363,8 +368,6 @@ function glaze(material, lightMap, corners, room) {
         outgoingLight=mix(outgoingLight,vec3(.096,.128,.116),crust*.28);
       }
       if(DRY_ROOM==0 && bathPoint.y<2. && bathPoint.y>-.65){
-        vec2 uvWater=basinUV(bathPoint);
-        vec4 waterState=texture2D(heights, uvWater);
         // Persistent peak reached by the fluid at this world coordinate.
         // A dry surface and a motionless bath add no stripe or emission.
         float wet=waterState.w;
@@ -767,10 +770,11 @@ export function poolMaterial(base) {
       state.z=mix(state.z,layer.g,separate);
       #endif
       float depth=linearZ(texture2D(depthTex,uv).r,uv)-surface;
+      vec3 bent=refract(-eye,N,1./seaIOR);
+      float forward=max(.01,(mat3(viewMatrix)*eye).z);
       vec2 glassUV=uv;
       if(depth>0.&&surface+depth<349.){
-        vec3 bent=refract(-eye,N,1./seaIOR);
-        float reach=depth/max(.01,(mat3(viewMatrix)*eye).z);
+        float reach=depth/forward;
         float segment=min(1.2,reach*length(eye.xz)/max(.08,length(bent.xz)));
         vec4 q=lens*viewMatrix*vec4(wp+bent*segment,1.);
         vec2 sampleUV=.5+.5*q.xy/max(.01,q.w);
@@ -789,7 +793,7 @@ export function poolMaterial(base) {
       // The ocean camera already looks into the water. Reproject the
       // *change* from a flat interface to keep its world rays registered.
       vec3 levelRay=refract(-eye,vec3(0.,1.,0.),1./seaIOR);
-      vec3 rayIn=normalize(-eye+refract(-eye,N,1./seaIOR)-levelRay);
+      vec3 rayIn=normalize(-eye+bent-levelRay);
       vec4 projected=lens*vec4(mat3(viewMatrix)*rayIn,0.);
       vec2 oceanUV=.5+.5*projected.xy/max(.001,projected.w);
       // The colour buffer ends at the frustum. Ease back to the
@@ -801,7 +805,7 @@ export function poolMaterial(base) {
       float hit=form.a;
       float waterPath=max(0.,hit-distance(wp,cameraPosition));
       vec3 ocean=throughWater(form.rgb,waterPath);
-      float path=max(depth,0.)/max(.01,(mat3(viewMatrix)*eye).z);
+      float path=max(depth,0.)/forward;
       float solid=(1.-step(349.,depth+surface))*(1.-smoothstep(waterPath-.25,waterPath,path));
       vec3 shafts=vec3(0.);
       #ifdef PARTICLE_PHASE
@@ -813,7 +817,7 @@ export function poolMaterial(base) {
       float motes=snow.g;
       // Downwelling light on submerged ceramic travels from the
       // interface to the hit, then back up the refracted segment.
-      float down=path*max(0.,-refract(-eye,N,1./seaIOR).y);
+      float down=path*max(0.,-bent.y);
       structure=throughWater(structure*downwelling(down),path);
       vec3 pool=mix(ocean+snow,structure,solid)+shafts;
       vec4 flow=texture2D(currents,st);
@@ -864,11 +868,13 @@ export function poolMaterial(base) {
       // Projected area per volume of bubbles = 3 phi / (4 r).
       float tau=.75*gas*depthAerated/(radius*max(.48,facing));
       float cover=(1.-exp(-tau))*min(.91,.095+.49*rim+.68*lace);
-      vec4 flux=incidentAt(wp);
-      float irradiance=flux.r/(.15+flux.r);
-      vec3 froth=vec3(.78,.88,.87)*irradiance*mix(.48,1.,max(0.,dot(toEmitter(flux),N)));
-      froth*=exp(-7.*depthAerated)*(1.+.85*lace);
-      pool=mix(pool,froth,cover);
+      if(cover>0.){
+        vec4 flux=incidentAt(wp);
+        float irradiance=flux.r/(.15+flux.r);
+        vec3 froth=vec3(.78,.88,.87)*irradiance*mix(.48,1.,max(0.,dot(toEmitter(flux),N)));
+        froth*=exp(-7.*depthAerated)*(1.+.85*lace);
+        pool=mix(pool,froth,cover);
+      }
       pool+=haze(wp);
       // The arm writes the same exposure channel as the submerged body.
       // Otherwise it can hide the eye and stall its own approach.

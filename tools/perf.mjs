@@ -13,7 +13,16 @@ export async function bench({ n, mode }) {
   const warm = impact ? 38 : mode === 'steady' ? 60 : 16,
     count = impact ? 36 : mode === 'steady' ? 100 : 20
   for (let i = 0; i < warm + count; i++) {
-    if (i === warm) timer.reset()
+    if (i === warm) {
+      // On an uncapped renderer a cold FFT can fill the timer query
+      // queue before the first warmup draws finish. Drain once outside
+      // the measurement interval, with a finite wait for lost queries.
+      if (mode === 'steady' && n === 13) {
+        for (let j = 0; j < 100 && timer.report().frames < warm; j++)
+          await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      timer.reset()
+    }
     simulate(rest)
     simulate(rest)
     render()

@@ -447,6 +447,10 @@ export const incident = `
  }
 `
 export { mask, shafts }
+// Number of depth slices actually rasterized, including the interface.
+export function litSlices() {
+  return Math.round((16 * flux.scissor.w) / flux.height)
+}
 export function setCluster(scene, tier) {
   const count = tier.shadows > 35 ? 8 : tier.shadows > 20 ? 5 : 3
   while (cluster.length < count) {
@@ -549,8 +553,12 @@ export function illuminate(renderer, scene, camera, tier, time) {
   let dirty = lastCount !== blocks.length || cover.width !== res * 2 || cover.height !== rows * 2
   lastCount = blocks.length
   cover.setSize(res * 2, rows * 2)
-  if (flux.width !== res * 4 || flux.height !== rows * 4) rebuild = true
-  flux.setSize(res * 4, rows * 4)
+  // setSize resets the scissor even at unchanged dimensions. Preserve
+  // the last illuminated extent for repeat renders of a simulation tick.
+  if (flux.width !== res * 4 || flux.height !== rows * 4) {
+    rebuild = true
+    flux.setSize(res * 4, rows * 4)
+  }
   direct.setSize(res * 3, rows * 2)
   seconds.value = time
   mask.geometry.instanceCount = blocks.length
@@ -588,7 +596,16 @@ export function illuminate(renderer, scene, camera, tier, time) {
   }
   // Repeated renders of one simulation tick share even the submerged
   // slices. The changing row holds the complete bank of mobile emitters.
-  const relight = rebuild || dirty || lastSurface !== surfaceRevision || changed
+  // Layers 0..7 cover 0..44.7 m. From above water the scattering
+  // integral stops at 20 m and even the two-way return at layer 7
+  // is below one output code. Restore the full stack on submersion.
+  const wetRows = camera.position.y > 0 ? 2 : 3
+  const relight =
+    rebuild ||
+    dirty ||
+    lastSurface !== surfaceRevision ||
+    changed ||
+    flux.scissor.w !== rows * wetRows
   if (!relight) {
     renderer.setClearColor(color, alpha)
     return
@@ -621,7 +638,7 @@ export function illuminate(renderer, scene, camera, tier, time) {
       experiment.atlasInfo = `Atlas ${res}x${rows} per slice, ${dataBuffer.array.length / stride} lights, ${mounts.length} mounted`
   }
   flux.scissorTest = true
-  flux.scissor.set(0, 0, res * 4, rows * 3)
+  flux.scissor.set(0, 0, res * 4, rows * wetRows)
   renderer.setRenderTarget(flux)
   renderer.render(shafts, eye)
   renderer.setScissorTest(false)

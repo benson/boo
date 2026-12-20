@@ -8,6 +8,14 @@ const matrix = new T.Matrix4()
 const clip = new T.Frustum()
 const box = new T.Box3()
 const vertex = new T.Vector3()
+// Allow the kiln height variation and the rounded outer edge, even
+// at grazing incidence. The longest diagonal from the centre is <1.4 m.
+export function seesCoping(eye, bed, shift, tilt) {
+  const x = eye.x - bed.x - shift.x,
+    z = eye.z - bed.z - shift.z
+  const below = bed.y + shift.y + tilt.x * x + tilt.y * z - eye.y
+  return below <= 0.035 * (Math.hypot(x, z) + 1.4)
+}
 export function partition(mesh, margin, batch = 192, angularGuard = 0) {
   const geometry = mesh.geometry
   const { position } = geometry.attributes
@@ -58,13 +66,20 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
         valid: false,
       }
       lists.set(key, list)
-    } else if (list.last.equals(matrix)) {
+    } else if (list.floor === camera.cellFloor && list.last.equals(matrix)) {
       geometry.index = list.length === source.length || !list.length ? original : list.index
       geometry.setDrawRange(0, list.length)
       return
     }
     list.last.copy(matrix)
+    list.floor = camera.cellFloor
     clip.setFromProjectionMatrix(matrix)
+    // Only the submerged eye uses a world Y cutoff. Replace its distant
+    // plane in local coordinates, retaining whole padded meshlets.
+    if (camera.cellFloor != null) {
+      const m = mesh.matrixWorld.elements
+      clip.planes[4].setComponents(m[1], m[5], m[9], m[13] - camera.cellFloor).normalize()
+    }
     // Bound the change of each plane equation over the actual mesh, even
     // for oblique projections with a corner at infinity. A nonnegative
     // minimum of old - new means the padded list still covers this view.

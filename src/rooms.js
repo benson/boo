@@ -1,4 +1,5 @@
-import { partition } from './cells.js'
+import { partition, seesCoping } from './cells.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mark } from './perf.js'
 import { mountGlass } from './glazing.js'
 import { swing, supports } from './sway.js'
@@ -164,11 +165,12 @@ function transferScreen(hall, n) {
   // Leave the central opening clear to the original illuminated return.
   const grout = new T.MeshStandardMaterial({ color: 0x70847e, emissive: 0x493e31, roughness: 0.77 })
   const frame = new T.MeshStandardMaterial({ color: 0x375655, metalness: 0.43, roughness: 0.36 })
-  const box = (x, y, z, w, h, d, m) => {
-    const part = new T.Mesh(new T.BoxGeometry(w, h, d), m)
-    part.position.set(x, y, z)
-    hall.add(part)
-  }
+  const parts = new Map([
+    [grout, []],
+    [frame, []],
+  ])
+  const box = (x, y, z, w, h, d, m) =>
+    parts.get(m).push(new T.BoxGeometry(w, h, d).translate(x, y, z))
   for (const side of [-1, 1]) {
     box(side * 1.5, 0.5 + height / 2, depth, 1, height, 0.026, grout)
     box(side * 1.01, 0.5 + height / 2, depth + 0.058, 0.095, height, 0.15, frame)
@@ -177,6 +179,7 @@ function transferScreen(hall, n) {
   }
   box(0, 0.5 + height * 0.91, depth, 2, height * 0.18, 0.026, grout)
   box(0, 0.5 + (height * 10) / 12, depth + 0.058, 2, 0.11, 0.15, frame)
+  for (const [finish, pieces] of parts) hall.add(new T.Mesh(mergeGeometries(pieces), finish))
   const width = 0.25,
     h = height / 12
   const glass = new T.InstancedMesh(
@@ -349,6 +352,33 @@ function bindTrays(hall, trays) {
     // The room batches already combine props by finish. Allow for cable
     // swing and tray travel, excluding separately transformed templates.
     if (/^(Detail|Caps)/.test(o.name)) partition(o, new T.Vector3(1, 1, 1), 128)
+    if (/^Caps/.test(o.name)) {
+      // The six hanging trays have inset tiles. From below their mortar
+      // beds and perimeter coping hide them. Use the same shear as the
+      // vertex shader, including in the two reflected views.
+      const slots = new Set()
+      for (let i = 3; i < rig.length; i += 4) slots.add(rig[i])
+      if (!slots.has(0)) {
+        const beds = Array.from(slots, (slot) => ({
+          slot,
+          x: trays[slot - 1].x0,
+          z: -trays[slot - 1].s0,
+          y: trays[slot - 1].top,
+        }))
+        const visibleCells = o.onBeforeRender
+        o.onBeforeRender = function (renderer, scene, eye) {
+          for (const b of beds) {
+            if (
+              seesCoping(eye.position, b, uniforms.shift.value[b.slot], uniforms.lean.value[b.slot])
+            ) {
+              o.geometry.setDrawRange(0, Infinity)
+              return visibleCells.call(this, renderer, scene, eye)
+            }
+          }
+          o.geometry.setDrawRange(0, 0)
+        }
+      }
+    }
   })
 }
 const transform = new T.Object3D()
