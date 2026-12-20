@@ -51,13 +51,18 @@ export const mpmReady = init().catch((e) => {
 // Read only occupied patches, never the room or colour buffers. Each
 // wet column has its free surface, velocities and moving hide tangent.
 const camera = new T.Camera(),
-  boundary = new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false })
+  boundary = new T.WebGLRenderTarget(1, 1, {
+    type: T.FloatType,
+    minFilter: T.NearestFilter,
+    magFilter: T.NearestFilter,
+    depthBuffer: false,
+  })
 const u = {
   mask: {},
   height: {},
   velocity: {},
   bed: {},
-  domain: {},
+  domain: { value: new T.Vector3() },
   origins: { value: Array.from({ length: 4 }, () => new T.Vector4()) },
   dx: {},
 }
@@ -97,17 +102,12 @@ const sample = new T.Mesh(
 )
 sample.frustumCulled = false
 
-function populate(data, origins, sea, p, dx, raw) {
+function populate(data, origins, sea, p, dx) {
   const { left, right, length, round } = sea.d
   for (let z = 0; z < origins.length; z++) {
     const o = origins[z]
     for (let i = 0; i < area; i++) {
-      const a = (z * area + i) * 16,
-        b = (z * area * 2 + i) * 4
-      for (let k = 0; k < 4; k++) {
-        data[a + k] = raw[b + k]
-        data[a + 4 + k] = raw[b + area * 4 + k]
-      }
+      const a = (z * area + i) * 16
       data.fill(0, a + 8, a + 16)
       data[a + 8] = 100
     }
@@ -344,7 +344,7 @@ function allocate(config, sea) {
     },
   }
 }
-async function compute(m, grid, steps) {
+async function compute(m, grid, steps, f) {
   const t = performance.now()
   const { device, pipelines } = api
   const { config, origins, controls, group, buffers, staging, stats } = m
@@ -365,8 +365,7 @@ async function compute(m, grid, steps) {
   device.queue.writeBuffer(buffers[3], 0, m.data, 0, area * n * 16)
   const cmd = device.createCommandEncoder()
   cmd.clearBuffer(buffers[4], 0, bytes)
-  const f = currentFrame(),
-    labels = [],
+  const labels = [],
     timer = m.timer
   if (f) f.mpm = steps * 3
   function run(index) {
@@ -399,16 +398,36 @@ async function compute(m, grid, steps) {
   cmd.copyBufferToBuffer(buffers[4], 0, staging, 0, bytes)
   cmd.copyBufferToBuffer(buffers[5], 0, staging, bytes, draw)
   if (timer) {
+    // Chrome exposes timestamps on pass boundaries. Measure the ledger
+    // and parcel copies from the end of pack to the next pass boundary.
+    const end = labels.length * 2
+    cmd
+      .beginComputePass({
+        timestampWrites: {
+          querySet: timer.queries,
+          beginningOfPassWriteIndex: end,
+          endOfPassWriteIndex: end + 1,
+        },
+      })
+      .end()
+    labels.push('MPM copy')
     cmd.resolveQuerySet(timer.queries, 0, labels.length * 2, timer.resolve, 0)
     cmd.copyBufferToBuffer(timer.resolve, 0, staging, bytes + draw, labels.length * 16)
   }
   device.queue.submit([cmd.finish()])
+  if (f) f.cpu['MPM submit'] = performance.now() - t
   await staging.mapAsync(GPUMapMode.READ, 0, bytes + draw + labels.length * 16)
+  const mapped = f ? performance.now() : 0
   const ready = staging.getMappedRange(0, bytes + draw + labels.length * 16)
   try {
     if (timer && f) {
       const q = new BigUint64Array(ready, bytes + draw)
-      labels.forEach((k, i) => (f.gpu[k] = (f.gpu[k] || 0) + Number(q[i * 2 + 1] - q[i * 2]) / 1e6))
+      labels.forEach(
+        (k, i) =>
+          (f.gpu[k] =
+            (f.gpu[k] || 0) +
+            Number(k === 'MPM copy' ? q[i * 2] - q[i * 2 - 1] : q[i * 2 + 1] - q[i * 2]) / 1e6),
+      )
     }
     const result = deposit(
       m.packet,
@@ -440,6 +459,7 @@ async function compute(m, grid, steps) {
     m.hasFlux = result.changed
   } finally {
     staging.unmap()
+    if (f) f.cpu['MPM return'] = performance.now() - mapped
   }
 }
 
@@ -497,22 +517,44 @@ export function dispatch(renderer, sea, p, tier, output, bed, grid) {
   u.height.value = output.texture
   u.velocity.value = output.textures[1]
   u.bed.value = bed
-  u.domain.value = new T.Vector3(sea.d.left, sea.d.right - sea.d.left, sea.d.length)
+  u.domain.value.set(sea.d.left, sea.d.right - sea.d.left, sea.d.length)
   u.dx.value = dx
   renderer.setRenderTarget(boundary)
   renderer.render(sample, camera)
-  renderer.readRenderTargetPixels(boundary, 0, 0, side, side * 2 * n, m.raw)
-  populate(m.data, m.origins, sea, p, dx, m.raw)
+  const f = currentFrame()
+  if (f) f.open++
+  const copy = renderer.readRenderTargetPixelsAsync(boundary, 0, 0, side, side * 2 * n, m.raw)
+  // Snapshot moving colliders and the ledger mask on the dispatch tick.
+  // Only the first two vec4s per column come from the asynchronous copy.
+  populate(m.data, m.origins, sea, p, dx)
+  if (m.mask?.length !== grid.mask.length) m.mask = new Uint8Array(grid.mask.length)
+  m.mask.set(grid.mask)
+  grid.mask = m.mask
   const steps = m.active ? Math.max(1, Math.min(3, Math.round((sea.time - m.time) * 60))) : 1
   m.time = sea.time
   m.busy = true
-  m.pending = compute(m, grid, steps)
+  m.pending = copy
+    .then(() => {
+      const received = f ? performance.now() : 0
+      for (let z = 0; z < n; z++)
+        for (let i = 0; i < area; i++) {
+          const a = (z * area + i) * 16,
+            b = (z * area * 2 + i) * 4
+          for (let k = 0; k < 4; k++) {
+            m.data[a + k] = m.raw[b + k]
+            m.data[a + 4 + k] = m.raw[b + area * 4 + k]
+          }
+        }
+      if (f) f.cpu['MPM transfer'] += performance.now() - received
+      return compute(m, grid, steps, f)
+    })
     .catch((e) => {
       console.error(e)
       api = null
       m.visible = false
     })
     .finally(() => {
+      if (f) f.open--
       m.busy = false
     })
 }

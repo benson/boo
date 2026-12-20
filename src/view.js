@@ -1,3 +1,4 @@
+import { channel } from './readback.js'
 import { mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { showArm } from './arm.js'
@@ -272,11 +273,23 @@ const probe = new T.Mesh(
   }),
 )
 probe.frustumCulled = false
-function exposure(watching) {
+const gazeCopy = channel(),
+  siteCopy = channel()
+let recent,
+  owner,
+  valid = 0
+function exposure(watching, p) {
+  if (owner !== p) {
+    owner = p
+    recent = 0
+    valid++
+  }
   renderer.setRenderTarget(probeTarget)
   renderer.render(probe, camera)
-  renderer.readRenderTargetPixels(probeTarget, 0, 0, 5, 5, samples)
-  return gazeRate(samples, watching)
+  gazeCopy(renderer, 5, 5, samples, valid, (data, token) => {
+    if (token === valid) recent = gazeRate(data, watching)
+  })
+  return recent
 }
 
 // Test the actual room depth, after the moving trays have been drawn.
@@ -305,7 +318,14 @@ const visibility = new T.Mesh(
   }),
 )
 visibility.frustumCulled = false
-function clearSite({ point, hand, handPoint }) {
+function clearSite(site) {
+  const { point, hand, handPoint } = site
+  const result = site.depthCheck
+  if (result && result.hand === hand && visibilityFrame - result.frame <= 4) {
+    if (!result.ready) return null
+    site.depthCheck = null
+    return result.clear
+  }
   const u = visibility.material.uniforms
   const q = u.site.value.copy(hand ? handPoint : point)
   const z = -q.applyMatrix4(camera.matrixWorldInverse).z
@@ -316,13 +336,22 @@ function clearSite({ point, hand, handPoint }) {
     .multiplyScalar(0.035 / z)
   renderer.setRenderTarget(sight)
   renderer.render(visibility, camera)
-  renderer.readRenderTargetPixels(sight, 0, 0, 3, 3, sightBytes)
-  let seen = 0
-  for (let i = 0; i < 36; i += 4) if (sightBytes[i]) seen++
-  return seen >= 5
+  const check = (site.depthCheck = { frame: visibilityFrame, hand })
+  if (
+    !siteCopy(renderer, 3, 3, sightBytes, check, (bytes, t) => {
+      let seen = 0
+      for (let i = 0; i < 36; i += 4) if (bytes[i]) seen++
+      t.clear = seen >= 5
+      t.ready = true
+    })
+  )
+    site.depthCheck = null
+  return null
 }
 
+let visibilityFrame = 0
 export function draw(p, room, hall) {
+  visibilityFrame++
   time.value = p.time + p.death
   const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
@@ -474,7 +503,7 @@ export function draw(p, room, hall) {
   camera.layers.disable(1)
   scene.background = skyColor
   mark('Gaze')
-  const rate =
+  const testing =
     !dry &&
     !p.title &&
     !p.ride &&
@@ -482,8 +511,11 @@ export function draw(p, room, hall) {
     !p.swimming &&
     !p.escape &&
     camera.matrixWorld.elements[9] > 0.18
-      ? exposure(watching)
-      : 0
+  const rate = testing ? exposure(watching, p) : 0
+  if (!testing && owner) {
+    valid++
+    owner = null
+  }
   mark('Bubbles')
   entrain(renderer, camera, p, immersion, size.value)
   mark('Post')

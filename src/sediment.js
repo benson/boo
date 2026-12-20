@@ -16,7 +16,13 @@ const data = Float32Array.from({ length: 36000 * 3 }, () => {
 geometry.setAttribute('position', new T.BufferAttribute(data, 3))
 // Integrate world positions in a fixed atlas. Recycle only at depth.
 const drift = [0, 1].map(
-  () => new T.WebGLRenderTarget(200, 180, { type: T.FloatType, depthBuffer: false }),
+  () =>
+    new T.WebGLRenderTarget(200, 180, {
+      type: T.FloatType,
+      minFilter: T.NearestFilter,
+      magFilter: T.NearestFilter,
+      depthBuffer: false,
+    }),
 )
 const seconds = { value: 0 }
 const advection = new T.Points(

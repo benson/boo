@@ -1,4 +1,5 @@
-import { begin, enabled, simulationTime } from './perf.js'
+import { pollCopies } from './readback.js'
+import { begin, enabled, simulationTime, copyTime } from './perf.js'
 import { soles, walk } from './soles.js'
 import { installServices } from './services.js'
 import { basinFor, solve } from './buoyancy.js'
@@ -53,6 +54,9 @@ quality.onchange = () => {
 $('#half').onchange = $('#mirror').onchange = size
 $('#volume').oninput = (e) => setVolume(Number(e.target.value))
 function render(state = p) {
+  const t = enabled ? performance.now() : 0
+  pollCopies()
+  if (enabled) copyTime(t)
   begin(renderer, room.n, tiers[quality.value] ?? tiers[budget.tier], state.sea)
   pose(room, state)
   return draw(state, room.n, room)
@@ -354,9 +358,11 @@ function frame(now) {
 }
 function simulate(input) {
   const t = enabled ? performance.now() : 0
+  pollCopies()
+  const after = enabled ? copyTime(t) : 0
   tick(p, room.blocks, room.n, room.length, input, step)
   walk(p.feet, p, room.deck.add, step)
-  if (enabled) simulationTime(t)
+  if (enabled) simulationTime(after)
   retry ??= retryPoint(room.n, p.grounded)
   const key = tallyKey(room.n)
   if (p.grounded?.type === 'towel' && localStorage.getItem(key) === null)

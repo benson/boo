@@ -13,7 +13,7 @@ let gl,
   panel,
   next = 0,
   room,
-  epoch = 0
+  tierGrid
 const frames = [],
   pending = [],
   pool = [],
@@ -62,7 +62,6 @@ function trackMemory() {
   hook('renderbufferStorage', (_, f, w, h) => allocations.set(rb, w * h * (bytes.get(f) ?? 4)))
 }
 function reset() {
-  epoch++
   frames.length = 0
   last = null
 }
@@ -79,7 +78,13 @@ function poll() {
     pool.push(q)
   }
 }
-let simulation = 0
+let simulation = 0,
+  copies = 0
+export function copyTime(t) {
+  const now = performance.now()
+  copies += now - t
+  return now
+}
 export function simulationTime(t) {
   simulation += performance.now() - t
 }
@@ -118,7 +123,8 @@ export function begin(r, n, tier, sea) {
     document.body.append(host)
     window.booPerf = { reset, report }
   }
-  if (room !== n) {
+  if (room !== n || tierGrid !== tier.grid) {
+    tierGrid = tier.grid
     room = n
     reset()
   }
@@ -126,16 +132,16 @@ export function begin(r, n, tier, sea) {
   renderer.info.reset()
   const now = performance.now()
   frame = {
-    epoch,
     cpu: {},
     gpu: {},
     open: 0,
     time: last ? now - last : 0,
     steps: (sea?.frames.length ?? 0) * 2,
-    grid: tier.grid,
   }
   last = now
   frame.cpu.Physics = simulation
+  frame.cpu['Feedback'] = copies
+  copies = 0
   simulation = 0
   mark('Pose')
 }
@@ -179,6 +185,7 @@ function report() {
   const data = {
     ...deviceInfo,
     room,
+    tierGrid,
     frames: ok.length,
     res: latest?.res,
     dpr: devicePixelRatio,

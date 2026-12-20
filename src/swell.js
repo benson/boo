@@ -262,10 +262,18 @@ void main(){
  float head=mix(a.w,speed*abs(speed)/(2.*g),1.-exp(-dt/.26));
  gl_FragColor=vec4(max(y,h),water,w,head);
 }`)
-const pair = () =>
-  [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false }))
-const transfer = pair(),
-  memory = pair()
+const pair = (filter = T.LinearFilter) =>
+  [0, 1].map(
+    () =>
+      new T.WebGLRenderTarget(1, 1, {
+        type: T.FloatType,
+        minFilter: filter,
+        magFilter: filter,
+        depthBuffer: false,
+      }),
+  )
+const transfer = pair(T.NearestFilter),
+  memory = pair(T.NearestFilter)
 const state = pair(),
   q = pair(),
   eye = new T.Camera()
@@ -273,6 +281,7 @@ const top = [0, 1].map(
   () =>
     new T.WebGLRenderTarget(1, 1, {
       type: T.FloatType,
+      format: T.RedFormat,
       minFilter: T.NearestFilter,
       magFilter: T.NearestFilter,
     }),

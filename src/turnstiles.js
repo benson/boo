@@ -399,11 +399,39 @@ function observationWindow(shaft) {
   })
 }
 
+// The streamed GLBs are self-contained. Share identical decoded images
+// across halls, retaining each Texture's sampler, colour space and UVs.
+// Names alone are unsafe (the entrance has a different enamel set).
+const images = new Map()
+let residentBake
+async function shareFinishes(parser, hall, a, b) {
+  if (!globalThis.crypto?.subtle) return
+  const sources = new Set([a, b])
+  hall.traverse((o) => {
+    if (o.isMesh) for (const tex of Object.values(o.material)) if (tex?.isTexture) sources.add(tex)
+  })
+  await Promise.all(
+    [...sources].map(async (tex) => {
+      const index = parser.associations.get(tex)?.textures
+      const source = parser.json.textures[index]?.extensions?.EXT_texture_webp?.source
+      const view = parser.json.images[source]?.bufferView
+      if (view == null) return
+      const bytes = await parser.getDependency('bufferView', view)
+      const hash = await crypto.subtle.digest('SHA-256', bytes)
+      const key = String.fromCharCode(...new Uint8Array(hash))
+      const shared = images.get(key)
+      if (shared) tex.source = shared
+      else images.set(key, tex.source)
+    }),
+  )
+}
+
 export async function prepareBath({ scene: hall, parser }) {
   const { bounce, waves } = hall.userData
   const [lightMap, a, b] = await Promise.all(
     [bounce, ...waves].map((id) => parser.getDependency('texture', id)),
   )
+  await shareFinishes(parser, hall, a, b)
   lightMap.channel = 1
   lightMap.wrapS = lightMap.wrapT = T.ClampToEdgeWrapping
   lightMap.colorSpace = T.SRGBColorSpace
@@ -457,7 +485,7 @@ export async function prepareBath({ scene: hall, parser }) {
       m.emissiveMap = m.map
     })
   }
-  kits.set(hall, { a, b, templates })
+  kits.set(hall, { a, b, templates, lightMap })
   hall.traverse((o) => {
     if (!o.isMesh) return
     if (o.name === 'Glass') {
@@ -527,6 +555,10 @@ export async function prepareBath({ scene: hall, parser }) {
 // A background load must never replace textures or move the active body.
 export function activateBath(hall, n) {
   const active = kits.get(hall)
+  // Only the current bake is sampled. Keep the decoded pixels for a
+  // return visit but release the previous GPU allocation on transfer.
+  if (residentBake !== active.lightMap) residentBake?.dispose()
+  residentBake = active.lightMap
   const { a, b } = active
   uniforms.waveA.value = a
   uniforms.waveB.value = b

@@ -12,7 +12,13 @@ const basis = new T.Matrix4()
 const rectTarget = () =>
   new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer: false })
 const flux = rectTarget(),
-  cover = rectTarget()
+  cover = new T.WebGLRenderTarget(1, 1, {
+    format: T.RedFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+  })
+const clearColor = new T.Color()
+let lastCount = -1
 const eye = new T.Camera()
 let lamps, blocks, mounts
 const seconds = { value: 0 },
@@ -100,6 +106,7 @@ export function fixtures(hall, n, list, trays, ladders) {
   const half = [0, 9.8, 8.8, 8.8, 8.8, 8.65, 8.65, 8.65, 15, 9, 10, 4.25, 10, 3.1][n]
   lighting.bounds.value.set(n === 1 ? -10.8 : -half, 2 * half, marker.userData.length)
   const out = []
+  lastCount = -1
   mounts = []
   for (const l of lamps) {
     if (l.port) continue
@@ -235,6 +242,8 @@ const shafts = batch({
    if(source.y<1. && length(axisSlice.xz)>.65)power*=1.62;
    power*=pow(initial.x*initial.y/(radius.x*radius.y),.42);
    if(above)power*=1.-smoothstep(source.y,source.y+.18,altitude);
+   // Do not rasterize extinguished air layers, especially low ladder lamps.
+   if(power==0.){gl_Position=vec4(2.,2.,2.,1.);return;}
    tile=(q-center)/size+.5;
    vec2 slot=vec2(mod(layer,4.),floor(layer*.25));
    gl_Position=vec4((slot+tile)*vec2(.5,.4)-1.,0.,1.);
@@ -358,22 +367,38 @@ export function illuminate(renderer, scene, camera, tier, time) {
   const { y: w, z: l } = lighting.bounds.value
   const res = tier.grid * 0.5,
     rows = Math.min(Math.floor(renderer.capabilities.maxTextureSize / 5), Math.ceil((res * l) / w))
+  let dirty = lastCount !== blocks.length || cover.width !== res * 2 || cover.height !== rows * 2
+  lastCount = blocks.length
   cover.setSize(res * 2, rows * 2)
   flux.setSize(res * 4, rows * 5)
   seconds.value = time
   mask.geometry.instanceCount = blocks.length
-  blocks.forEach((b, i) =>
-    hulls.array.set(
-      [b.x, b.s, b.w, b.l, Math.cos(b.angle || 0), Math.sin(b.angle || 0), +(b.type === 'ring'), 0],
-      i * 8,
-    ),
-  )
-  hulls.needsUpdate = true
-  const color = renderer.getClearColor(new T.Color()),
+  const data = hulls.array
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i],
+      k = i * 8,
+      a = b.angle || 0
+    if (
+      data[k] !== Math.fround(b.x) ||
+      data[k + 1] !== Math.fround(b.s) ||
+      data[k + 2] !== Math.fround(b.w) ||
+      data[k + 3] !== Math.fround(b.l) ||
+      data[k + 4] !== Math.fround(Math.cos(a)) ||
+      data[k + 5] !== Math.fround(Math.sin(a)) ||
+      data[k + 6] !== +(b.type === 'ring')
+    ) {
+      dirty = true
+      data.set([b.x, b.s, b.w, b.l, Math.cos(a), Math.sin(a), +(b.type === 'ring'), 0], k)
+    }
+  }
+  const color = renderer.getClearColor(clearColor),
     alpha = renderer.getClearAlpha()
   renderer.setClearColor(0, 0)
-  renderer.setRenderTarget(cover)
-  renderer.render(mask, eye)
+  if (dirty) {
+    hulls.needsUpdate = true
+    renderer.setRenderTarget(cover)
+    renderer.render(mask, eye)
+  }
   renderer.setRenderTarget(flux)
   renderer.render(shafts, eye)
   renderer.setRenderTarget(null)

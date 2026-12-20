@@ -138,6 +138,8 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('console', (m) => {
+    if (process.env.BENCH && /READ-usage|invalid GPU feedback fence/.test(m.text()))
+      errors.push(m.text())
     if (process.env.ZONES && m.type() === 'warning' && /Particle|WebGPU|INVALID/.test(m.text()))
       console.log(m.text().slice(0, 600))
     if (m.type() === 'warning' && m.text().includes('INVALID')) errors.push(m.text())
@@ -390,6 +392,15 @@ async function run({ n, stride, surveyRoute, mode }) {
     shots[name] = renderer.domElement.toDataURL()
     ;[p.pitch, p.yaw] = old
   }
+  // Let Chrome retire the same fences as a real animation tick. A chain
+  // of resolved promises never yields to the WebGL command processor.
+  const { port1, port2 } = new MessageChannel()
+  function yieldTask() {
+    return new Promise((resolve) => {
+      port1.onmessage = () => resolve()
+      port2.postMessage(0)
+    })
+  }
   const step = async (run = false, slow = false) => {
     const was = p.grounded
     const takeoff =
@@ -442,8 +453,7 @@ async function run({ n, stride, surveyRoute, mode }) {
       if (p.sea?.zones?.busy) await p.sea.zones.pending
       if (!p.ride) stare(p, rate, stride / 120, n)
       peak = Math.max(peak, p.stare)
-      // Synchronize the GPU periodically even in views with no gaze readback.
-      if (frames % 30 === 0) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      await yieldTask()
       spent += performance.now() - t
       frames++
     }

@@ -24,5 +24,25 @@ export async function bench({ n, mode }) {
   for (let j = 0; j < 60 && timer.report().frames < count; j++) await pause()
   const result = timer.report()
   if (!result.frames) throw Error('No valid frames')
+  if (!impact && n === 1) {
+    // Exercise the report without user input or touching the system clipboard.
+    const button = document.querySelector('aside')?.shadowRoot?.querySelector('button')
+    let text
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (s) => {
+          text = s
+        },
+      },
+    })
+    try {
+      await button.onclick()
+    } finally {
+      delete navigator.clipboard
+    }
+    if (!text?.includes('DPR') || !text.includes('Feedback') || !text.includes('Post'))
+      throw Error('Incomplete overlay')
+  }
   return { shots, result }
 }

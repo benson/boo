@@ -105,7 +105,9 @@ export function peek(state, camera, time, blocked = false, clear = () => true) {
       if (!state.active) {
         site.age = visible && angle >= 35 && !turning ? site.age + Math.min(dt, 0.1) : 0
         if (site.age < site.delay) continue
-        if (!clear(site)) {
+        const visibleDepth = clear(site)
+        if (visibleDepth === null) continue // GPU depth test still in flight
+        if (!visibleDepth) {
           site.age = 0
           continue
         }
