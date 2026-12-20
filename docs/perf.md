@@ -2,6 +2,10 @@
 
 Open `?perf` or append `&perf` to a room link. Play with the overlay for a few seconds, press Escape, then use **Copy report**. Include the Mac model and whether the laptop is running on battery. The report stays local until you share it. Missing timers show a dash. A measured zero can mean the interval was shorter than the device's timer precision.
 
+## Round 4 · Paired frame timing
+
+[Round 4 measurements and reproduction steps](mac-perf-4.md) cover the second M3 Air report. Use `?perf=ablate` to measure the change in frame time when each group is omitted. Apple and Metal reports omit GL timings because the queue intervals overlap.
+
 ## Round 3 · High and Balanced on the M3 workload
 
 **Balanced saved 0.49 ms of GL time per frame on desktop (10.8%) and 1.38 ms under the Mac proxy (6.0%)** across the 13 room entrances. The desktop and proxy dropped 76 and 75 draw calls on average. On High the corresponding GL times increased by 0.02 and 0.11 ms, both under 0.5%. Treat High as flat. Individual rooms can regress, and the proxy still exceeds 16.67 ms. The largest repeatable saving across the two Balanced workloads comes from shading the opaque room once.

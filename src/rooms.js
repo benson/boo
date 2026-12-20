@@ -1,3 +1,4 @@
+import { partition } from './cells.js'
 import { mark } from './perf.js'
 import { mountGlass } from './glazing.js'
 import { swing, supports } from './sway.js'
@@ -345,6 +346,9 @@ function bindTrays(hall, trays) {
       }
     }
     o.geometry.setAttribute('rig', new T.BufferAttribute(rig, 4))
+    // The room batches already combine props by finish. Allow for cable
+    // swing and tray travel, excluding separately transformed templates.
+    if (/^(Detail|Caps)/.test(o.name)) partition(o, new T.Vector3(1, 1, 1), 128)
   })
 }
 const transform = new T.Object3D()
@@ -399,7 +403,7 @@ export function pose(room, p, from = null, fraction = 1) {
   }
   showDrops(room, p.sea)
   room.trim()
-  room.rails()
+  room.rails(p, 0.5 * camera.projectionMatrix.elements[5] * uniforms.resolution.value.y)
   camera.position.set(p.x, p.y + 1.65, -p.s)
   if (from) {
     const t = 1 - fraction

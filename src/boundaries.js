@@ -107,6 +107,10 @@ export function section(sea, grid) {
         })
     }
   const flux = drives.length ? new Float32Array(nx * ns) : null
+  // The tent kernel is separable. Evaluate the two X factors and roll
+  // terms once per column, then reuse them on every row. JS arithmetic is
+  // double precision, so keep the scratch arrays at that precision too.
+  const column = drives.length ? new Float64Array(nx * 4) : null
   // A moving solid excludes its own volume. The difference of its two
   // waterplane integrals is the swept normal flux (rear negative, bow
   // positive). Hold the local level fixed across the difference so waves
@@ -150,24 +154,35 @@ export function section(sea, grid) {
     const x1 = Math.min(nx, Math.ceil((Math.max(old.x, now.x) - left + q.w / 2 + radius) / dx))
     const s0 = Math.max(0, Math.floor((Math.min(old.s, now.s) - q.l / 2 - radius) / ds))
     const s1 = Math.min(ns, Math.ceil((Math.max(old.s, now.s) + q.l / 2 + radius) / ds))
-    function column(p, x, s) {
-      const u = x - p.x,
-        v = s - p.s
-      const depth =
-        level -
-        p.y -
-        p.r * Math.min(q.w / 2, Math.max(-q.w / 2, u)) +
-        p.t * Math.min(q.l / 2, Math.max(-q.l / 2, v))
-      return cover(u, q.w) * cover(v, q.l) * Math.min(q.h, Math.max(0, depth)) * q.solid
+    const halfW = q.w / 2,
+      halfL = q.l / 2
+    for (let i = x0; i < x1; i++) {
+      const x = left + (i + 0.5) * dx,
+        u = x - now.x,
+        v = x - old.x
+      column[i * 4] = cover(u, q.w)
+      column[i * 4 + 1] = cover(v, q.w)
+      column[i * 4 + 2] = level - now.y - now.r * Math.min(halfW, Math.max(-halfW, u))
+      column[i * 4 + 3] = level - old.y - old.r * Math.min(halfW, Math.max(-halfW, v))
     }
-    for (let j = s0; j < s1; j++)
+    for (let j = s0; j < s1; j++) {
+      const s = (j + 0.5) * ds,
+        u = s - now.s,
+        v = s - old.s
+      const aRow = cover(u, q.l),
+        bRow = cover(v, q.l)
+      const aPitch = now.t * Math.min(halfL, Math.max(-halfL, u))
+      const bPitch = old.t * Math.min(halfL, Math.max(-halfL, v))
       for (let i = x0; i < x1; i++) {
-        const x = left + (i + 0.5) * dx,
-          s = (j + 0.5) * ds,
-          k = j * nx + i
+        const k = j * nx + i
         if (data[k * 4] === 255) continue
-        const a = column(now, x, s),
-          b0 = column(old, x, s)
+        const a =
+          column[i * 4] * aRow * Math.min(q.h, Math.max(0, column[i * 4 + 2] + aPitch)) * q.solid
+        const b0 =
+          column[i * 4 + 1] *
+          bRow *
+          Math.min(q.h, Math.max(0, column[i * 4 + 3] + bPitch)) *
+          q.solid
         if (!a && !b0) continue
         flux[k] += (a - b0) / elapsed
         // G=255 reserves a swept cell. BA encode signed m/s at 1/8192.
@@ -177,6 +192,7 @@ export function section(sea, grid) {
         data[4 * k + 2] = rate >> 8
         data[4 * k + 3] = rate & 255
       }
+    }
   }
   return {
     base,

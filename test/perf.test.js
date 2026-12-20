@@ -62,6 +62,7 @@ test('readback never waits or maps a busy buffer and retires in order', () => {
     fence = 0
   const gl = {
     PIXEL_PACK_BUFFER: 1,
+    CONDITION_SATISFIED: 1,
     TIMEOUT_EXPIRED: 2,
     WAIT_FAILED: 3,
     createBuffer() {

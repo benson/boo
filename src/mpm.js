@@ -1,3 +1,4 @@
+import { readBoundary } from './readback.js'
 import { readMPMTimes, enabled, currentFrame, deviceInfo } from './perf.js'
 import { hulls } from './boundaries.js'
 import { speed } from './waves.js'
@@ -561,7 +562,7 @@ export function dispatch(renderer, sea, p, tier, output, bed, grid) {
   renderer.render(sample, camera)
   const f = currentFrame()
   if (f) f.open++
-  const copy = renderer.readRenderTargetPixelsAsync(boundary, 0, 0, side, side * 2 * n, m.raw)
+  const copy = readBoundary(renderer, side, side * 2 * n, m.raw.subarray(0, n * area * 8))
   // Snapshot moving colliders and the ledger mask on the dispatch tick.
   // Only the first two vec4s per column come from the asynchronous copy.
   populate(m.data, m.origins, sea, p, dx)

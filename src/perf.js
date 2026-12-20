@@ -1,3 +1,5 @@
+import { measureTransfers, transfers } from './readback.js'
+import { experiment } from './ablate.js'
 import { startup } from './startup.js'
 // Diagnostic only. End the current interval before starting another, even
 // inside Reflector.onBeforeRender. WebGL forbids nested elapsed queries.
@@ -91,6 +93,10 @@ function poll() {
     pending.shift()
     if (lost) f.invalid = true
     else f.gpu[key] = (f.gpu[key] || 0) + gl.getQueryParameter(q, gl.QUERY_RESULT) * 1e-6
+    if (!lost && f.bucket && key === 'GL frame') {
+      f.bucket.count++
+      f.bucket.ms += f.gpu[key]
+    }
     f.open--
     pool.push(q)
   }
@@ -116,6 +122,13 @@ export function initPerf(r) {
     deviceInfo.gpuName = debug
       ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)
       : gl.getParameter(gl.RENDERER)
+    // Avoid serializing every pass on tile renderers. On Apple the old
+    // summed query time exceeded frame time by nearly sixfold.
+    if (/Apple|Metal/i.test(deviceInfo.gpuName)) {
+      ext = null
+      deviceInfo.timer = false
+    }
+    measureTransfers()
     startup.watch(gl)
     trackMemory()
     renderer.info.autoReset = false
@@ -139,7 +152,15 @@ export function initPerf(r) {
     for (const e of ['pointerdown', 'click', 'mousedown'])
       host.addEventListener(e, (e) => e.stopPropagation())
     document.body.append(host)
-    window.booPerf = { reset, report }
+    if (experiment) {
+      const status = setInterval(() => {
+        if (experiment.done) {
+          panel.textContent = format(report())
+          clearInterval(status)
+        }
+      }, 500)
+    }
+    window.booPerf = { reset, report, experiment, text: () => format(report()) }
   }
 }
 
@@ -154,9 +175,12 @@ export function begin(r, n, tier, sea) {
   }
   poll()
   renderer.info.reset()
+  tris = 0
   const now = performance.now()
   frame = {
     cpu: {},
+    bucket: experiment?.sample(),
+    geometry: {},
     gpu: {},
     open: 0,
     time: last ? now - last : 0,
@@ -164,22 +188,30 @@ export function begin(r, n, tier, sea) {
   }
   last = now
   frame.cpu.Physics = simulation
-  frame.cpu['Feedback'] = copies
+  frame.cpu['Feedback poll'] = copies
   copies = 0
   simulation = 0
   mark('Pose')
 }
+let tris = 0
 export function mark(name) {
   if (!frame || label === name) return
   const now = performance.now()
-  if (query) {
+  const total = renderer.info.render.triangles
+  if (label) frame.geometry[label] = (frame.geometry[label] || 0) + total - tris
+  tris = total
+  if (query && (!experiment || !name)) {
     gl.endQuery(ext.TIME_ELAPSED_EXT)
-    pending.push([query, frame, label])
+    pending.push([query, frame, experiment ? 'GL frame' : label])
     frame.open++
     query = null
   }
   if (label) frame.cpu[label] = (frame.cpu[label] || 0) + now - start
   label = name
+  if (experiment && name && query) {
+    start = now
+    return
+  }
   if (name && ext && pending.length < 1024) {
     query = pool.pop() || gl.createQuery()
     gl.beginQuery(ext.TIME_ELAPSED_EXT, query)
@@ -214,6 +246,7 @@ function report() {
   const data = {
     ...deviceInfo,
     startup: startup.report(),
+    transfers: { ...transfers },
     room,
     tierGrid,
     frames: ok.length,
@@ -226,12 +259,13 @@ function report() {
     css: [innerWidth, innerHeight],
     MiB: Math.round([...allocations.values()].reduce((a, b) => a + b, 0) / 1048576),
     cpu: {},
+    geometry: {},
     gpu: {},
   }
   for (const f of ok) {
     for (const k of ['calls', 'triangles', 'steps', 'time', 'mpm'])
       data[k] = (data[k] || 0) + (f[k] || 0) / ok.length
-    for (const kind of ['cpu', 'gpu'])
+    for (const kind of ['cpu', 'gpu', 'geometry'])
       for (const [k, v] of Object.entries(f[kind]))
         data[kind][k] = (data[kind][k] || 0) + v / ok.length
   }
@@ -241,6 +275,7 @@ function format(r) {
   const row = (k, c, g) =>
     k.padEnd(21) + [c, g].map((v) => (v == null ? '—' : v.toFixed(3)).padStart(8)).join('')
   return [
+    ...(experiment ? [experiment.format()] : []),
     'Room ' + r.room + ' · ' + r.frames + ' frames · ' + (r.time || 0).toFixed(1) + ' ms',
     r.css.join('×') + ' CSS · DPR ' + r.dpr + ' · ' + r.width + '×' + r.height,
     'Internal ' + r.internal,
@@ -270,6 +305,23 @@ function format(r) {
     ),
     'ms/frame · GL timer ' + r.timer + ' · MPM timer ' + !!r.timestamps,
     ...(r.invalidIntervals ? [r.invalidIntervals + ' MPM timer intervals unavailable'] : []),
+    'Tris · ' +
+      Object.entries(r.geometry)
+        .filter(([, v]) => v > 1000)
+        .map(([name, v]) => name + ' ' + Math.round(v / 1000) + 'k')
+        .join(' · '),
+    'PBO reads ' +
+      transfers.reads +
+      ' · busy polls ' +
+      transfers.misses +
+      ' · backpressure ' +
+      transfers.skipped,
+    'CPU ms/poll ' +
+      (transfers.fence / Math.max(1, transfers.polls)).toFixed(3) +
+      ' · ms/read map ' +
+      (transfers.map / Math.max(1, transfers.reads)).toFixed(3) +
+      ' apply ' +
+      (transfers.apply / Math.max(1, transfers.reads)).toFixed(3),
     r.gpuName,
   ].join('\n')
 }

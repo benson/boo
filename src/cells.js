@@ -1,0 +1,119 @@
+import * as T from 'three'
+
+// Keep the offline meshopt triangle order (and therefore coplanar ties).
+// Each leaf bounds a consecutive span of the original index buffer. Compact
+// only on visibility changes. The camera, the two top captures, the shadow
+// and both reflected cameras can have different active spans.
+const matrix = new T.Matrix4()
+const clip = new T.Frustum()
+const box = new T.Box3()
+const vertex = new T.Vector3()
+export function partition(mesh, margin, batch = 192) {
+  const geometry = mesh.geometry
+  const { position } = geometry.attributes
+  const original = geometry.index
+  if (!original || mesh.isInstancedMesh || original.count < 18000) return
+  const source = original.array
+  const guard = batch === 96 ? 2 : 0.5
+  const span = 3 * batch
+  const count = Math.ceil(source.length / span)
+  const cells = []
+  for (let start = 0; start < source.length; start += span) {
+    box.makeEmpty()
+    const end = Math.min(start + span, source.length)
+    for (let i = start; i < end; i++)
+      box.expandByPoint(vertex.fromBufferAttribute(position, source[i]))
+    cells.push(box.clone().expandByVector(margin))
+  }
+  const bounds = cells.reduce((all, b) => all.union(b), new T.Box3())
+  const lists = new WeakMap()
+  mesh.onBeforeRender = function (renderer, scene, camera) {
+    if (this !== mesh) return
+    matrix
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      .multiply(mesh.matrixWorld)
+    // Three reuses the virtual water camera for each panel. Its clip
+    // matrix changes between views, so retain a list per source view.
+    const key = camera.cellKey ?? camera
+    let list = lists.get(key)
+    if (!list) {
+      list = {
+        last: new T.Matrix4(),
+        visible: new Uint8Array(count),
+        length: 0,
+        planes: new T.Frustum(),
+        valid: false,
+      }
+      lists.set(key, list)
+    } else if (list.last.equals(matrix)) {
+      geometry.index = list.length === source.length || !list.length ? original : list.index
+      geometry.setDrawRange(0, list.length)
+      return
+    }
+    list.last.copy(matrix)
+    clip.setFromProjectionMatrix(matrix)
+    // Bound the change of each plane equation over the actual mesh, even
+    // for oblique projections with a corner at infinity. A nonnegative
+    // minimum of old - new means the padded list still covers this view.
+    if (list.valid) {
+      let inside = true
+      for (let i = 0; i < 6 && inside; i++) {
+        const prev = list.planes.planes[i],
+          next = clip.planes[i]
+        const { x, y, z } = vertex.subVectors(prev.normal, next.normal)
+        inside =
+          prev.constant -
+            next.constant +
+            x * (x < 0 ? bounds.max.x : bounds.min.x) +
+            y * (y < 0 ? bounds.max.y : bounds.min.y) +
+            z * (z < 0 ? bounds.max.z : bounds.min.z) >=
+          0
+      }
+      if (inside) {
+        geometry.index = list.length === source.length || !list.length ? original : list.index
+        geometry.setDrawRange(0, list.length)
+        return
+      }
+    }
+    for (const plane of clip.planes) plane.constant += guard
+    list.planes.copy(clip)
+    list.valid = true
+    let dirty = false
+    for (let i = 0; i < count; i++) {
+      const show = +clip.intersectsBox(cells[i])
+      if (show !== list.visible[i]) {
+        list.visible[i] = show
+        dirty = true
+      }
+    }
+    if (dirty) {
+      let length = 0
+      for (let i = 0; i < count; i++)
+        if (list.visible[i]) length += Math.min(span, source.length - i * span)
+      list.length = length
+      if (length && length < source.length) {
+        if (!list.index)
+          list.index = new T.BufferAttribute(new source.constructor(source.length), 1).setUsage(
+            T.DynamicDrawUsage,
+          )
+        const index = list.index
+        let at = 0
+        for (let i = 0; i < count;) {
+          if (!list.visible[i]) {
+            i++
+            continue
+          }
+          const first = i++
+          while (i < count && list.visible[i]) i++
+          index.array.set(source.subarray(first * span, i * span), at)
+          at += (i - first) * span
+        }
+        index.clearUpdateRanges()
+        index.addUpdateRange(0, length)
+        index.needsUpdate = true
+      }
+    }
+    geometry.index = list.length === source.length || !list.length ? original : list.index
+    geometry.setDrawRange(0, list.length)
+  }
+}

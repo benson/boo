@@ -20,7 +20,33 @@ const flux = rectTarget(),
   })
 const clearColor = new T.Color()
 let lastCount = -1,
-  cachedFrom = 20
+  rebuild = true
+// Normalized dirty bounds in each air slice. Repaint the union of old
+// and new splats in the original additive order, including static overlap.
+const airTiles = Array.from({ length: 8 }, () => new T.Box2())
+const point = new T.Vector2()
+function touch(a, i) {
+  const { x: left, y: w, z: l } = lighting.bounds.value
+  const x = a[i],
+    y = a[i + 1],
+    s = a[i + 2]
+  for (let k = 0; k < 8; k++) {
+    const h = k * lighting.airStep.value
+    if (h > y + 0.181) break
+    const air = Math.max(0.1, y - h)
+    const reach = 0.36 + Math.min(1.35, air * 0.12) + 0.86
+    const r = 2.3 * Math.hypot(a[i + 8] * 0.48 + reach, a[i + 9] * 0.48 + reach)
+    const f = air * 1.45 * (y < 0.5 ? 0.39 : 0.63)
+    const u = x - left + f * a[i + 4],
+      v = s + f * a[i + 6]
+    airTiles[k].expandByPoint(point.set((u - r) / w, (v - r) / l))
+    airTiles[k].expandByPoint(point.set((u + r) / w, (v + r) / l))
+  }
+}
+function bankActive(t) {
+  const phase = ((t % 18) + 18) % 18
+  return phase > 11.89 && phase < 16.31
+}
 const eye = new T.Camera()
 let lamps, blocks, mounts
 const seconds = { value: 0 },
@@ -110,7 +136,7 @@ export function fixtures(hall, n, list, trays, ladders) {
   lighting.bounds.value.set(n === 1 ? -10.8 : -half, 2 * half, marker.userData.length)
   const out = []
   lastCount = -1
-  cachedFrom = 20
+  rebuild = true
   mounts = []
   for (const l of lamps) {
     if (l.port) continue
@@ -319,25 +345,41 @@ export function setCluster(scene, tier) {
 }
 export function illuminate(renderer, scene, camera, tier, time) {
   const count = setCluster(scene, tier)
-  // Underwater slices respond to every wave. Air slices only depend on
-  // fixtures. Cache complete rows above both current and previous mounts.
-  let dynamic = movingBank.value ? 20 : 12
+  // The twelve underwater slices depend on real-time slope and curvature.
+  for (const box of airTiles) box.makeEmpty()
+  const dataBuffer = shafts.geometry.attributes.source.data
+  if (movingBank.value) {
+    const a = dataBuffer.array
+    for (let i = 0; i < a.length; i += stride * layers) {
+      const shift = a[i + 2] / 4.5
+      if (bankActive(time + shift) || bankActive(seconds.value + shift)) touch(a, i)
+    }
+  }
   if (mounts.length) {
-    const data = shafts.geometry.attributes.source.data
+    const data = dataBuffer
+    let moved = false
     for (const { deck: b, position: p, rest: r, start } of mounts) {
       p.set(
         r.x + b.x - b.x0,
         r.y + b.y - b.top + b.roll * (r.x - b.x0) + b.tilt * (r.z + b.s0),
         r.z + b.s0 - b.s,
       )
-      dynamic = Math.max(dynamic, p.y + 0.18 > 4 * lighting.airStep.value ? 20 : 16)
+      if (
+        data.array[start] === Math.fround(p.x) &&
+        data.array[start + 1] === Math.fround(p.y) &&
+        data.array[start + 2] === Math.fround(-p.z)
+      )
+        continue
+      touch(data.array, start)
+      moved = true
       for (let i = start; i < start + layers * stride; i += stride) {
         data.array[i] = p.x
         data.array[i + 1] = p.y
         data.array[i + 2] = -p.z
       }
+      touch(data.array, start)
     }
-    data.needsUpdate = true
+    if (moved) data.needsUpdate = true
   }
   for (const l of lamps) l.distance = l.position.distanceTo(camera.position)
   lamps.sort((a, b) => a.distance - b.distance)
@@ -388,12 +430,10 @@ export function illuminate(renderer, scene, camera, tier, time) {
   let dirty = lastCount !== blocks.length || cover.width !== res * 2 || cover.height !== rows * 2
   lastCount = blocks.length
   cover.setSize(res * 2, rows * 2)
-  if (flux.width !== res * 4 || flux.height !== rows * 5) cachedFrom = 20
+  if (flux.width !== res * 4 || flux.height !== rows * 5) rebuild = true
   flux.setSize(res * 4, rows * 5)
-  const live = Math.max(cachedFrom, dynamic)
-  flux.scissor.set(0, 0, res * 4, (rows * live) / 4)
-  flux.scissorTest = live < 20
-  cachedFrom = dynamic
+  flux.scissor.set(0, 0, res * 4, rows * 3)
+  flux.scissorTest = !rebuild
   seconds.value = time
   mask.geometry.instanceCount = blocks.length
   const data = hulls.array
@@ -430,6 +470,20 @@ export function illuminate(renderer, scene, camera, tier, time) {
   }
   renderer.setRenderTarget(flux)
   renderer.render(shafts, eye)
+  if (!rebuild)
+    for (let i = 0; i < 8; i++) {
+      const box = airTiles[i]
+      if (box.isEmpty()) continue
+      const x = Math.max(0, Math.floor(box.min.x * res) - 2),
+        y = Math.max(0, Math.floor(box.min.y * rows) - 2)
+      const width = Math.min(res, Math.ceil(box.max.x * res) + 2) - x
+      const height = Math.min(rows, Math.ceil(box.max.y * rows) + 2) - y
+      if (width > 0 && height > 0) {
+        renderer.setScissor(x + (i % 4) * res, y + (3 + (i >> 2)) * rows, width, height)
+        renderer.render(shafts, eye)
+      }
+    }
+  rebuild = false
   renderer.setRenderTarget(null)
   renderer.setClearColor(color, alpha)
 }

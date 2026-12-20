@@ -73,9 +73,15 @@ export function mountPanels(hall) {
 
 // Reflection reverses handedness. Reconstruct the camera with its right
 // axis flipped and sample the opposite pixel in the glass.
-export function reflectedCamera(camera, panel) {
-  const eye = camera.clone(),
-    N = new T.Vector3(0, 0, 1).applyQuaternion(panel.quaternion)
+const views = new WeakMap()
+export function reflectedCamera(camera, panel, slot = panel) {
+  let eye = views.get(slot)
+  if (eye) eye.copy(camera, false)
+  else {
+    eye = camera.clone(false)
+    views.set(slot, eye)
+  }
+  const N = new T.Vector3(0, 0, 1).applyQuaternion(panel.quaternion)
   const plane = new T.Plane().setFromNormalAndCoplanarPoint(N, panel.position)
   eye.position.addScaledVector(N, -2 * plane.distanceToPoint(camera.position))
   eye.up.set(0, 1, 0).applyQuaternion(camera.quaternion).reflect(N)
@@ -141,7 +147,7 @@ export function reflectPanel(camera, size, tier, render) {
     rt.scissorTest = true
     rt.scissor.set(min.x, min.y, max.x - min.x, max.y - min.y)
     material.uniforms.resolution.value.copy(size)
-    render(reflectedCamera(camera, g.panels[0]), rt)
+    render(reflectedCamera(camera, g.panels[0], rt), rt)
   }
   live.forEach((g, i) => {
     for (const panel of g.panels) panel.material = slots[i].material

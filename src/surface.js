@@ -1,5 +1,6 @@
+import { omit } from './ablate.js'
 import { channel } from './readback.js'
-const copySurface = channel()
+const copySurface = channel(true)
 import { mark } from './perf.js'
 import { dispatch, receive } from './mpm.js'
 import { shortWave, serviceTexture } from './air.js'
@@ -525,103 +526,105 @@ export function surface(renderer, sea, tier, p) {
     u.fountains.value = sea.n === 3 && !sea.isolated
     u.waveRoom.value = sea.n === 10 && sea.waveMachine !== false
     mark('Thin film')
-    sweep(renderer, sea, output, u.stepSize.value)
+    if (!omit('Thin film + swell')) sweep(renderer, sea, output, u.stepSize.value)
     mark('Swell')
-    advanceSwell(renderer, sea, tier)
+    if (!omit('Thin film + swell')) advanceSwell(renderer, sea, tier)
     mark('Water + foam')
-    u.moving.value = !!film.value
-    u.activePlant.value = !!sea.services && !sea.isolated
-    raster.update(sea.frames.length)
-    u.mask.value.needsUpdate = true
-    for (const frame of sea.frames) {
-      mark('Water + foam')
-      const dive = frame.dive
-      u.diving.value = !!dive
-      if (dive) {
-        const { width: nx, height: ns } = output
-        const { tile, i0, j0 } = sweepBather(dive, {
-          nx,
-          ns,
-          dx: u.stepSize.value.x,
-          ds: u.stepSize.value.y,
-          left: sea.d.left,
-        })
-        u.batherOrigin.value.set(i0 - 2, j0 - 2)
-        u.batherTile.value.image.data = tile
-        u.batherTile.value.needsUpdate = true
-        const {
-          body: { x, s },
-          vy,
-          radius,
-        } = dive
-        u.collar.value.set(x, s, radius, vy)
-      } else u.collar.value.setScalar(0)
-      u.armActive.value = !!frame.arm
-      if (frame.arm) u.armColumns.value = frame.arm
-      u.clock.value = frame.time
-      u.count.value = frame.inputs.length / 4
-      u.sources.value.set(frame.inputs)
-      for (let i = 0; i < 2; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
-      for (let sub = 0; sub < 2; sub++) {
-        const first = sub === 0
-        u.first.value = first
-        u.state.value = targets[0].texture
-        u.transport.value = targets[0].textures[1]
-        u.detail.value = targets[0].textures[2]
-        // A zone consumes the previous immutable height and staggered
-        // velocities. Return an aligned, zero-padded texture of integrated
-        // [volume/area, east du, south du] in metres and m/s for this step.
-        // Consume each completed GPU transfer on exactly one fluid tick.
-        u.patchCount.value = 0
-        u.exchange.value =
-          sea.exchange?.({
-            height: u.state.value,
-            faces: u.transport.value,
-            mask: u.mask.value,
-            bed: film.value,
-            dt: fluidStep,
-            time: frame.time - (first ? fluidStep : 0),
-            domain: sea.d,
-            spacing: u.stepSize.value,
-            depth: speed ** 2 / 9.81,
-          }) ?? receive(sea, u)
-        u.linked.value = !!u.exchange.value
-        renderer.setRenderTarget(targets[1])
-        renderer.render(first ? quad : continuation, eye)
-        targets.reverse()
-      }
-      mark('Capillaries')
-      if (u.activePlant.value) {
-        u.shortState.value = fine[0].texture
-        u.transport.value = targets[0].textures[1]
-        u.impactCount.value = Math.min(4, frame.impacts.length)
-        const entries = u.impacts.value
-        for (let i = 0; i < u.impactCount.value; i++) {
-          const { x, s, vy, r } = frame.impacts[i]
-          entries[i * 4] = x
-          entries[i * 4 + 1] = s
-          entries[i * 4 + 2] = (vy * vy * 4 * Math.PI * r * r * r) / 3
+    if (!omit('Water + foam')) {
+      u.moving.value = !!film.value
+      u.activePlant.value = !!sea.services && !sea.isolated
+      raster.update(sea.frames.length)
+      u.mask.value.needsUpdate = true
+      for (const frame of sea.frames) {
+        mark('Water + foam')
+        const dive = frame.dive
+        u.diving.value = !!dive
+        if (dive) {
+          const { width: nx, height: ns } = output
+          const { tile, i0, j0 } = sweepBather(dive, {
+            nx,
+            ns,
+            dx: u.stepSize.value.x,
+            ds: u.stepSize.value.y,
+            left: sea.d.left,
+          })
+          u.batherOrigin.value.set(i0 - 2, j0 - 2)
+          u.batherTile.value.image.data = tile
+          u.batherTile.value.needsUpdate = true
+          const {
+            body: { x, s },
+            vy,
+            radius,
+          } = dive
+          u.collar.value.set(x, s, radius, vy)
+        } else u.collar.value.setScalar(0)
+        u.armActive.value = !!frame.arm
+        if (frame.arm) u.armColumns.value = frame.arm
+        u.clock.value = frame.time
+        u.count.value = frame.inputs.length / 4
+        u.sources.value.set(frame.inputs)
+        for (let i = 0; i < 2; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
+        for (let sub = 0; sub < 2; sub++) {
+          const first = sub === 0
+          u.first.value = first
+          u.state.value = targets[0].texture
+          u.transport.value = targets[0].textures[1]
+          u.detail.value = targets[0].textures[2]
+          // A zone consumes the previous immutable height and staggered
+          // velocities. Return an aligned, zero-padded texture of integrated
+          // [volume/area, east du, south du] in metres and m/s for this step.
+          // Consume each completed GPU transfer on exactly one fluid tick.
+          u.patchCount.value = 0
+          u.exchange.value =
+            sea.exchange?.({
+              height: u.state.value,
+              faces: u.transport.value,
+              mask: u.mask.value,
+              bed: film.value,
+              dt: fluidStep,
+              time: frame.time - (first ? fluidStep : 0),
+              domain: sea.d,
+              spacing: u.stepSize.value,
+              depth: speed ** 2 / 9.81,
+            }) ?? receive(sea, u)
+          u.linked.value = !!u.exchange.value
+          renderer.setRenderTarget(targets[1])
+          renderer.render(first ? quad : continuation, eye)
+          targets.reverse()
         }
-        renderer.setRenderTarget(fine[1])
-        renderer.render(detailPass, eye)
-        fine.reverse()
+        mark('Capillaries')
+        if (u.activePlant.value) {
+          u.shortState.value = fine[0].texture
+          u.transport.value = targets[0].textures[1]
+          u.impactCount.value = Math.min(4, frame.impacts.length)
+          const entries = u.impacts.value
+          for (let i = 0; i < u.impactCount.value; i++) {
+            const { x, s, vy, r } = frame.impacts[i]
+            entries[i * 4] = x
+            entries[i * 4 + 1] = s
+            entries[i * 4 + 2] = (vy * vy * 4 * Math.PI * r * r * r) / 3
+          }
+          renderer.setRenderTarget(fine[1])
+          renderer.render(detailPass, eye)
+          fine.reverse()
+        }
       }
-    }
-    mark('Water + foam')
-    output = targets[0]
-    if (longMode.active.value) {
-      u.previousFlow.value = resolved[0].textures[1]
-      u.prior.value = resolved[0].texture
-      u.elapsed.value = sea.frames.length / 60
-      u.state.value = output.texture
-      u.transport.value = output.textures[1]
-      renderer.setRenderTarget(resolved[1])
-      renderer.render(resolve, eye)
-      resolved.reverse()
-      output = resolved[0]
+      mark('Water + foam')
+      output = targets[0]
+      if (longMode.active.value) {
+        u.previousFlow.value = resolved[0].textures[1]
+        u.prior.value = resolved[0].texture
+        u.elapsed.value = sea.frames.length / 60
+        u.state.value = output.texture
+        u.transport.value = output.textures[1]
+        renderer.setRenderTarget(resolved[1])
+        renderer.render(resolve, eye)
+        resolved.reverse()
+        output = resolved[0]
+      }
     }
     mark('Feedback')
-    feedback(renderer, sea)
+    if (!omit('Feedback + gaze')) feedback(renderer, sea)
     mark('MPM transfer')
     dispatch(renderer, sea, p, tier, output, film.value, {
       nx: output.width,
