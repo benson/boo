@@ -1,3 +1,4 @@
+import { retireDepth } from './tiles.js'
 import { mark } from './perf.js'
 import { clearance, planSize, deckContact } from './displacement.js'
 import { field, sampleField } from './surface.js'
@@ -111,8 +112,6 @@ const shadow = new T.WebGLRenderTarget(1, 1, {
   minFilter: T.LinearMipmapLinearFilter,
 })
 export const hideDepth = { value: shadow.texture }
-const sectionOnly = { value: false },
-  exposed = { value: false }
 const plan = new T.OrthographicCamera(-1, 1, 1, 0, 0.1, 340)
 plan.rotation.x = -Math.PI / 2
 // Orthographic x,s coordinates coincide with the staggered fluid grid.
@@ -127,12 +126,13 @@ function captureTop(renderer, rt, domain) {
   renderer.getClearColor(clear)
   renderer.setClearColor(0, 0)
   renderer.setRenderTarget(rt)
-  sectionOnly.value = true
-  drawAnimal(renderer, plan)
-  sectionOnly.value = false
+  drawAnimal(renderer, plan, 'top')
   renderer.setClearColor(clear, alpha)
+  // In the pool rig +Z is vertical. The highest vertex is the sliding
+  // lid (12.28 m cap) plus <= .47 m of breathing. At -14 m the whole
+  // skin is below the -0.75 m runoff stencil, including the open eye.
+  return body.position.y < -14 && body.rotation.x === -Math.PI / 2
 }
-const depthOnly = { value: false }
 export const submerged = { value: hit.texture }
 export const smoothSampling = `
 // Cubic B-spline sampling of one mip level in four bilinear taps. Plain
@@ -294,9 +294,14 @@ let body,
 const levels = []
 let hasClose = false,
   useDetail = false
-function drawAnimal(renderer, camera) {
-  for (const { mesh, high } of levels) mesh.visible = high === useDetail
+function drawAnimal(renderer, camera, pass = 'skin') {
+  for (const level of levels) {
+    level.mesh.visible = level.high === useDetail
+    level.mesh.material = level[pass]
+  }
   renderer.render(ocean, camera)
+  if (pass !== 'breach') retireDepth(renderer)
+  if (pass !== 'skin') for (const level of levels) level.mesh.material = level.skin
 }
 export async function loadCreature(loader, clock) {
   const textures = new T.TextureLoader()
@@ -313,15 +318,11 @@ export async function loadCreature(loader, clock) {
     scene.traverse((o) => {
       if (!o.isMesh) return
       const name = o.material.name
-      levels.push({ mesh: o, high })
       o.material = new T.ShaderMaterial({
         side: T.DoubleSide,
         uniforms: {
           clock,
           ...lighting,
-          depthOnly,
-          sectionOnly,
-          exposed,
           glazing,
           portBasis,
           portOrigin,
@@ -399,6 +400,28 @@ export async function loadCreature(loader, clock) {
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
         fragmentShader: hideShader,
+      })
+      // Preserve deformation, clearance and LOD exactly. Don't compile the
+      // discard, transmission and dermis samplers into visibility passes.
+      const skin = o.material
+      const variant = (fragmentShader, defines = {}) =>
+        new T.ShaderMaterial({
+          side: skin.side,
+          uniforms: skin.uniforms,
+          vertexShader: skin.vertexShader,
+          fragmentShader,
+          defines,
+        })
+      const section = (height) =>
+        variant(`varying vec3 world;
+        void main(){gl_FragColor=vec4(${height},0.,0.,1.);}`)
+      levels.push({
+        mesh: o,
+        high,
+        skin,
+        top: section('world.y+300.'),
+        shadow: section('-world.y/600.'),
+        breach: variant(hideShader, { BREACH: 1 }),
       })
     })
   }
@@ -583,6 +606,7 @@ export function reflectBelow(renderer, camera, level, size) {
   underside.setSize(Math.ceil(size.x * 0.5), Math.ceil(size.y * 0.5))
   renderer.setRenderTarget(underside)
   renderer.render(ocean, reflectionEye)
+  retireDepth(renderer)
 }
 // Reuse the main colour buffers before filling them for the player.
 // The simulation, creature pose, gaze and shadow are shared by all eyes.
@@ -633,10 +657,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     overhead.position.y = 1
     renderer.setRenderTarget(shadow)
     renderer.setClearColor(0xffffff, 1)
-    depthOnly.value = true
-    // Same animated vertices and LOD as the subsequent colour pass.
-    drawAnimal(renderer, overhead)
-    depthOnly.value = false
+    drawAnimal(renderer, overhead, 'shadow')
   }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
@@ -676,8 +697,6 @@ export function drawBreach(renderer, camera) {
   breachEye.position.add(lighting.oceanOrigin.value)
   const auto = renderer.autoClear
   renderer.autoClear = false
-  exposed.value = true
-  drawAnimal(renderer, breachEye)
-  exposed.value = false
+  drawAnimal(renderer, breachEye, 'breach')
   renderer.autoClear = auto
 }

@@ -6,7 +6,11 @@ const silver = new T.MeshStandardMaterial({ color: 0xb9cece, metalness: 0.94, ro
 const slots = []
 let panels = []
 function slot(samples) {
-  const rt = new T.WebGLRenderTarget(1, 1, { samples, type: T.HalfFloatType })
+  const rt = new T.WebGLRenderTarget(1, 1, {
+    samples,
+    resolveDepthBuffer: false,
+    type: T.HalfFloatType,
+  })
   const material = new T.ShaderMaterial({
     uniforms: { image: { value: rt.texture }, resolution: { value: new T.Vector2() } },
     vertexShader: `

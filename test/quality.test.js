@@ -12,20 +12,15 @@ test('auto ignores shader warmup, suspended tabs and sporadic stalls', () => {
   assert.equal(budget.tier, 'high')
 })
 
-test('sustained misses turn down shadow sampling, live passes and resolution in stages', () => {
-  const budget = new FrameBudget()
-  for (let i = 0; i < 96; i++) budget.sample(24)
-  assert.equal(budget.tier, 'balanced')
-  for (let i = 0; i < 96; i++) budget.sample(25)
-  assert.equal(budget.tier, 'low')
-  for (let i = 0; i < 180; i++) budget.sample(10)
-  assert.equal(budget.tier, 'low')
-  const { high, balanced, low } = tiers
-  for (const key of ['scale', 'reflection', 'samples', 'shadows', 'ocean']) {
-    assert.ok(low[key] < balanced[key] && balanced[key] < high[key])
+test('sustained misses only change reconstruction, never simulation fidelity', () => {
+  for (const ms of [18, 24, 45]) {
+    const budget = new FrameBudget()
+    for (let i = 0; i < 95; i++) budget.sample(ms)
+    assert.equal(budget.tier, 'high')
+    assert.equal(budget.sample(ms), true)
+    for (let i = 0; i < 180; i++) budget.sample(54)
+    assert.equal(budget.tier, 'balanced')
   }
-  assert.ok(low.reflection > 0, 'even Low should mirror the room')
-  const slow = new FrameBudget()
-  for (let i = 0; i < 96; i++) slow.sample(42)
-  assert.equal(slow.tier, 'low')
+  const { high, balanced } = tiers
+  assert.deepEqual(balanced, { ...high, scale: 0.75, samples: 0, reflection: 0.5, upscale: true })
 })

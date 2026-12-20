@@ -10,8 +10,8 @@ export async function bench({ n, mode }) {
   }
   p.pitch = -0.38
   const pause = () => new Promise((resolve) => requestAnimationFrame(resolve))
-  const warm = impact ? 38 : 16,
-    count = impact ? 36 : 20
+  const warm = impact ? 38 : mode === 'steady' ? 60 : 16,
+    count = impact ? 36 : mode === 'steady' ? 100 : 20
   for (let i = 0; i < warm + count; i++) {
     if (i === warm) timer.reset()
     simulate(rest)
@@ -43,6 +43,23 @@ export async function bench({ n, mode }) {
     }
     if (!text?.includes('DPR') || !text.includes('Feedback') || !text.includes('Post'))
       throw Error('Incomplete overlay')
+  }
+  if (mode === 'steady') {
+    // Same point with the entire free surface behind the camera. Include
+    // the resolved image and counters so the before revision can run too.
+    timer.reset()
+    p.pitch = 1.5
+    for (let i = 0; i < 8; i++) {
+      simulate(rest)
+      simulate(rest)
+      render()
+      if (i === 7) shots.ceiling = renderer.domElement.toDataURL()
+      await pause()
+    }
+    for (let i = 0; i < 60 && timer.report().frames < 8; i++) await pause()
+    const sky = timer.report()
+    if (!sky.frames) throw Error('No ceiling samples')
+    result.ceiling = { gpu: sky.gpu, calls: sky.calls, triangles: sky.triangles }
   }
   return { shots, result }
 }

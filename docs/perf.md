@@ -4,7 +4,7 @@ Open `?perf` or append `&perf` to a room link. Play with the overlay for a few s
 
 ## How to read the measurements
 
-These are Windows measurements from headless Chrome on an RTX 4090 running ANGLE D3D11. Apple Silicon and ANGLE Metal still need a device report. At High the drawing buffer uses the CSS viewport, rounded to whole pixels. A 1512 × 982 CSS viewport at DPR 2 renders 1,484,784 pixels, even on a 3024 × 1964 panel with 5,939,136 physical pixels. Balanced and Low keep the existing 0.82 and 0.65 linear scales. The manual half-resolution switch still overrides them.
+The [M3 follow-up](mac-perf.md) covers the MacBook Air device report, current quality settings, and second round of pixel checks. The historical tables below use headless Chrome on an RTX 4090 running ANGLE D3D11. At High the drawing buffer uses the CSS viewport, rounded to whole pixels. A 1512 × 982 CSS viewport at DPR 2 renders 1,484,784 pixels, even on a 3024 × 1964 panel with 5,939,136 physical pixels. These measurements predate the new Balanced mode. At the time, Balanced and Low used 0.82 and 0.65 linear scales. The manual half-resolution switch still overrides them.
 
 Each pair is **before → after**. Both runs use High, including 4× MSAA, at DPR 1. Each room starts at the entry, facing down 0.38 rad. Run two physics ticks per frame, warm up for 16 frames, then average 20. The separate Entry row samples 36 frames after 38 warm-up frames during a 2 m plunge in 1-1. That harness waits for the particle ledger to finish on each active tick. Ordinary gameplay never waits for the particle promise. These short samples are meant to locate work, not predict sustained frame rates. First-use compilation, GPU queue depth, JIT and asynchronous transfers can move costs between passes.
 

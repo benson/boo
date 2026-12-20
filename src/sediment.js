@@ -135,7 +135,7 @@ const dust = new T.Points(geometry, material)
 dust.frustumCulled = false
 const clear = new T.Color()
 let basin
-export function renderSediment(renderer, camera, hit, time, room) {
+export function advectSediment(renderer, camera, time, room) {
   const u = material.uniforms
   const { y: w, z: l } = lighting.bounds.value
   geometry.setDrawRange(0, Math.min(data.length / 3, Math.round((w + 6) * (l + 6) * 5)))
@@ -150,6 +150,11 @@ export function renderSediment(renderer, camera, hit, time, room) {
     drift.reverse()
     u.parcels.value = drift[0].texture
   }
+}
+
+export function renderSediment(renderer, camera, hit, time, room) {
+  advectSediment(renderer, camera, time, room)
+  const u = material.uniforms
   u.pixels.value = hit.height
   u.submerged.value = hit.texture
   light.setSize(hit.width, hit.height)

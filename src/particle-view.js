@@ -1,3 +1,4 @@
+import { retireDepth } from './tiles.js'
 import * as T from 'three'
 
 // Reconstruct only the free boundary. The final pass shares the very
@@ -101,23 +102,7 @@ const planes = new T.Frustum(),
   projection = new T.Matrix4(),
   bounds = new T.Box3()
 const color = new T.Color()
-export function drawFluid(renderer, camera, hdr, sea, water) {
-  const m = sea.zones
-  if (!m?.visible) return
-  const { dx } = m.config
-  // The ledger still runs for hidden parcels. Only the image can be culled.
-  planes.setFromProjectionMatrix(
-    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-  )
-  const extent = dx * 48
-  if (
-    !m.origins.some((o) => {
-      bounds.min.set(o.x - dx, o.y - dx, -o.s - extent)
-      bounds.max.set(o.x + extent, o.y + extent, -o.s + dx)
-      return planes.intersectsBox(bounds)
-    })
-  )
-    return
+export function fluidMaterial(camera, water) {
   if (!material) {
     material = new T.ShaderMaterial({
       defines: { PARTICLE_PHASE: 1 },
@@ -137,6 +122,26 @@ export function drawFluid(renderer, camera, hdr, sea, water) {
       blendDstAlpha: T.OneFactor,
     })
   }
+  return material
+}
+export function drawFluid(renderer, camera, hdr, sea, water) {
+  const m = sea.zones
+  if (!m?.visible) return
+  const { dx } = m.config
+  // The ledger still runs for hidden parcels. Only the image can be culled.
+  planes.setFromProjectionMatrix(
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+  )
+  const extent = dx * 48
+  if (
+    !m.origins.some((o) => {
+      bounds.min.set(o.x - dx, o.y - dx, -o.s - extent)
+      bounds.max.set(o.x + extent, o.y + extent, -o.s + dx)
+      return planes.intersectsBox(bounds)
+    })
+  )
+    return
+  fluidMaterial(camera, water)
   material.uniforms.inverseLens.value = camera.projectionMatrixInverse
   if (previous !== m) {
     previous = m
@@ -172,6 +177,7 @@ export function drawFluid(renderer, camera, hdr, sea, water) {
   points.material = depth
   renderer.setRenderTarget(front)
   renderer.render(points, camera)
+  retireDepth(renderer)
   points.material = sum
   renderer.setRenderTarget(thickness)
   renderer.render(points, camera)

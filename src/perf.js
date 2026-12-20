@@ -13,12 +13,28 @@ let gl,
   panel,
   next = 0,
   room,
-  tierGrid
+  tierGrid,
+  activeTier
 const frames = [],
   pending = [],
   pool = [],
   allocations = new Map()
 export const deviceInfo = {}
+// Metal can omit pass timestamps or return an unwritten query as zero.
+// Never turn a missing marker into negative work (or a timestamp since boot).
+export function readMPMTimes(frame, labels, ticks) {
+  for (let i = 0; i < labels.length; i++) {
+    const name = labels[i],
+      start = i * 2 - (name === 'MPM copy' ? 1 : 0)
+    const a = ticks[start],
+      b = ticks[start + 1]
+    if (!a || !b || b < a) {
+      frame.invalidIntervals = (frame.invalidIntervals || 0) + 1
+      continue
+    }
+    frame.gpu[name] = (frame.gpu[name] || 0) + Number(b - a) / 1e6
+  }
+}
 function trackMemory() {
   // Count actual GL storage, including pooled MRTs and multisample attachments.
   const bytes = new Map([
@@ -123,7 +139,8 @@ export function begin(r, n, tier, sea) {
     document.body.append(host)
     window.booPerf = { reset, report }
   }
-  if (room !== n || tierGrid !== tier.grid) {
+  if (room !== n || activeTier !== tier) {
+    activeTier = tier
     tierGrid = tier.grid
     room = n
     reset()
@@ -162,11 +179,16 @@ export function mark(name) {
   } else if (name && ext) frame.invalid = true
   start = now
 }
-export function finish(field) {
+export function finish(field, size) {
   if (!frame) return
   mark(null)
   const { calls, triangles } = renderer.info.render
-  Object.assign(frame, { calls, triangles, res: field?.image?.width + '×' + field?.image?.height })
+  Object.assign(frame, {
+    calls,
+    triangles,
+    internal: size.x + '×' + size.y,
+    res: field?.image?.width + '×' + field?.image?.height,
+  })
   frames.push(frame)
   if (frames.length > 120) frames.shift()
   frame = null
@@ -187,7 +209,9 @@ function report() {
     room,
     tierGrid,
     frames: ok.length,
+    invalidIntervals: ok.reduce((n, f) => n + (f.invalidIntervals || 0), 0),
     res: latest?.res,
+    internal: latest?.internal,
     dpr: devicePixelRatio,
     width: gl.drawingBufferWidth,
     height: gl.drawingBufferHeight,
@@ -211,6 +235,7 @@ function format(r) {
   return [
     'Room ' + r.room + ' · ' + r.frames + ' frames · ' + (r.time || 0).toFixed(1) + ' ms',
     r.css.join('×') + ' CSS · DPR ' + r.dpr + ' · ' + r.width + '×' + r.height,
+    'Internal ' + r.internal,
     Math.round(r.calls || 0) + ' calls · ' + Math.round(r.triangles || 0) + ' tris',
     '~' + r.MiB + ' MiB GL textures + attachments',
     'Grid ' +
@@ -225,6 +250,7 @@ function format(r) {
       row(k, r.cpu[k], r.gpu[k]),
     ),
     'ms/frame · GL timer ' + r.timer + ' · MPM timer ' + !!r.timestamps,
+    ...(r.invalidIntervals ? [r.invalidIntervals + ' MPM timer intervals unavailable'] : []),
     r.gpuName,
   ].join('\n')
 }

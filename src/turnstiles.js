@@ -1,3 +1,4 @@
+import { reflectedSample } from './reconstruct.js'
 import { motion, hingeShader, swayNormals, swayPosition } from './sway.js'
 import { footprintShader, tracks } from './prints.js'
 import { dew, moisture } from './glazing.js'
@@ -17,7 +18,8 @@ const deck = new Reflector(new T.PlaneGeometry(), { multisample: 0, clipBias: 0.
 deck.position.y = 0.5
 deck.rotation.x = -Math.PI / 2
 deck.updateMatrixWorld()
-const mirror = deck.getRenderTarget()
+export const deckReflection = deck.getRenderTarget()
+const mirror = deckReflection
 mirror.texture.generateMipmaps = true
 mirror.texture.minFilter = T.LinearMipmapLinearFilter
 
@@ -196,6 +198,23 @@ function glaze(material, lightMap, corners) {
       surfaceHash +
       footprintShader +
       shader.fragmentShader
+        // Reject dark and rear-facing members of the local fixture cluster
+        // before both LTC lookups. Use Three's exact one-sided plane test.
+        .replace(
+          '#include <lights_fragment_begin>',
+          T.ShaderChunk.lights_fragment_begin.replace(
+            /RE_Direct_RectArea\( rectAreaLight,[^;]+;/,
+            `
+          {
+            vec3 p0=rectAreaLight.position+rectAreaLight.halfWidth-rectAreaLight.halfHeight;
+            vec3 p1=rectAreaLight.position-rectAreaLight.halfWidth-rectAreaLight.halfHeight;
+            vec3 p3=rectAreaLight.position+rectAreaLight.halfWidth+rectAreaLight.halfHeight;
+            if(any(greaterThan(rectAreaLight.color,vec3(0.))) &&
+               dot(cross(p1-p0,p3-p0),geometryPosition-p0)>=0.)
+              $&
+          }`,
+          ),
+        )
         .replace('#include <map_fragment>', tileSurface)
         .replace(
           '#include <roughnessmap_fragment>',
@@ -583,6 +602,7 @@ export function poolMaterial(base) {
       `
     ${bubbleDetail}
     uniform sampler2D tDiffuse,viewTex,depthTex,currents,sediment;
+    ${reflectedSample}
     uniform mat4 lens;
     uniform bool reflectOn;
     uniform samplerCube enclosure;
@@ -619,7 +639,7 @@ export function poolMaterial(base) {
       if(!reflectOn)return environment;
       vec4 clip=lens*viewMatrix*vec4(hit.x,-hit.y,hit.z,1.);
       vec2 planar=.5+vec2(-.5,.5)*clip.xy/max(.01,clip.w);
-      vec3 color=mix(environment,textureLod(tDiffuse,planar,rough*3.65).rgb,border(planar));
+      vec3 color=mix(environment,planarSample(planar,rough*3.65),border(planar));
       // Nearby decks and railings can lie well in front of that box.
       // Ray march only where the disturbed surface can see those hits.
       if(rough>.065 && ray.y>.08){

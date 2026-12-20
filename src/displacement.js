@@ -111,12 +111,21 @@ const runoff = new T.Mesh(
    float y=texelFetch(topNow,c,0).r-300.;
    float old=init?y:texelFetch(topThen,c,0).r-300.;
    float freeY=texelFetch(water,c,0).r;
+   // A submerged donor below the transfer stencil is always saturated.
+   // Keep height and velocity for the wave and exchange passes, even offscreen.
+   if(y<=-.75 && y<freeY-.003){
+     float v=(y-old)/elapsed;
+     gl_FragColor=vec4(0.,min(6.,1.+clamp(v,0.,2.)*3.),y,v);
+     return;
+   }
    float thickness=init?0.:texelFetch(lastSheet,c,0).g;
    float q=0.;
+   #ifndef BELOW_STENCIL
    if(!init && y>-.75){
      q=transfer(c+X,y,thickness,spacing.x,freeY)+transfer(c-X,y,thickness,spacing.x,freeY)
        +transfer(c+Y,y,thickness,spacing.y,freeY)+transfer(c-Y,y,thickness,spacing.y,freeY);
    }
+   #endif
    // Units of 4 mm. Flooded cells supply film to the next exposed
    // surface. Return excess at the lower edge to the wave solver.
    float wet=y<freeY-.003?1.:0.;
@@ -129,6 +138,18 @@ const runoff = new T.Mesh(
   }),
 )
 runoff.frustumCulled = false
+// The collision field still needs the resolved height and velocity even
+// with the camera facing away. Compile out all four neighbour transfers
+// while the entire deformed body is too deep to exchange film.
+const contact = runoff.material
+const submerged = new T.ShaderMaterial({
+  uniforms,
+  defines: { BELOW_STENCIL: 1 },
+  depthTest: false,
+  depthWrite: false,
+  vertexShader: contact.vertexShader,
+  fragmentShader: contact.fragmentShader,
+})
 const camera = new T.Camera()
 let previous
 export function sweep(renderer, sea, state, spacing) {
@@ -141,7 +162,7 @@ export function sweep(renderer, sea, state, spacing) {
   const reset = previous !== sea || tops[0].width !== width || tops[0].height !== height
   if (reset) for (const target of [...tops, ...sheets]) target.setSize(width, height)
   previous = sea
-  sea.captureTop(renderer, tops[1], sea.d)
+  runoff.material = sea.captureTop(renderer, tops[1], sea.d) ? submerged : contact
   uniforms.init.value = reset
   uniforms.elapsed.value = dt * sea.frames.length
   uniforms.spacing.value = spacing
