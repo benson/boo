@@ -1,7 +1,8 @@
+import { aperture, restrictPlanar } from './planar.js'
 import { collect, prelinkProbe, textures, upload, warmBatch } from './warm.js'
 import { progress, nextFrame } from './startup.js'
 import { filmPasses } from './displacement.js'
-import { swellPasses } from './swell.js'
+import { horizontal, swellPasses } from './swell.js'
 import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
 import { retireDepth, waterRows } from './tiles.js'
@@ -66,6 +67,10 @@ const water = new Reflector(new T.PlaneGeometry(18, 110, 150, 408), {
   multisample: 0,
   clipBias: 0.001,
 })
+water.getRenderTarget().stencilBuffer = true
+const reflectedRenderer = Object.create(renderer)
+reflectedRenderer.render = (world, eye) =>
+  restrictPlanar(renderer, world, eye, uniforms.poolLength.value)
 const planar = water.getRenderTarget().texture
 planar.generateMipmaps = true
 planar.minFilter = T.LinearMipmapLinearFilter
@@ -86,7 +91,7 @@ function planarView(eye) {
   if (!reflect.value) return
   mark('Planar')
   water.updateMatrixWorld()
-  mirror.call(water, renderer, scene, eye)
+  mirror.call(water, reflectedRenderer, scene, eye)
 }
 const mat = water.material
 Object.assign(mat.uniforms, {
@@ -291,6 +296,26 @@ for (const pass of [dryPost, submergedPost]) {
     }),
   )
 }
+// Single-sample HDR can provide both the main room and the opaque
+// refraction source. Keep the original normalized colour/depth formats
+// on the sampling side. Neither texture is attached while being read.
+const opaqueDepth = new T.DepthTexture(1, 1)
+const snapshot = new T.Mesh(
+  quad.geometry,
+  new T.ShaderMaterial({
+    depthFunc: T.AlwaysDepth,
+    uniforms: { image: { value: hdr.texture }, z: { value: opaqueDepth } },
+    vertexShader: quad.material.vertexShader,
+    fragmentShader: `uniform sampler2D image,z;
+  void main(){
+    ivec2 i=ivec2(gl_FragCoord.xy);
+    gl_FragColor=texelFetch(image,i,0);
+    gl_FragDepth=texelFetch(z,i,0).r;
+  }`,
+  }),
+)
+snapshot.frustumCulled = false
+water.layers.enable(3)
 const readyRooms = new Set()
 let placeholder
 export async function prepareView(room) {
@@ -309,17 +334,18 @@ export async function prepareView(room) {
     progress(0.96, 'Preparing first frame')
     return
   }
-  const { quad: wave, resolve, gather, detailPass } = waterPasses
+  const { quad: wave, continuation, resolve, gather, detailPass } = waterPasses
   const common = [
-    ['16/3', [wave]],
+    ['16/3', [wave, continuation]],
     ['16/2', [resolve]],
-    ['16', [gather, detailPass, ...filmPasses(), dust, bubbles, shafts]],
+    ['16', [aperture, gather, detailPass, ...filmPasses(), dust, bubbles, shafts]],
     ['red16', [mask, ...animal.shadow]],
     ['red32', animal.top],
     ['32', [...swellPasses, advection]],
+    ['rg32', [horizontal]],
     ['16', animal.list],
     ['16', sprayPasses],
-    ['8', [visibility, probe]],
+    ['8', [visibility, probe, snapshot]],
     ['display', [quadWith(post[0]), quadWith(post[1]), upscale.pass]],
     ['8', [quadWith(post[2]), quadWith(post[3])]],
   ]
@@ -368,6 +394,7 @@ export function resize(half, reflections, tier) {
   if (hdr.samples !== tier.samples) {
     hdr.dispose()
     hdr.samples = tier.samples
+    hdr.depthTexture = tier.samples ? null : opaqueDepth
   }
   uniforms.shadowSteps.value = tier.shadows
   camera.aspect = w / h
@@ -625,9 +652,16 @@ export function draw(p, room, hall) {
     !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
   )
   mark('Refraction')
+  // High needs a distinct sample at the pixel centre. The fountains
+  // have transparent jets interleaved with water in the main pass.
+  const reuse = !hdr.samples && !dry && !deep && visible && room !== 3
   if (!dry && !deep && visible) {
-    renderer.setRenderTarget(refract)
+    renderer.setRenderTarget(reuse ? hdr : refract)
     renderer.render(scene, camera)
+    if (reuse) {
+      renderer.setRenderTarget(refract)
+      renderer.render(snapshot, camera)
+    }
     water.visible = immersion > 0
   }
   mark('Peeker depth')
@@ -653,7 +687,17 @@ export function draw(p, room, hall) {
   renderer.setRenderTarget(hdr)
   camera.layers.enable(2)
   camera.layers.enable(1) // Peripheral figures, main view only
-  renderer.render(scene, camera)
+  if (reuse) {
+    // Retain opaque colour and depth. Draw the three foreground layers once.
+    camera.layers.disable(0)
+    camera.layers.enable(3)
+    scene.background = null
+    renderer.autoClear = false
+    renderer.render(scene, camera)
+    renderer.autoClear = true
+    camera.layers.disable(3)
+    camera.layers.enable(0)
+  } else renderer.render(scene, camera)
   mark('Breach')
   if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
   mark('Particle fluid')

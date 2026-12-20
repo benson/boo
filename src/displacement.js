@@ -118,7 +118,9 @@ const runoff = new T.Mesh(
      gl_FragColor=vec4(0.,min(6.,1.+clamp(v,0.,2.)*3.),y,v);
      return;
    }
-   float thickness=init?0.:texelFetch(lastSheet,c,0).g;
+   // RGBA16F texels are already half precision. Retain the film in
+   // that format until it enters the full-precision transport math.
+   mediump float thickness=init?0.:texelFetch(lastSheet,c,0).g;
    float q=0.;
    #ifndef BELOW_STENCIL
    if(!init && y>-.75){
@@ -131,9 +133,10 @@ const runoff = new T.Mesh(
    float wet=y<freeY-.003?1.:0.;
    float carried=max(0.,thickness-q);
    float drain=wet*max(0.,-q)*.004/elapsed;
-   float lift=clamp((y-old)/elapsed,0.,2.);
+   float speed=(y-old)/elapsed;
+   float lift=clamp(speed,0.,2.);
    float sheet=mix(carried*exp(-.31*elapsed),1.+lift*3.,wet);
-   gl_FragColor=vec4(drain,min(6.,sheet),y,(y-old)/elapsed);
+   gl_FragColor=vec4(drain,min(6.,sheet),y,speed);
  }`,
   }),
 )

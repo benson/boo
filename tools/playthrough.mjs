@@ -1,3 +1,4 @@
+import { heap } from './heap.mjs'
 import { coldChrome, sample, peek, matrix } from './cold.mjs'
 import { bench } from './perf.mjs'
 import { landmarks } from './landmarks.mjs'
@@ -188,7 +189,8 @@ try {
       window.check.renderer.domElement.width,
     ]),
   )
-  if (cold === 'matrix') {
+  if (process.env.HEAP) await heap(page, out)
+  else if (cold === 'matrix') {
     await page.evaluate('window.peekTest=' + peek.toString())
     await page.evaluate(matrix)
     if (errors.length) throw Error(errors.join('\n'))

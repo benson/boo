@@ -1,3 +1,4 @@
+import { receiverMask } from './clusters.js'
 import { reflectedSample } from './reconstruct.js'
 import { motion, hingeShader, swayNormals, swayPosition } from './sway.js'
 import { footprintShader, tracks } from './prints.js'
@@ -112,14 +113,22 @@ vec3 haze(vec3 endPoint){
     vec3 at=cameraPosition+ray*(u*u*span/max(.01,dist));
     float layer=12.+clamp(at.y/airStep,0.,7.);
     vec2 q=vec2(at.x,-at.z);
-    float light=mix(sliceAt(q,floor(layer)).r,sliceAt(q,ceil(layer)).r,fract(layer));
+    // All eight air slices have identical footprints.
+    vec2 st=(q-vec2(bounds.x+bounds.y*.5,bounds.z*.5))/bounds.yz+.5;
+    vec2 fade=smoothstep(vec2(0.),vec2(.038),.5-abs(st-.5));
+    vec2 inset=vec2(2.,2.5)/vec2(textureSize(volume,0));
+    st=clamp(st,inset,1.-inset);
+    float lo=floor(layer),hi=ceil(layer);
+    float light=mix(textureLod(volume,(vec2(mod(lo,4.),floor(lo*.25))+st)/vec2(4.,5.),0.).r,
+                    textureLod(volume,(vec2(mod(hi,4.),floor(hi*.25))+st)/vec2(4.,5.),0.).r,
+                    fract(layer))*fade.x*fade.y;
     fog+=min(1.5,light)*u*exp(-.084*u*u*span);
   }
   return vec3(.0022,.0041,.0045)*fog*(2.*span/float(count));
 }
 `
 
-function glaze(material, lightMap, corners) {
+function glaze(material, lightMap, corners, room) {
   const m = material.clone()
   m.userData.bath = true
   if (lightMap) {
@@ -143,7 +152,8 @@ function glaze(material, lightMap, corners) {
       if(travel>0.) reflectVec=bathPoint+reflectVec*travel-probePosition;
     `,
     )
-  const flags = { ...m.defines }
+  // Share compiler variants across rooms with the same material branches.
+  const flags = { ...m.defines, DRY_ROOM: room === 13 ? 1 : 0 }
   if (['ivory', 'wet'].includes(m.userData.finish)) flags.FIRED = 1
   if (m.metalness > 0.45) flags.PLATED = 1
   if (m.userData.finish === 'enamel' || m.name === 'Ring') flags.PAINTED = 1
@@ -194,26 +204,46 @@ function glaze(material, lightMap, corners) {
         varying vec3 bounce;
       #endif
       \n` +
-      projection +
+      projection.replace(
+        'int count=shadowSteps/4;',
+        'const int count=NUM_RECT_AREA_LIGHTS==8?11:4;',
+      ) +
+      receiverMask +
       surfaceHash +
       footprintShader +
       shader.fragmentShader
-        // Reject dark and rear-facing members of the local fixture cluster
-        // before both LTC lookups. Use Three's exact one-sided plane test.
+        // Both LTC lookup coordinates are receiver properties. Evaluate
+        // once, before the unrolled lights diverge on the cluster mask.
+        .replace(
+          '#include <lights_physical_pars_fragment>',
+          'vec4 ltcTransform,ltcAmplitude;\n' +
+            T.ShaderChunk.lights_physical_pars_fragment
+              .replace('texture2D( ltc_1, uv )', 'ltcTransform')
+              .replace('texture2D( ltc_2, uv )', 'ltcAmplitude'),
+        )
         .replace(
           '#include <lights_fragment_begin>',
-          T.ShaderChunk.lights_fragment_begin.replace(
-            /RE_Direct_RectArea\( rectAreaLight,[^;]+;/,
-            `
+          T.ShaderChunk.lights_fragment_begin
+            .replace(
+              'RectAreaLight rectAreaLight;',
+              `RectAreaLight rectAreaLight;
+           vec2 ltcCoord=LTC_Uv(geometryNormal,geometryViewDir,material.roughness);
+           ltcTransform=texture2D(ltc_1,ltcCoord);
+           ltcAmplitude=texture2D(ltc_2,ltcCoord);
+           uint activeLights=lightsAt(cameraPosition+transpose(mat3(viewMatrix))*geometryPosition);`,
+            )
+            .replace(
+              /RE_Direct_RectArea\( rectAreaLight,[^;]+;/,
+              `
           {
             vec3 p0=rectAreaLight.position+rectAreaLight.halfWidth-rectAreaLight.halfHeight;
             vec3 p1=rectAreaLight.position-rectAreaLight.halfWidth-rectAreaLight.halfHeight;
             vec3 p3=rectAreaLight.position+rectAreaLight.halfWidth+rectAreaLight.halfHeight;
-            if(any(greaterThan(rectAreaLight.color,vec3(0.))) &&
+            if((activeLights & (1u<<uint(UNROLLED_LOOP_INDEX)))!=0u &&
                dot(cross(p1-p0,p3-p0),geometryPosition-p0)>=0.)
               $&
           }`,
-          ),
+            ),
         )
         .replace('#include <map_fragment>', tileSurface)
         .replace(
@@ -261,14 +291,14 @@ function glaze(material, lightMap, corners) {
           outgoingLight+=vec3(.021,.059,.07)*light*smoothstep(.47,.77,bathPoint.y);
         }
       }
-      if(hallId!=13 && bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
+      if(DRY_ROOM==0 && bathPoint.y<1.25 && bathPoint.z<0. && bathPoint.z>-poolLength){
         vec2 p=bathPoint.xz;
         float travel=abs(bathPoint.y-texture2D(heights,basinUV(bathPoint)).r);
         vec4 flux=incidentAt(vec3(p.x,-travel,p.y));
         float light=clamp(flux.a/max(.03,flux.r)-1.,0.,1.);
         outgoingLight+=vec3(.028,.106,.099)*light*min(2.,flux.a)*transmission(travel/toEmitter(flux).y);
       }
-      if(hallId!=13 && abs(bathPoint.y-.5)<.047){
+      if(DRY_ROOM==0 && abs(bathPoint.y-.5)<.047){
         vec3 N=inverseTransformDirection(normal,viewMatrix);
         vec3 V=normalize(cameraPosition-bathPoint);
         if(wetEnabled && N.y>.84){
@@ -291,7 +321,7 @@ function glaze(material, lightMap, corners) {
         vec2 pore=texture2D(waveB,uvFine*1.65).rg-.5;
         outgoingLight*=1.+nearTile*clamp(.59*pore.x+.18*pore.y,-.11,.12);
       }
-      if(hallId==13){
+      if(DRY_ROOM==1){
         vec3 toDoor=bathPoint-vec3(0.,.5,-8.);
         float spill=exp(-.11*toDoor.z*toDoor.z-1.3*toDoor.x*toDoor.x);
         outgoingLight+=vec3(.36,.65,.73)*spill*doorLight;
@@ -305,7 +335,7 @@ function glaze(material, lightMap, corners) {
         float crust=smoothstep(.49,.67,salt*.61+streak*.39);
         outgoingLight=mix(outgoingLight,vec3(.096,.128,.116),crust*.28);
       }
-      if(hallId!=13 && bathPoint.y<2. && bathPoint.y>-.65){
+      if(DRY_ROOM==0 && bathPoint.y<2. && bathPoint.y>-.65){
         vec2 uvWater=basinUV(bathPoint);
         vec4 waterState=texture2D(heights, uvWater);
         // Persistent peak reached by the fluid at this world coordinate.
@@ -445,7 +475,7 @@ async function shareFinishes(parser, hall, a, b) {
   )
 }
 
-export async function prepareBath({ scene: hall, parser }) {
+export async function prepareBath({ scene: hall, parser }, room) {
   const { bounce, waves } = hall.userData
   const [lightMap, a, b] = await Promise.all(
     [bounce, ...waves].map((id) => parser.getDependency('texture', id)),
@@ -556,6 +586,7 @@ export async function prepareBath({ scene: hall, parser }) {
       o.material,
       o.geometry.attributes.uv1 ? lightMap : null,
       o.geometry.attributes._irradiance,
+      room,
     )
     if (o.geometry.attributes._sway) o.material.defines.SWING = 1
     o.raycast = () => {}

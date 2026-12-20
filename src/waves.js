@@ -79,6 +79,8 @@ export class Basin {
     this.count = 0
     this.inputs = new Float32Array(maxSources * 4)
     this.frames = []
+    this.packets = []
+    this.cursor = 0
     this.bursts = []
     this.drops = []
     this.impacts = []
@@ -171,14 +173,32 @@ export class Basin {
     if (this.bather?.done) this.bather = null
     if (this.stream) {
       if (this.frames.length >= 12) this.frames.shift()
-      this.frames.push({
-        dive,
-        impacts: this.impacts.splice(0),
-        inputs: this.inputs.slice(0, 4 * this.count),
-        volumes: this.volumes.slice(),
-        arm: this.arm[2] || this.arm[66] ? this.arm.slice() : null,
-        time: this.time,
+      // Each outstanding fluid tick owns one immutable input packet.
+      // Reuse only after the 12-frame consumer window has advanced.
+      const i = this.cursor
+      this.cursor = (i + 1) % 12
+      const packet = (this.packets[i] ??= {
+        impacts: [],
+        views: [],
+        storage: new Float32Array(this.inputs.length),
+        volumes: new Float32Array(8),
+        limb: new Float32Array(this.arm.length),
       })
+      packet.dive = dive
+      packet.time = this.time
+      const spare = packet.impacts
+      packet.impacts = this.impacts
+      this.impacts = spare
+      spare.length = 0
+      packet.volumes.set(this.volumes)
+      packet.storage.set(this.inputs)
+      packet.inputs = packet.views[this.count] ??= packet.storage.subarray(0, 4 * this.count)
+      packet.arm = null
+      if (this.arm[2] || this.arm[66]) {
+        packet.limb.set(this.arm)
+        packet.arm = packet.limb
+      }
+      this.frames.push(packet)
       this.count = 0
       return
     }
