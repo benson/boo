@@ -35,7 +35,8 @@ let active = false,
 
 const budget = new FrameBudget()
 const quality = $('#quality')
-const preference = localStorage.getItem('boo.quality')
+const requested = new URLSearchParams(location.search).get('quality')
+const preference = Object.hasOwn(tiers, requested) ? requested : localStorage.getItem('boo.quality')
 if (Object.hasOwn(tiers, preference)) quality.value = preference
 function size() {
   const tier = tiers[quality.value] ?? tiers[budget.tier]

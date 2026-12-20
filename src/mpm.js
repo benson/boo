@@ -1,4 +1,4 @@
-import { enabled, currentFrame, deviceInfo } from './perf.js'
+import { readMPMTimes, enabled, currentFrame, deviceInfo } from './perf.js'
 import { hulls } from './boundaries.js'
 import { speed } from './waves.js'
 import { grip } from './swimming.js'
@@ -401,15 +401,19 @@ async function compute(m, grid, steps, f) {
     // Chrome exposes timestamps on pass boundaries. Measure the ledger
     // and parcel copies from the end of pack to the next pass boundary.
     const end = labels.length * 2
-    cmd
-      .beginComputePass({
-        timestampWrites: {
-          querySet: timer.queries,
-          beginningOfPassWriteIndex: end,
-          endOfPassWriteIndex: end + 1,
-        },
-      })
-      .end()
+    // Empty passes may be elided on Metal. Repack just the first
+    // workgroup after staging (idempotent, outside the measured copy).
+    const marker = cmd.beginComputePass({
+      timestampWrites: {
+        querySet: timer.queries,
+        beginningOfPassWriteIndex: end,
+        endOfPassWriteIndex: end + 1,
+      },
+    })
+    marker.setPipeline(pipelines[4])
+    marker.setBindGroup(0, group)
+    marker.dispatchWorkgroups(1)
+    marker.end()
     labels.push('MPM copy')
     cmd.resolveQuerySet(timer.queries, 0, labels.length * 2, timer.resolve, 0)
     cmd.copyBufferToBuffer(timer.resolve, 0, staging, bytes + draw, labels.length * 16)
@@ -422,12 +426,7 @@ async function compute(m, grid, steps, f) {
   try {
     if (timer && f) {
       const q = new BigUint64Array(ready, bytes + draw)
-      labels.forEach(
-        (k, i) =>
-          (f.gpu[k] =
-            (f.gpu[k] || 0) +
-            Number(k === 'MPM copy' ? q[i * 2] - q[i * 2 - 1] : q[i * 2 + 1] - q[i * 2]) / 1e6),
-      )
+      readMPMTimes(f, labels, q)
     }
     const result = deposit(
       m.packet,

@@ -1,13 +1,16 @@
+import { reconstruction } from './reconstruct.js'
+import { retireDepth, waterRows } from './tiles.js'
 import { channel } from './readback.js'
 import { mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
 import { entrain, beads, wetLens } from './entrainment.js'
-import { drawFluid } from './particle-view.js'
+import { drawFluid, fluidMaterial } from './particle-view.js'
+import { mpmReady } from './mpm.js'
 import { illuminate, lighting, incident } from './lighting.js'
 import { surface, sampleField, field } from './surface.js'
-import { sediment } from './sediment.js'
+import { advectSediment, sediment } from './sediment.js'
 import { transport, columnLight } from './optics.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
@@ -24,7 +27,7 @@ import {
   submerged,
   smoothSampling,
 } from './ocean.js'
-import { poolMaterial, puddles, uniforms } from './turnstiles.js'
+import { deckReflection, poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { reflectPanel } from './panels.js'
 import { clamp, gazeRate } from './game.js'
@@ -39,7 +42,11 @@ scene.fog = new T.FogExp2(0xf4ebd0, 0.027)
 const time = { value: 0 }
 const spray = installSpray()
 const titleSurface = new Basin(1, 32)
-const hdr = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, samples: 4 })
+const hdr = new T.WebGLRenderTarget(1, 1, {
+  type: T.HalfFloatType,
+  samples: 4,
+  resolveDepthBuffer: false,
+})
 const environments = new Map()
 const plantAir = new T.Color(0x99b6af)
 const air = new T.Color(0xe2efea)
@@ -56,17 +63,28 @@ planar.generateMipmaps = true
 planar.minFilter = T.LinearMipmapLinearFilter
 water.rotation.x = -Math.PI / 2
 const mirror = water.onBeforeRender
-water.onBeforeRender = function (...args) {
-  if (reflect.value) {
-    mark('Planar')
-    mirror.apply(this, args)
-    mark('Room + surface')
-  }
+// Run the obliquely clipped planar view before binding the opaque
+// framebuffer. Nested rendering here forces a tile store and reload.
+water.onBeforeRender = () => {}
+water.renderOrder = 1
+const clip = new T.Matrix4(),
+  frustum = new T.Frustum()
+scene.onAfterRender = (r) => {
+  // Puddle and planar reflectors have no subsequent depth consumers.
+  const rt = r.getRenderTarget()
+  if (rt === deckReflection || rt === water.getRenderTarget()) retireDepth(r)
+}
+function planarView(eye) {
+  if (!reflect.value) return
+  mark('Planar')
+  water.updateMatrixWorld()
+  mirror.call(water, renderer, scene, eye)
 }
 const mat = water.material
 Object.assign(mat.uniforms, {
   size,
   reflectOn: reflect,
+  reconstruct: { value: false },
   enclosure: { value: null },
   lens: { value: camera.projectionMatrix },
   viewTex: { value: refract.texture },
@@ -91,6 +109,15 @@ const above = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType })
 const zenith = new T.PerspectiveCamera(155, 1, 0.025, 150)
 zenith.rotation.x = Math.PI / 2
 const airProject = new T.Matrix4()
+// Constant spiral offsets. Keep the tap positions and order identical
+// without per-fragment trigonometry or dynamic iteration on Metal.
+const halo = Array.from({ length: 8 }, (_, i) => {
+  const angle = Math.fround(i * Math.fround(2.4))
+  const radius = Math.fround(2 + Math.fround(i * Math.fround(1.8)))
+  const x = Math.fround(Math.cos(angle)) * radius,
+    y = Math.fround(Math.sin(angle)) * radius
+  return `col+=clamp(texture2D(frame,uv+vec2(${x.toFixed(9)},${y.toFixed(9)})/size).rgb-1.05,0.,4.)*.024;`
+}).join('\n')
 const quad = new T.Mesh(
   new T.PlaneGeometry(2, 2),
   new T.ShaderMaterial({
@@ -151,11 +178,8 @@ const quad = new T.Mesh(
       vec3 col=texture2D(frame,uv).rgb;
       col.r=texture2D(frame,uv+p*d*.005).r;
       col.b=texture2D(frame,uv-p*d*.005).b;
-      for(int i=0;i<8;i++){
-        float a=float(i)*2.4;
-        vec3 halo=texture2D(frame,uv+vec2(cos(a),sin(a))*(2.+float(i)*1.8)/size).rgb;
-        col+=clamp(halo-1.05,0.,4.)*.024;
-      }
+      ${halo}
+      #ifdef WET_VIEW
       // At the stroke trough the near plane can straddle the surface.
       // Keep the same world-space shafts, particles and first opaque hit
       // below the moving interface. Retain ladders through the dip.
@@ -217,6 +241,7 @@ const quad = new T.Mesh(
           col=mix(col,sea,smoothstep(-.018,.018,edge));
         }
       }
+      #endif
       col=col*(1.-bead.a)+vec3(.58,.89,.98)*bead.z;
       // Roll off broad pools of light, retaining detail in the toe.
       // Retain a linear toe for dark reflected tile and grout. Apply
@@ -227,12 +252,45 @@ const quad = new T.Mesh(
       col*=1.-breathStress*smoothstep(.035,.33,d)*.86;
       col+=.002*(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+time)*43758.54)-.5);
       gl_FragColor=vec4(mix(mix(col,vec3(.001,.008,.014),fade),vec3(1.),white),1.);
-      #include <colorspace_fragment>
+      #ifdef RECONSTRUCT
+        gl_FragColor=sRGBTransferOETF(gl_FragColor);
+      #else
+        #include <colorspace_fragment>
+      #endif
     }`,
   }),
 )
 quad.frustumCulled = false
+const dryPost = quad.material
+const submergedPost = new T.ShaderMaterial({
+  defines: { WET_VIEW: 1 },
+  uniforms: dryPost.uniforms,
+  vertexShader: dryPost.vertexShader,
+  fragmentShader: dryPost.fragmentShader,
+})
+const upscale = reconstruction(quad.geometry)
 let quality
+// Linking the immersion and particle programs at first splash causes a
+// visible hitch. Schedule once after first paint, without running any
+// particle work or allocating the fluid buffers on a dry frame.
+let warmed = false
+function warmEntry() {
+  if (warmed || !globalThis.requestIdleCallback) return
+  warmed = true
+  const compile = (material, target) => {
+    const before = renderer.getRenderTarget()
+    try {
+      renderer.setRenderTarget(target)
+      renderer.compileAsync(new T.Mesh(quad.geometry, material), camera, scene)
+    } finally {
+      renderer.setRenderTarget(before)
+    }
+  }
+  requestIdleCallback(() => compile(submergedPost, quality.upscale ? upscale.image : null))
+  mpmReady.then((ready) => {
+    if (ready) requestIdleCallback(() => compile(fluidMaterial(camera, water.material), hdr))
+  })
+}
 export function resize(half, reflections, tier) {
   quality = tier
   const scale = half ? 0.5 : tier.scale
@@ -245,7 +303,17 @@ export function resize(half, reflections, tier) {
   uniforms.shadowSteps.value = tier.shadows
   camera.aspect = w / h
   camera.updateProjectionMatrix()
-  renderer.setSize(w, h, false)
+  renderer.setSize(tier.upscale ? innerWidth : w, tier.upscale ? innerHeight : h, false)
+  water.material.uniforms.reconstruct.value = !!tier.upscale
+  if (tier.upscale) upscale.image.setSize(w, h)
+  else upscale.image.dispose()
+  for (const pass of [dryPost, submergedPost]) {
+    if (!!pass.defines.RECONSTRUCT !== !!tier.upscale) {
+      if (tier.upscale) pass.defines.RECONSTRUCT = 1
+      else delete pass.defines.RECONSTRUCT
+      pass.needsUpdate = true
+    }
+  }
   size.value.set(w, h)
   uniforms.resolution.value.copy(size.value)
   for (const rt of [refract, hdr]) rt.setSize(w, h)
@@ -411,40 +479,69 @@ export function draw(p, room, hall) {
   humidify(hall, camera, p, room)
   const panels = room === 7 || room === 8 || hall?.glass
   const live = reflect.value && immersion > 0
-  renderOcean(
-    renderer,
-    camera,
-    size.value,
-    p,
-    room,
-    quality,
-    panels
-      ? () => {
-          uniforms.wetEnabled.value = false
-          const drawReflection = (eye, target) => {
-            mark('Mirror')
-            mirrorOcean(renderer, eye, time.value, room)
-            const lens = water.material.uniforms.lens
-            lens.value = eye.projectionMatrix
-            renderer.setRenderTarget(refract)
-            renderer.render(scene, eye)
-            water.visible = true
-            renderer.setRenderTarget(target)
-            renderer.render(scene, eye)
-            drawBreach(renderer, eye)
-            drawFluid(renderer, eye, target, sea, water.material)
-            eye.layers.enable(1)
-            spray(renderer, eye, target, sea)
-            water.visible = false
-            lens.value = camera.projectionMatrix
-          }
-          if (hall?.glass)
-            reflection(hall.glass, camera, size.value, drawReflection, refract.texture)
-          else reflectPanel(camera, size.value, live ? quality : { mirrors: 0 }, drawReflection)
-        }
-      : null,
+  camera.updateMatrixWorld()
+  frustum.setFromProjectionMatrix(
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
   )
-  if (immersion < 0.22 && !dry) {
+  // Side windows, mirrors and the slide use independent cameras. Preserve
+  // the complete grid for them and for any interaction with the interface.
+  const shared = dry || panels || room === 4 || immersion < 0.22
+  const visible =
+    shared ||
+    waterRows(
+      frustum.planes,
+      length,
+      11,
+      p.stare || p.tide || p.death || p.grab ? 8 : 1.8,
+      water.geometry,
+    )
+  if (shared) water.geometry.setDrawRange(0, Infinity)
+  if (!visible) advectSediment(renderer, camera, time.value, room)
+  else
+    renderOcean(
+      renderer,
+      camera,
+      size.value,
+      p,
+      room,
+      quality,
+      panels
+        ? () => {
+            uniforms.wetEnabled.value = false
+            const drawReflection = (eye, target) => {
+              mark('Mirror')
+              mirrorOcean(renderer, eye, time.value, room)
+              const lens = water.material.uniforms.lens
+              lens.value = eye.projectionMatrix
+              renderer.setRenderTarget(refract)
+              renderer.render(scene, eye)
+              water.visible = true
+              planarView(eye)
+              mark('Mirror')
+              renderer.setRenderTarget(target)
+              renderer.render(scene, eye)
+              drawBreach(renderer, eye)
+              drawFluid(renderer, eye, target, sea, water.material)
+              eye.layers.enable(1)
+              spray(renderer, eye, target, sea)
+              retireDepth(renderer)
+              water.visible = false
+              lens.value = camera.projectionMatrix
+            }
+            if (hall?.glass)
+              reflection(hall.glass, camera, size.value, drawReflection, refract.texture)
+            else reflectPanel(camera, size.value, live ? quality : { mirrors: 0 }, drawReflection)
+          }
+        : null,
+    )
+  // The wet shader samples the escape cone only for upward rays.
+  // Include the lens distortion and keep both captures if drops can bend it.
+  const axes = camera.matrixWorld.elements,
+    proj = camera.projectionMatrix.elements
+  const upRay = -axes[9] + 1.01 * (Math.abs(axes[1] / proj[0]) + Math.abs(axes[5] / proj[5]))
+  mark('Bubbles')
+  entrain(renderer, camera, p, immersion, size.value)
+  if (immersion < 0.22 && !dry && (upRay > 0 || wetLens.value)) {
     const level = sea.sample(p.x, p.s)
     mark('Underwater')
     reflectBelow(renderer, camera, level, size.value)
@@ -455,6 +552,7 @@ export function draw(p, room, hall) {
     airProject.multiplyMatrices(zenith.projectionMatrix, zenith.matrixWorldInverse)
     renderer.setRenderTarget(above)
     renderer.render(scene, zenith)
+    retireDepth(renderer)
   }
   mark('Puddles')
   puddles(
@@ -465,7 +563,7 @@ export function draw(p, room, hall) {
     !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
   )
   mark('Refraction')
-  if (!dry && !deep) {
+  if (!dry && !deep && visible) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = immersion > 0
@@ -476,9 +574,9 @@ export function draw(p, room, hall) {
       hall,
       camera,
       p,
-      dry
+      dry || !visible
         ? (site) => {
-            // The Dry Room has no refraction pass. Only draw its depth on a spawn attempt.
+            // No refraction pass. Only draw depth on a spawn attempt.
             renderer.setRenderTarget(refract)
             renderer.render(scene, camera)
             return clearSite(site)
@@ -488,6 +586,7 @@ export function draw(p, room, hall) {
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
   if (dry) scene.background = submerged.value
+  if (water.visible) planarView(camera)
   mark('Room + surface')
   renderer.setRenderTarget(hdr)
   camera.layers.enable(2)
@@ -499,11 +598,13 @@ export function draw(p, room, hall) {
   if (!dry && !deep && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
   mark('Spray')
   if (!dry && !deep) spray(renderer, camera, hdr, sea)
+  retireDepth(renderer)
   camera.layers.disable(2)
   camera.layers.disable(1)
   scene.background = skyColor
   mark('Gaze')
   const testing =
+    visible &&
     !dry &&
     !p.title &&
     !p.ride &&
@@ -516,11 +617,16 @@ export function draw(p, room, hall) {
     valid++
     owner = null
   }
-  mark('Bubbles')
-  entrain(renderer, camera, p, immersion, size.value)
+  quad.material = immersion < 0.22 ? submergedPost : dryPost
   mark('Post')
-  renderer.setRenderTarget(null)
+  renderer.setRenderTarget(quality.upscale ? upscale.image : null)
   renderer.render(quad, camera)
-  finish(field.heights.value)
+  if (quality.upscale) {
+    mark('Upscale')
+    renderer.setRenderTarget(null)
+    renderer.render(upscale.pass, camera)
+  }
+  finish(field.heights.value, size.value)
+  warmEntry()
   return rate
 }

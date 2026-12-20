@@ -1,25 +1,22 @@
-// Resolution changes spatial sampling only. The solver clock, gravity
-// and coupling coefficients are identical at every tier.
+// Auto can change image reconstruction, never solver resolution or MPM budget.
+const high = {
+  grid: 448,
+  scale: 1,
+  samples: 4,
+  shadows: 44,
+  ocean: 0.75,
+  reflection: 0.72,
+  mirrors: 2,
+  puddles: true,
+}
 export const tiers = {
-  high: {
-    grid: 448,
-    scale: 1,
-    samples: 4,
-    shadows: 44,
-    ocean: 0.75,
-    reflection: 0.72,
-    mirrors: 2,
-    puddles: true,
-  },
+  high,
   balanced: {
-    grid: 320,
-    scale: 0.82,
-    samples: 2,
-    shadows: 30,
-    ocean: 0.64,
+    ...high,
+    scale: 0.75,
+    samples: 0,
     reflection: 0.5,
-    mirrors: 2,
-    puddles: false,
+    upscale: true,
   },
   low: {
     grid: 192,
@@ -44,26 +41,19 @@ export class FrameBudget {
     this.warmup = 24
     this.frames = 0
     this.slow = 0
-    this.severe = 0
   }
   sample(ms) {
-    if (this.tier === 'low' || ms <= 0 || ms > 500) return false
+    if (this.tier !== 'high' || ms <= 0 || ms > 500) return false
     if (this.warmup > 0) {
       this.warmup--
       return false
     }
-    if (ms > 20) this.slow++
-    if (ms > 36) this.severe++
+    if (ms > 1000 / 60 + 1) this.slow++
     if (++this.frames < 72) return false
-    const next =
-      this.slow < 24
-        ? this.tier
-        : this.severe >= 24 || this.tier === 'balanced'
-          ? 'low'
-          : 'balanced'
+    const missed = this.slow >= 24
     this.reset()
-    if (next === this.tier) return false
-    this.tier = next
+    if (!missed) return false
+    this.tier = 'balanced'
     return true
   }
 }

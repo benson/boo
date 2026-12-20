@@ -116,15 +116,18 @@ const browser = await chromium.launch({
 })
 try {
   const laptop = process.env.LAPTOP === '1'
-  const viewport = process.env.UHD
-    ? { width: 3840, height: 2160 }
-    : ['sites', 'hands'].includes(process.env.STUDY_MODE)
-      ? { width: 1600, height: 900 }
-      : laptop
-        ? { width: 1280, height: 720 }
-        : { width: 1920, height: 1080 }
-  const page = await browser.newPage({ viewport })
-  if (laptop) {
+  const mac = process.env.MAC === '1'
+  const viewport = mac
+    ? { width: 1556, height: 1083 }
+    : process.env.UHD
+      ? { width: 3840, height: 2160 }
+      : ['sites', 'hands'].includes(process.env.STUDY_MODE)
+        ? { width: 1600, height: 900 }
+        : laptop
+          ? { width: 1280, height: 720 }
+          : { width: 1920, height: 1080 }
+  const page = await browser.newPage({ viewport, deviceScaleFactor: mac ? 2 : 1 })
+  if (laptop || mac) {
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
   }
@@ -145,7 +148,10 @@ try {
     if (m.type() === 'warning' && m.text().includes('INVALID')) errors.push(m.text())
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
-  await page.goto(server.resolvedUrls.local[0] + (process.env.BENCH ? '?room=1&perf' : '?room=1'))
+  const params = new URLSearchParams({ room: '1' })
+  if (process.env.BENCH) params.set('perf', '1')
+  if (process.env.PRESET) params.set('quality', process.env.PRESET)
+  await page.goto(server.resolvedUrls.local[0] + '?' + params)
   await page
     .waitForFunction(() => !document.querySelector('#play').disabled)
     .catch((e) => {
@@ -280,7 +286,7 @@ try {
           ((review && review !== bench) || name.startsWith('clip-') ? '.webp' : '.png'),
         Buffer.from(data.split(',')[1], 'base64'),
       )
-    if (review === bench && n === 1) {
+    if (review === bench && n === 1 && process.env.STUDY_MODE !== 'steady') {
       await page.evaluate(() => window.check.start(1))
       const { result } = await page.evaluate(bench, { n, mode: 'impact' })
       writeFileSync(out + '/impact.json', JSON.stringify({ result }))

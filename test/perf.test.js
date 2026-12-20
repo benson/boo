@@ -1,7 +1,57 @@
+import { retireDepth, waterRows } from '../src/tiles.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { channel, pollCopies } from '../src/readback.js'
-import { enabled } from '../src/perf.js'
+import { readMPMTimes, enabled } from '../src/perf.js'
+
+test('MPM copy spans pack end to marker start and rejects missing/negative timestamps', () => {
+  const frame = { gpu: {} }
+  for (const end of [0n, 2n, 2500000n]) {
+    readMPMTimes(frame, ['MPM pack', 'MPM copy'], [1000000n, 2000000n, end, 4000000n])
+  }
+  assert.equal(frame.gpu['MPM pack'], 3)
+  assert.equal(frame.gpu['MPM copy'], 0.5)
+  assert.equal(frame.invalidIntervals, 2)
+})
+
+test('transient depth retires only on private framebuffers with no depth consumers', () => {
+  let bound = null
+  const events = []
+  const gl = {
+    DRAW_FRAMEBUFFER: 36009,
+    DEPTH_ATTACHMENT: 36096,
+    invalidateFramebuffer: (t, a) => events.push([t, ...a]),
+  }
+  const renderer = { getRenderTarget: () => bound, getContext: () => gl }
+  retireDepth(renderer)
+  bound = { depthBuffer: false }
+  retireDepth(renderer)
+  bound = { depthBuffer: true, depthTexture: {} }
+  retireDepth(renderer)
+  assert.deepEqual(events, [])
+  bound = { depthBuffer: true }
+  retireDepth(renderer)
+  assert.deepEqual(events, [[36009, 36096]])
+})
+
+test('ocean culling keeps oblique, displaced edge rows and skips sky-only views', () => {
+  const grid = {
+    parameters: { widthSegments: 8, heightSegments: 100 },
+    setDrawRange(first, count) {
+      this.range = [first / 48, (first + count) / 48]
+    },
+  }
+  const clip = (x, y, z, constant) => ({ normal: { x, y, z }, constant })
+  const view = (planes, h = 1.8) => waterRows(planes, 100, 11, h, grid)
+  assert.equal(view([clip(0, 1, 0, -2)]), false)
+  assert.equal(view([clip(0, 1, 0, -2)], 8), true)
+  assert.deepEqual(grid.range, [0, 100])
+  // z from -70 to -20, with x and crest height widening the visible interval.
+  assert.equal(view([clip(1, 0, 1, 70), clip(0, 1, -1, -20)]), true)
+  assert.ok(grid.range[0] <= 18 && grid.range[0] >= 17)
+  assert.equal(grid.range[1], 83)
+  assert.equal(view([clip(0, 0, -1, -105)]), false)
+})
 
 test('no timer queries unless requested', () => assert.equal(enabled, false))
 test('readback never waits or maps a busy buffer and retires in order', () => {
