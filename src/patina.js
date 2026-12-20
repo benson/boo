@@ -65,15 +65,3 @@ float cellHash(vec2 p){
   return fract((v.x+v.y)*v.z);
 }
 `
-
-// Coalesced beads on the air side of observation glass. Use the pane's
-// world position, including in mirrors. Fade before droplets alias.
-export const condensate = `
-  vec2 cell=vec2(pane.x+.89*pane.z,pane.y)*vec2(68.,52.);
-  float detail=1.-smoothstep(.27,1.,length(fwidth(cell)));
-  vec2 bead=fract(cell)-.5;
-  vec2 key=floor(cell);
-  bead+=.49*(vec2(cellHash(key),cellHash(-key))-.5);
-  float radius=.19*cellHash(key+12.);
-  float wet=detail*(1.-smoothstep(radius,radius+.06,length(bead)));
-  normal=normalize(normal+wet*.84*vec3(bead.x,bead.y,.89*bead.x));`

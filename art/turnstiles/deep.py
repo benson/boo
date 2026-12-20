@@ -58,8 +58,27 @@ def shell(w, h):
     portal(False, h, 11.35 if room == 12 else 0.5)
     portal(True, h)
     for d in D:
-        wall((w + 0.16) * d, length / 2, h / 2, 0.32, length, h, "Porcelain")
+        if room == 11 and d == -1:
+            from landmarks import passage
+            wall(-4.41, 8.1, h/2, .32, 16.2, h)
+            wall(-4.41, 44.1, h/2, .32, 19.8, h)
+            passage(-4.41,16.2,34.2,h,.32,"LIFT  B")
+        elif room == 9 and d == 1:
+            wall(9.16, 10, h/2, .32, 20, h)
+            wall(9.16, 34, h/2, .32, 20, h)
+            wall(9.16, 22, .21, .32, 4, .42)
+            wall(9.16, 22, 5.91, .32, 4, 1.08)
+        else:
+            wall((w + 0.16) * d, length / 2, h / 2, 0.32, length, h, "Porcelain")
         for z, m in [(1.12, "Petrol"), (1.32, "Iris"), (h - 0.25, "Lane")]:
+            if room==11 and d==-1 and z<2:
+                for mid,span in [(8.1,16.2),(44.1,19.8)]:
+                    box(-4.23,mid,z,.064,span,.15,m)
+                continue
+            if room==9 and d==1 and z<2:
+                for y in (10,34):
+                    box(8.98,y,z,.064,20,.15,m)
+                continue
             box((w - 0.018) * d, length / 2, z, 0.064, length, 0.15, m)
     wall(0, length / 2, h + 0.15, w * 2, length, 0.28, "Lane")
 
@@ -90,6 +109,8 @@ def natatorium():
     for d in D:
         for i in range(11):
             s = 2 + 4 * i
+            if d==1 and i==5:
+                continue
             wall(d * 6.96, s, 3.36, 0.69, 0.69, 6.12)
             wall(d * 7.8, s, 0.315, 2.45, 4, 0.21, "Lane")
             rigging.span(box, d * 7.81, s, 0.15, 2.44)
@@ -97,7 +118,7 @@ def natatorium():
                 box(d * 6.96, s, h, 0.77, 0.77, 0.21, m)
             if d == (1 if i%2 else -1):
                 uplight(6.59 * d, s, d, 175)
-            if i != 10:
+            if i != 10 and not (d==1 and i in (4,5)):
                 kit(12, 7 * d, s + 2, 0.42, -d * pi / 2, (1.27, 1, 1.62))
             if i % 2 == 0:
                 label(d * 6.6, s, 2.14, str(4 * 10 ** (i // 2)) + " m", 0.167, "Lane", -d * pi / 2)

@@ -28,6 +28,20 @@ function transform(node) {
   )
 }
 
+function attribute(doc, index) {
+  const a = doc.accessors[index]
+  const v = doc.bufferViews[a.bufferView].extensions.EXT_meshopt_compression
+  const data = new Uint8Array(v.count * v.byteStride)
+  MeshoptDecoder.decodeGltfBuffer(
+    data,
+    v.count,
+    v.byteStride,
+    doc.bin.subarray(v.byteOffset, v.byteOffset + v.byteLength),
+    v.mode,
+  )
+  return new Float32Array(data.buffer)
+}
+
 test('every exported foundation seals the waterline without deep piers', async () => {
   await MeshoptDecoder.ready
   const templates = new Set([
@@ -46,7 +60,9 @@ test('every exported foundation seals the waterline without deep piers', async (
     const bases = doc.nodes.find((o) => o.name === 'room').extras.foundations ?? []
     assert.equal(
       bases.length / 4,
-      [31, 44, 26, 22, 37, 28, 48, 0, 54, 8, 70, 20, 0][n - 1],
+      // Split walls under two wired galleries and the stairs. Pump Hall
+      // includes the load-bearing office plinth.
+      [31, 46, 26, 22, 37, 28, 48, 0, 55, 8, 72, 20, 0][n - 1],
       'foundation count ' + n,
     )
     const feet = []
@@ -65,6 +81,7 @@ test('every exported foundation seals the waterline without deep piers', async (
           ])
       }
     const vertices = []
+    const seats = []
     for (const node of doc.nodes) {
       if (node.mesh == null || templates.has(node.name)) continue
       const min = bounds(doc, node).min.y
@@ -72,22 +89,27 @@ test('every exported foundation seals the waterline without deep piers', async (
       const matrix = transform(node)
       const point = new Vector3()
       for (const p of doc.meshes[node.mesh].primitives) {
-        const a = doc.accessors[p.attributes.POSITION]
-        const v = doc.bufferViews[a.bufferView].extensions.EXT_meshopt_compression
-        const data = new Uint8Array(v.count * v.byteStride)
-        MeshoptDecoder.decodeGltfBuffer(
-          data,
-          v.count,
-          v.byteStride,
-          doc.bin.subarray(v.byteOffset, v.byteOffset + v.byteLength),
-          v.mode,
-        )
-        const xyz = new Float32Array(data.buffer)
+        const xyz = attribute(doc, p.attributes.POSITION)
         for (let i = 0; i < xyz.length; i += 3) {
           point.fromArray(xyz, i).applyMatrix4(matrix)
           // The enclosed flume continues outside the last wall.
           assert.ok(point.y >= -0.6 || (n === 4 && point.z < -43), node.name)
           if (node.name === 'Bath' && point.y <= -0.5) vertices.push([point.x, -point.z])
+          if (n === 6 && node.name === 'Bath' && point.y >= 0.68 && point.y <= 0.7)
+            seats.push([point.x, -point.z])
+        }
+      }
+    }
+    // The Pump Hall office needs both a solver boundary and real tile
+    // reaching the underside of the slab at 68 cm, at every corner.
+    if (n === 6) {
+      for (const x of [4.62, 8.66]) {
+        for (const s of [16.55, 21.45]) {
+          for (const points of [feet, seats])
+            assert.ok(
+              points.some(([u, v]) => Math.hypot(u - x, v - s) < 0.025),
+              'missing office support at ' + x + ',' + s,
+            )
         }
       }
     }
@@ -98,6 +120,27 @@ test('every exported foundation seals the waterline without deep piers', async (
       )
     }
   }
+})
+
+test('Pump Hall risers have round silhouettes and radial normals into the bend', async () => {
+  await MeshoptDecoder.ready
+  const doc = hall(6)
+  const detail = doc.nodes.find((o) => o.name === 'Detail')
+  const ring = new Set()
+  for (const { attributes } of doc.meshes[detail.mesh].primitives) {
+    const xyz = attribute(doc, attributes.POSITION)
+    const normals = attribute(doc, attributes.NORMAL)
+    for (let i = 0; i < xyz.length; i += 3) {
+      const dx = xyz[i] - 4.03
+      const dz = xyz[i + 2] + 10
+      if (Math.abs(xyz[i + 1] - 4.6) > 0.001 || Math.abs(Math.hypot(dx, dz) - 0.29) > 0.001)
+        continue
+      const error = Math.hypot(normals[i] - dx / 0.29, normals[i + 1], normals[i + 2] - dz / 0.29)
+      assert.ok(error < 0.045, 'split or inverted pipe normal, error ' + error)
+      ring.add(dx.toFixed(4) + ',' + dz.toFixed(4))
+    }
+  }
+  assert.ok(ring.size >= 64, 'pipe segments ' + ring.size)
 })
 
 test('the idle lane lines, inflatables and pontoons draw less than 20 cm', () => {

@@ -189,6 +189,8 @@ def shell(x, y, w, l, top, mat="Porcelain", base=0):
 
 
 def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False, bevel=True):
+    if room == 6 and radius >= .14:
+        n = max(48, n)
     points = list(map(Vector, path))
     rings = []
     for i, p in enumerate(points):
@@ -198,7 +200,12 @@ def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False, bevel=T
         v = tangent.cross(Vector(axis)).normalized()
         u = v.cross(tangent)
         rings.append([p + radius * (cos(j * 2 * pi / n) * u + sin(j * 2 * pi / n) * v) for j in range(n)])
-    strip(rings, mat, 0 if closed or not bevel else min(0.003, radius * 0.16), closed=closed)
+    if room == 6 and radius >= .14 and not closed:
+        # The long headers and their flanges need a cylindrical surface,
+        # not a bevel along each longitudinal edge.
+        strip(rings, mat, batch="Turned")
+    else:
+        strip(rings, mat, 0 if closed or not bevel else min(0.003, radius * 0.16), closed=closed)
 
 
 def rod(a, b, r, mat="Chrome", n=12):
@@ -599,6 +606,19 @@ def assemble():
             f.smooth = batch in ("Rope", "Raft", "Noodle", "Ring", "Spray", "Flume") or (
                 count > 1 and max(map(abs, f.normal)) < 0.999
             )
+        if batch == "Turned" or (room == 6 and batch == "Wheel"):
+            # Interpolate around barrels and formed bends, split end caps
+            # and hard shoulders. Bake and export the same corner normals.
+            for edge in bm.edges:
+                edge.smooth = edge.calc_face_angle(pi) < radians(42)
+            for face in bm.faces:
+                face.smooth = len(face.verts) == 4
+            if batch == "Turned":
+                # Keep a temporary face selection across the join for the bake.
+                sides = bm.faces.layers.int.new("barrel")
+                for face in bm.faces:
+                    face[sides] = int(face.smooth)
+                batch = "Detail"
         uv = bm.loops.layers.uv.new("Surface")
         for f in bm.faces:
             axis = max(range(3), key=lambda i: abs(f.normal[i]))
@@ -713,6 +733,8 @@ else:
 import lived
 
 lived.populate()
+import landmarks
+landmarks.build()
 assemble()
 bpy.data.objects["room"]["emitters"] = emitters
 if pivots:
@@ -788,10 +810,54 @@ def bake():
     caps.data.uv_layers.active_index = 0
 
 
+def filter_barrels(mesh):
+    """Denoise the Cycles irradiance along continuous curved metal only."""
+    sides = mesh.attributes.get("barrel")
+    if sides is None:
+        return
+    # A single noisy corner can streak down metres of straight pipe.
+    # Average neighbouring samples on the surface, never across a split
+    # normal, end cap, or the long edges between the bends.
+    corners = defaultdict(list)
+    neighbours = defaultdict(set)
+    normals = mesh.corner_normals
+    for face, side in zip(mesh.polygons, sides.data):
+        if not side.value:
+            continue
+        keys = []
+        for i in face.loop_indices:
+            key = mesh.loops[i].vertex_index, normals[i].vector.to_tuple(4)
+            corners[key].append(i)
+            keys.append(key)
+        for a, b in zip(keys, keys[1:] + keys[:1]):
+            if (mesh.vertices[a[0]].co - mesh.vertices[b[0]].co).length < 0.1:
+                neighbours[a].add(b)
+                neighbours[b].add(a)
+
+    data = mesh.color_attributes["Bounce"].data
+
+    def mean(values):
+        values = list(values)
+        return sum(values, Vector((0, 0, 0, 0))) / len(values)
+
+    light = {k: mean(Vector(data[i].color) for i in indices) for k, indices in corners.items()}
+    for _ in range(4):
+        light.update(
+            {
+                k: light[k].lerp(mean(light[j] for j in adjacent), 0.55)
+                for k, adjacent in neighbours.items()
+            }
+        )
+    for k, indices in corners.items():
+        for i in indices:
+            data[i].color = light[k]
+    mesh.attributes.remove(sides)
+
+
 def bake_fixtures():
     # A lightmap chart per curved fitting or letter would waste more area
     # on padding than on shading. Store their diffuse bake at mesh corners.
-    scene.cycles.samples = 96 if room >= 5 else 256
+    scene.cycles.samples = 384 if room == 6 else (96 if room >= 5 else 256)
     for name in ["Detail", "Wayfinding", "Flume"]:
         if name not in bpy.data.objects:
             continue
@@ -801,6 +867,7 @@ def bake_fixtures():
         bpy.context.view_layer.objects.active = obj
         obj.data.color_attributes.new(name="Bounce", type="FLOAT_COLOR", domain="CORNER")
         bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="VERTEX_COLORS")
+        filter_barrels(obj.data)
     scene.render.bake.target = "IMAGE_TEXTURES"
 
 

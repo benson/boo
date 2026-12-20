@@ -1,3 +1,4 @@
+import { humidify, reflection } from './glazing.js'
 import { showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
 import { entrain, beads, wetLens } from './entrainment.js'
@@ -367,9 +368,11 @@ export function draw(p, room, hall) {
     environments.set(room, rt.texture)
     scene.environment = rt.texture
   }
+  uniforms.reflectedRoom.value = scene.environment
   water.material.uniforms.enclosure.value = scene.environment
   quad.material.uniforms.airBox.value = scene.environment
-  const panels = room === 7 || room === 8
+  humidify(hall, camera, p, room)
+  const panels = room === 7 || room === 8 || hall?.glass
   const live = reflect.value && immersion > 0
   renderOcean(
     renderer,
@@ -381,7 +384,7 @@ export function draw(p, room, hall) {
     panels
       ? () => {
           uniforms.wetEnabled.value = false
-          reflectPanel(camera, size.value, live ? quality : { mirrors: 0 }, (eye, target) => {
+          const drawReflection = (eye, target) => {
             mirrorOcean(renderer, eye, time.value, room)
             const lens = water.material.uniforms.lens
             lens.value = eye.projectionMatrix
@@ -396,7 +399,10 @@ export function draw(p, room, hall) {
             spray(renderer, eye, target, sea)
             water.visible = false
             lens.value = camera.projectionMatrix
-          })
+          }
+          if (hall?.glass)
+            reflection(hall.glass, camera, size.value, drawReflection, refract.texture)
+          else reflectPanel(camera, size.value, live ? quality : { mirrors: 0 }, drawReflection)
         }
       : null,
   )
@@ -441,11 +447,13 @@ export function draw(p, room, hall) {
   const skyColor = scene.background
   if (dry) scene.background = submerged.value
   renderer.setRenderTarget(hdr)
+  camera.layers.enable(2)
   camera.layers.enable(1) // Peripheral figures, main view only
   renderer.render(scene, camera)
   if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
   if (!dry && !deep && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
   if (!dry && !deep) spray(renderer, camera, hdr, sea)
+  camera.layers.disable(2)
   camera.layers.disable(1)
   scene.background = skyColor
   const rate =

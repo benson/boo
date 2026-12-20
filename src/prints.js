@@ -16,8 +16,25 @@ export const tracks = {
 }
 let current
 
-export function wetDeck(n) {
+export function wetDeck(n, hall) {
   const marks = abandoned(n)
+  const pane = hall.getObjectByName('wired')
+  if (pane?.userData.floor) {
+    const { span, floor, side } = pane.userData
+    for (let i = 0; i < 16; i++) {
+      const foot = i % 2 ? 1 : -1
+      marks.push({
+        x: pane.position.x + side * 0.65 + foot * 0.1,
+        s: -pane.position.z + span / 2 - 3.32 - (15 - i) * 0.54,
+        y: floor,
+        yaw: -0.1 * foot,
+        side: foot,
+        time: -13 - (15 - i) * 0.44,
+        water: 0.91,
+        lifetime: 88,
+      })
+    }
+  }
   const deck = {
     marks,
     dirty: true,
@@ -83,8 +100,8 @@ export function mobileDeck(block) {
         float aa=max(.0013,length(fwidth(restPoint.xz))*.52);
         if(hasTracks && aa<.024 && normalize(cross(dFdx(restPoint),dFdy(restPoint))).y>.84){
           float wetSole=transfer(restPoint,aa)*(1.-smoothstep(.009,.024,aa));
-          roughnessFactor=mix(roughnessFactor,.057,wetSole);
-          diffuseColor.rgb*=1.-.52*wetSole;
+          roughnessFactor=mix(roughnessFactor,.042,wetSole);
+          diffuseColor.rgb*=1.-(.52+.18*wetSole)*wetSole;
         }`,
         )
     }
