@@ -15,7 +15,11 @@ root = Path(os.environ.get("P4_ROOT", "art/turnstiles/build"))
 profiles = ("high0", "high1", "balanced0", "balanced1")
 # Preserve room load order, including the phase of the shared creature.
 sample = [1, 2, 6]
-rest = [3, 4, 5, 7, 8, 9, 10, 11, 12, 13]
+rest = [3, 4, 5, 7, 8, 9, 10, 11, 12]
+# The exterior FFT allocates its own large set of GPU targets. Give the
+# ending a fresh renderer so its measurements don't depend on the
+# preceding ten rooms' retained assets and pending timer queries.
+ending = [13]
 
 
 def folder(label, profile):
@@ -23,9 +27,9 @@ def folder(label, profile):
 
 
 def capture(label):
-    for rooms in [sample, rest]:
+    for rooms in [sample, rest, ending]:
         for profile in profiles:
-            if rooms == rest and profile.endswith("1"):
+            if rooms != sample and profile.endswith("1"):
                 continue
             env = dict(os.environ, BENCH="1", STUDY_MODE="steady", MAC=profile[-1],
                        QUALITY=profile[:-1], SHOTS=str(folder(label, profile)))
@@ -63,9 +67,18 @@ def compare(profile):
         for label in ["base", "end"]:
             path = folder(label, profile) / f"{n}.json"
             d = json.loads(path.read_text(encoding="utf8"))["result"]
-            assert d["frames"] == 100
+            assert d["frames"] == 100, (profile, label, n, d["frames"])
+            if label == "end" and n < 13:
+                assert not d["geometry"].get("Ocean"), (profile, n, "exterior ocean")
             if label == "end" and n == 1:
-                assert not {"Shadow", "Ocean", "Sediment"}.intersection(d["ceiling"]["gpu"])
+                tris = d["geometry"]
+                assert 0 < tris["Shadow"] < 60000
+                # High also draws opaque geometry here for multisampling.
+                limit = 800000 if profile.startswith("high") else 500000
+                assert 0 < tris["Room + surface"] < limit
+                for grid, capture in [("Thin film", "Film capture"), ("Swell", "Swell capture")]:
+                    assert 0 < tris[grid] < 64 < tris[capture]
+                assert not {"Shadow", "Ocean", "Creature", "Sediment"}.intersection(d["ceiling"]["gpu"])
             data.append([d["time"], d["calls"], d["triangles"] / 1e6,
                          d["cpu"].get("Feedback", 0) + d["cpu"].get("Feedback poll", 0)])
         errors = [diff(profile, f"{n:02}-{view}.png") for view in ["fixed", "ceiling"]]

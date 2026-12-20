@@ -134,7 +134,9 @@ function captureTop(renderer, rt, domain) {
   renderer.setClearColor(0, 0)
   renderer.setRenderTarget(rt)
   if (daylight.value) horizon.visible = false
+  mark(plan === openTop ? 'Swell capture' : 'Film capture')
   drawAnimal(renderer, plan, 'top')
+  mark(plan === openTop ? 'Swell' : 'Thin film')
   if (daylight.value) horizon.visible = true
   renderer.setClearColor(clear, alpha)
   // In the pool rig +Z is vertical. The highest vertex is the sliding
@@ -235,8 +237,12 @@ const levels = []
 let hasClose = false,
   useDetail = false
 function drawAnimal(renderer, camera, pass = 'skin') {
+  // The soft occlusion query reads mip 1 (86 cm per sample on High)
+  // with a further 80 cm penumbra. The distance rig retains the moving
+  // eye and lids. Never substitute it for either fluid capture.
+  const detail = useDetail && pass !== 'shadow'
   for (const level of levels) {
-    level.mesh.visible = level.high === useDetail
+    level.mesh.visible = level.high === detail
     level.mesh.material = level[pass]
   }
   renderer.render(ocean, camera)
@@ -264,7 +270,7 @@ export async function loadCreature(loader, clock) {
         partition(
           o,
           name === 'Vault' ? new T.Vector3(28, 16, 5.5) : new T.Vector3(3.2, 0.1, 5.5),
-          96,
+          48,
           0.012,
         )
       o.material = new T.ShaderMaterial({
@@ -515,6 +521,10 @@ export function prepareOcean(camera, p, room, clock, quality) {
   clock.value = elapsed
   eye.copy(camera)
   eye.far = 2400
+  // Below this depth a surface ray has traversed over twice the
+  // scattering integral. Keep the horizon and dry ports unrestricted.
+  eye.cellFloor =
+    room === 13 || room === 8 || room === 4 ? null : Math.min(0, camera.position.y) - 45
   eye.near = 0.25
   lighting.oceanOrigin.value.set(origins[room][0], 0, origins[room][1])
   eye.position.x += origins[room][0]
@@ -625,8 +635,8 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   const time = p.time + p.death
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)
-  mark('Ocean')
   if (daylight.value) {
+    mark('Ocean')
     // Reuse the observation texture here, with a virtual eye below sea level.
     // Transparent sky keeps the broken reflection local to the surfacing body.
     reach.update(renderer, time)
@@ -660,7 +670,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     renderer.setClearColor(0xffffff, 1)
     drawAnimal(renderer, overhead, 'shadow')
   }
-  if (omit('Ocean + sediment')) {
+  if (omit('Creature + sediment')) {
     renderer.setClearColor(clear, alpha)
     return
   }
@@ -673,7 +683,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     renderer.getClearColor(clear)
     renderer.setClearColor(sea, 1)
   }
-  mark('Ocean')
+  mark(daylight.value ? 'Ocean' : 'Creature')
   renderer.setRenderTarget(hit)
   if (tunnel) reveal.value = 1
   glazing.value = tunnel ? -1.573 : 0

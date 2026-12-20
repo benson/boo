@@ -2,9 +2,9 @@
 // is always consumed. Refraction depth is sampled by water and gaze.
 const depth = []
 // Tighten the row range with lateral clipping in 32-row bands. Preserve
-// every surviving triangle and its original order. Snap outwards so small
+// full transverse resolution even in distant bands. Snap outwards so small
 // camera movements usually reuse the previous index upload.
-export function clipBands(planes, length, halfWidth, height, geometry, shared) {
+export function clipBands(planes, length, halfWidth, height, geometry, shared, camera, pixels) {
   const { widthSegments: cols, heightSegments: rows } = geometry.parameters
   const cache = geometry.userData
   const source = (cache.source ??= geometry.index)
@@ -14,6 +14,18 @@ export function clipBands(planes, length, halfWidth, height, geometry, shared) {
     return true
   }
   const ranges = (cache.ranges ??= new Int32Array(Math.ceil(rows / 32) * 2).fill(-1))
+  const steps = (cache.steps ??= new Uint8Array(Math.ceil(rows / 32)))
+  // Project one along-pool cell onto the image. Coarsen only the
+  // foreshortened axis and share every vertex at band boundaries.
+  // Shading (including normals) still samples the full solver textures.
+  const pitch = camera
+    ? (pixels *
+        0.5 *
+        camera.projectionMatrix.elements[5] *
+        (Math.abs(camera.position.y) + 0.4) *
+        length) /
+      rows
+    : Infinity
   const first = geometry.drawRange.start / (6 * cols)
   const end = first + geometry.drawRange.count / (6 * cols)
   let dirty = false
@@ -34,15 +46,32 @@ export function clipBands(planes, length, halfWidth, height, geometry, shared) {
     const hi = culled
       ? 0
       : Math.min(cols, 32 * Math.ceil((((right / halfWidth + 1) * cols) / 2 + 1) / 32))
-    if (lo !== ranges[i] || hi !== ranges[i + 1]) dirty = true
+    const d = camera ? Math.max(0, z - camera.position.z, camera.position.z - far) : 0
+    const step = pitch < 0.15 * d * d ? 4 : pitch < 0.45 * d * d ? 2 : 1
+    if (lo !== ranges[i] || hi !== ranges[i + 1] || steps[i / 2] !== step) dirty = true
+    steps[i / 2] = step
     ranges[i] = lo
     ranges[i + 1] = hi
   }
   const index = (geometry.index = cache.compact ??= source.clone())
   if (dirty) {
     let at = 0
-    for (let row = 0; row < rows; row++) {
+    for (let row = 0, step; row < rows; row += step) {
       const i = (row >> 5) * 2
+      step = Math.min(steps[i / 2], rows - row)
+      if (step > 1) {
+        for (let x = ranges[i]; x < ranges[i + 1]; x++) {
+          const a = row * (cols + 1) + x,
+            b = a + step * (cols + 1)
+          index.array[at++] = a
+          index.array[at++] = b
+          index.array[at++] = a + 1
+          index.array[at++] = b
+          index.array[at++] = b + 1
+          index.array[at++] = a + 1
+        }
+        continue
+      }
       const lo = (row * cols + ranges[i]) * 6
       const hi = (row * cols + ranges[i + 1]) * 6
       if (hi === lo) continue

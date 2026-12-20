@@ -8,7 +8,7 @@ export const groups = [
   'Thin film + swell',
   'Water + foam',
   'Light atlas',
-  'Ocean + sediment',
+  'Creature + sediment',
   'Shadow',
   'Puddles',
   'Planar',

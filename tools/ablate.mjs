@@ -100,7 +100,7 @@ try {
     // Estimate fragment load after tile clipping, independent of timer-query
     // support. Scan the original quads at pixel centres outside measurement.
     const atlas = await page.evaluate(async () => {
-      const { shafts, lighting } = await import('./src/lighting.js')
+      const { shafts, lighting, litSlices } = await import('./src/lighting.js')
       const { field } = await import('./src/surface.js')
       const { width, height } = field.ripples.value.image
       const { x: left, y: w, z: l } = lighting.bounds.value
@@ -113,6 +113,7 @@ try {
         w,
         l,
         pixels,
+        slices: litSlices(),
         rows,
         data: [...shafts.geometry.attributes.source.data.array],
       }
@@ -130,10 +131,10 @@ try {
   await browser.close()
   await server.close()
 }
-function coverage({ width, height, left, w, l, pixels, rows, data: a }) {
+function coverage({ width, height, left, w, l, pixels, rows, slices, data: a }) {
   const counts = []
   const mix = (a, b, t) => a + (b - a) * t
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < slices; i++) {
     const d = 2 * (Math.exp(i * 0.45) - 1),
       sx = (w + d * 0.83) / pixels,
       sy = (l + d * 0.83) / rows
