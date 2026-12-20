@@ -1,3 +1,4 @@
+import { mark } from './perf.js'
 import { dispatch, receive } from './mpm.js'
 import { shortWave, serviceTexture } from './air.js'
 import { advanceSwell, longMode, L } from './swell.js'
@@ -490,13 +491,18 @@ export function surface(renderer, sea, tier, p) {
   if (sea.frames.length) {
     u.fountains.value = sea.n === 3 && !sea.isolated
     u.waveRoom.value = sea.n === 10 && sea.waveMachine !== false
+    mark('Thin film')
     sweep(renderer, sea, output, u.stepSize.value)
+    mark('Swell')
     advanceSwell(renderer, sea, tier)
+    mark('Water + foam')
     u.moving.value = !!film.value
     u.activePlant.value = !!sea.services && !sea.isolated
     raster.update(sea.frames.length)
     u.mask.value.needsUpdate = true
+    mark('Water + foam')
     for (const frame of sea.frames) {
+      mark('Water + foam')
       const dive = frame.dive
       u.diving.value = !!dive
       if (dive) {
@@ -551,6 +557,7 @@ export function surface(renderer, sea, tier, p) {
         renderer.render(quad, eye)
         targets.reverse()
       }
+      mark('Capillaries')
       if (u.activePlant.value) {
         u.shortState.value = fine[0].texture
         u.transport.value = targets[0].textures[1]
@@ -565,6 +572,7 @@ export function surface(renderer, sea, tier, p) {
         fine.reverse()
       }
     }
+    mark('Water + foam')
     output = targets[0]
     if (longMode.active.value) {
       u.previousFlow.value = resolved[0].textures[1]
@@ -577,7 +585,9 @@ export function surface(renderer, sea, tier, p) {
       resolved.reverse()
       output = resolved[0]
     }
+    mark('Feedback')
     feedback(renderer, sea)
+    mark('MPM transfer')
     dispatch(renderer, sea, p, tier, output, film.value, {
       nx: output.width,
       ns: output.height,

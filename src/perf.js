@@ -1,0 +1,223 @@
+// Diagnostic only. End the current interval before starting another, even
+// inside Reflector.onBeforeRender. WebGL forbids nested elapsed queries.
+export const enabled =
+  typeof location !== 'undefined' && new URLSearchParams(location.search).has('perf')
+let gl,
+  ext,
+  renderer,
+  frame,
+  label,
+  start,
+  query,
+  last,
+  panel,
+  next = 0,
+  room,
+  epoch = 0
+const frames = [],
+  pending = [],
+  pool = [],
+  allocations = new Map()
+export const deviceInfo = {}
+function trackMemory() {
+  // Count actual GL storage, including pooled MRTs and multisample attachments.
+  const bytes = new Map([
+    [gl.R8, 1],
+    [gl.R16F, 2],
+    [gl.RG16F, 4],
+    [gl.RGBA16F, 8],
+    [gl.RGBA32F, 16],
+    [gl.RG32F, 8],
+    [gl.DEPTH_COMPONENT16, 2],
+    [gl.RGB8, 3],
+  ])
+  const bindings = new Map()
+  let unit = gl.TEXTURE0,
+    rb
+  function hook(name, record) {
+    const fn = gl[name].bind(gl)
+    gl[name] = (...args) => {
+      record(...args)
+      return fn(...args)
+    }
+  }
+  hook('activeTexture', (u) => (unit = u))
+  hook('bindTexture', (target, t) => bindings.set(unit * 100000 + target, t))
+  hook('bindRenderbuffer', (_, b) => (rb = b))
+  for (const name of ['deleteTexture', 'deleteRenderbuffer'])
+    hook(name, (t) => allocations.delete(t))
+  function storage(target, levels, format, w, h, d = 1) {
+    let total = 0
+    for (let i = 0; i < levels; i++) total += Math.max(1, w >> i) * Math.max(1, h >> i)
+    allocations.set(
+      bindings.get(unit * 100000 + target),
+      total * (bytes.get(format) ?? 4) * d * (target === gl.TEXTURE_CUBE_MAP ? 6 : 1),
+    )
+  }
+  hook('texStorage2D', storage)
+  hook('texStorage3D', storage)
+  hook('renderbufferStorageMultisample', (_, samples, f, w, h) =>
+    allocations.set(rb, w * h * samples * (bytes.get(f) ?? 4)),
+  )
+  hook('renderbufferStorage', (_, f, w, h) => allocations.set(rb, w * h * (bytes.get(f) ?? 4)))
+}
+function reset() {
+  epoch++
+  frames.length = 0
+  last = null
+}
+function poll() {
+  if (!ext || !pending.length) return
+  const lost = gl.getParameter(ext.GPU_DISJOINT_EXT)
+  while (pending.length) {
+    const [q, f, key] = pending[0]
+    if (!lost && !gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break
+    pending.shift()
+    if (lost) f.invalid = true
+    else f.gpu[key] = (f.gpu[key] || 0) + gl.getQueryParameter(q, gl.QUERY_RESULT) * 1e-6
+    f.open--
+    pool.push(q)
+  }
+}
+let simulation = 0
+export function simulationTime(t) {
+  simulation += performance.now() - t
+}
+export function begin(r, n, tier, sea) {
+  if (!enabled) return
+  if (!renderer) {
+    renderer = r
+    gl = r.getContext()
+    ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+    deviceInfo.timer = !!ext
+    const debug = gl.getExtension('WEBGL_debug_renderer_info')
+    deviceInfo.gpuName = debug
+      ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)
+      : gl.getParameter(gl.RENDERER)
+    trackMemory()
+    renderer.info.autoReset = false
+    const host = document.createElement('aside')
+    host.style.cssText =
+      'position:fixed;top:0;left:0;max-height:94vh;overflow:auto;z-index:99999;background:#07131bef;color:#dfecf4;padding:9px;pointer-events:auto'
+    const root = host.attachShadow({ mode: 'open' })
+    root.innerHTML =
+      '<button>Copy report</button><pre style="margin:5px 0;font:11px/1.2 monospace"></pre>'
+    panel = root.querySelector('pre')
+    const button = root.querySelector('button')
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(format(report()) + '\n' + navigator.userAgent)
+        button.textContent = 'Copied'
+      } catch {
+        button.textContent = 'Select report below'
+        getSelection().selectAllChildren(panel)
+      }
+    }
+    for (const e of ['pointerdown', 'click', 'mousedown'])
+      host.addEventListener(e, (e) => e.stopPropagation())
+    document.body.append(host)
+    window.booPerf = { reset, report }
+  }
+  if (room !== n) {
+    room = n
+    reset()
+  }
+  poll()
+  renderer.info.reset()
+  const now = performance.now()
+  frame = {
+    epoch,
+    cpu: {},
+    gpu: {},
+    open: 0,
+    time: last ? now - last : 0,
+    steps: (sea?.frames.length ?? 0) * 2,
+    grid: tier.grid,
+  }
+  last = now
+  frame.cpu.Physics = simulation
+  simulation = 0
+  mark('Pose')
+}
+export function mark(name) {
+  if (!frame || label === name) return
+  const now = performance.now()
+  if (query) {
+    gl.endQuery(ext.TIME_ELAPSED_EXT)
+    pending.push([query, frame, label])
+    frame.open++
+    query = null
+  }
+  if (label) frame.cpu[label] = (frame.cpu[label] || 0) + now - start
+  label = name
+  if (name && ext && pending.length < 1024) {
+    query = pool.pop() || gl.createQuery()
+    gl.beginQuery(ext.TIME_ELAPSED_EXT, query)
+  } else if (name && ext) frame.invalid = true
+  start = now
+}
+export function finish(field) {
+  if (!frame) return
+  mark(null)
+  const { calls, triangles } = renderer.info.render
+  Object.assign(frame, { calls, triangles, res: field?.image?.width + '×' + field?.image?.height })
+  frames.push(frame)
+  if (frames.length > 120) frames.shift()
+  frame = null
+  if (start >= next) {
+    panel.textContent = format(report())
+    next = start + 600
+  }
+}
+export function currentFrame() {
+  return frame
+}
+function report() {
+  poll()
+  const ok = frames.filter((f) => !f.open && !f.invalid)
+  const latest = ok.at(-1)
+  const data = {
+    ...deviceInfo,
+    room,
+    frames: ok.length,
+    res: latest?.res,
+    dpr: devicePixelRatio,
+    width: gl.drawingBufferWidth,
+    height: gl.drawingBufferHeight,
+    css: [innerWidth, innerHeight],
+    MiB: Math.round([...allocations.values()].reduce((a, b) => a + b, 0) / 1048576),
+    cpu: {},
+    gpu: {},
+  }
+  for (const f of ok) {
+    for (const k of ['calls', 'triangles', 'steps', 'time', 'mpm'])
+      data[k] = (data[k] || 0) + (f[k] || 0) / ok.length
+    for (const kind of ['cpu', 'gpu'])
+      for (const [k, v] of Object.entries(f[kind]))
+        data[kind][k] = (data[kind][k] || 0) + v / ok.length
+  }
+  return data
+}
+function format(r) {
+  const row = (k, c, g) =>
+    k.padEnd(21) + [c, g].map((v) => (v == null ? '—' : v.toFixed(3)).padStart(8)).join('')
+  return [
+    'Room ' + r.room + ' · ' + r.frames + ' frames · ' + (r.time || 0).toFixed(1) + ' ms',
+    r.css.join('×') + ' CSS · DPR ' + r.dpr + ' · ' + r.width + '×' + r.height,
+    Math.round(r.calls || 0) + ' calls · ' + Math.round(r.triangles || 0) + ' tris',
+    '~' + r.MiB + ' MiB GL textures + attachments',
+    'Grid ' +
+      r.res +
+      ' · ' +
+      (r.steps || 0).toFixed(1) +
+      ' steps · ' +
+      (r.mpm || 0).toFixed(1) +
+      ' MPM',
+    'Pass                      CPU     GPU',
+    ...[...new Set([...Object.keys(r.cpu), ...Object.keys(r.gpu)])].map((k) =>
+      row(k, r.cpu[k], r.gpu[k]),
+    ),
+    'ms/frame · GL timer ' + r.timer + ' · MPM timer ' + !!r.timestamps,
+    r.gpuName,
+  ].join('\n')
+}

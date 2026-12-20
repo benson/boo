@@ -1,3 +1,4 @@
+import { mark } from './perf.js'
 import { clearance, planSize, deckContact } from './displacement.js'
 import { field, sampleField } from './surface.js'
 import { renderSediment } from './sediment.js'
@@ -601,6 +602,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   const time = p.time + p.death
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)
+  mark('Ocean')
   if (daylight.value) {
     // Reuse the observation texture here, with a virtual eye below sea level.
     // Transparent sky keeps the broken reflection local to the surfacing body.
@@ -622,6 +624,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     drawAnimal(renderer, reflectionEye)
     horizon.visible = true
   }
+  mark('Shadow')
   if (!daylight.value) {
     const res = quality.grid * 2
     shadow.setSize(res, res)
@@ -637,19 +640,23 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   }
   renderer.setClearColor(daylight.value ? overcast : sea, 1)
   hit.setSize(Math.ceil(size.x * quality.ocean), Math.ceil(size.y * quality.ocean))
+  mark('Mirror')
   if (mirrors) {
     renderer.setClearColor(clear, alpha)
     mirrors()
     renderer.getClearColor(clear)
     renderer.setClearColor(sea, 1)
   }
+  mark('Ocean')
   renderer.setRenderTarget(hit)
   if (tunnel) reveal.value = 1
   glazing.value = tunnel ? -1.573 : 0
   drawAnimal(renderer, eye)
   glazing.value = 0
+  mark('Sediment')
   if (!tunnel && !daylight.value) renderSediment(renderer, camera, hit, time, room)
   if (room === 8) {
+    mark('Window')
     side.setSize(size.x, size.y)
     renderer.setRenderTarget(side)
     glazing.value = 1

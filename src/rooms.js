@@ -1,3 +1,4 @@
+import { mark } from './perf.js'
 import { mountGlass } from './glazing.js'
 import { swing, supports } from './sway.js'
 import { mobileDeck, wetDeck, resolveDeck } from './prints.js'
@@ -339,7 +340,9 @@ function bindTrays(hall, trays) {
 const transform = new T.Object3D()
 export function pose(room, p) {
   swing(room, p)
+  mark('Wet footprints')
   resolveDeck(room.deck, p.time)
+  mark('Pose')
   const { hall } = room
   if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
   for (const m of hall.userData.ropes) m.count = 0

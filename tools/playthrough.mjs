@@ -1,3 +1,4 @@
+import { bench } from './perf.mjs'
 import { landmarks } from './landmarks.mjs'
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
@@ -115,11 +116,13 @@ const browser = await chromium.launch({
 })
 try {
   const laptop = process.env.LAPTOP === '1'
-  const viewport = ['sites', 'hands'].includes(process.env.STUDY_MODE)
-    ? { width: 1600, height: 900 }
-    : laptop
-      ? { width: 1280, height: 720 }
-      : { width: 1920, height: 1080 }
+  const viewport = process.env.UHD
+    ? { width: 3840, height: 2160 }
+    : ['sites', 'hands'].includes(process.env.STUDY_MODE)
+      ? { width: 1600, height: 900 }
+      : laptop
+        ? { width: 1280, height: 720 }
+        : { width: 1920, height: 1080 }
   const page = await browser.newPage({ viewport })
   if (laptop) {
     const cdp = await page.context().newCDPSession(page)
@@ -140,7 +143,7 @@ try {
     if (m.type() === 'warning' && m.text().includes('INVALID')) errors.push(m.text())
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
-  await page.goto(server.resolvedUrls.local[0] + '?room=1')
+  await page.goto(server.resolvedUrls.local[0] + (process.env.BENCH ? '?room=1&perf' : '?room=1'))
   await page
     .waitForFunction(() => !document.querySelector('#play').disabled)
     .catch((e) => {
@@ -157,6 +160,7 @@ try {
     ]),
   )
   const reviews = {
+    BENCH: bench,
     LANDMARKS: landmarks,
     GRAB: grab,
     WATCH: watch,
@@ -271,9 +275,15 @@ try {
           String(n).padStart(2, '0') +
           '-' +
           name +
-          (review || name.startsWith('clip-') ? '.webp' : '.png'),
+          ((review && review !== bench) || name.startsWith('clip-') ? '.webp' : '.png'),
         Buffer.from(data.split(',')[1], 'base64'),
       )
+    if (review === bench && n === 1) {
+      await page.evaluate(() => window.check.start(1))
+      const { result } = await page.evaluate(bench, { n, mode: 'impact' })
+      writeFileSync(out + '/impact.json', JSON.stringify({ result }))
+    }
+    if (review === bench) writeFileSync(out + '/' + n + '.json', JSON.stringify(report))
     console.log(preset ?? n, JSON.stringify(report))
     if (
       review === zones &&

@@ -1,3 +1,4 @@
+import { mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
@@ -55,7 +56,11 @@ planar.minFilter = T.LinearMipmapLinearFilter
 water.rotation.x = -Math.PI / 2
 const mirror = water.onBeforeRender
 water.onBeforeRender = function (...args) {
-  if (reflect.value) mirror.apply(this, args)
+  if (reflect.value) {
+    mark('Planar')
+    mirror.apply(this, args)
+    mark('Room + surface')
+  }
 }
 const mat = water.material
 Object.assign(mat.uniforms, {
@@ -321,6 +326,7 @@ export function draw(p, room, hall) {
   time.value = p.time + p.death
   const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
+  mark('Water setup')
   surface(renderer, sea, quality, p)
   if (water.geometry.userData.grid !== quality.grid) {
     water.geometry.dispose()
@@ -340,6 +346,7 @@ export function draw(p, room, hall) {
   const dry = room === 13,
     deepEnd = room >= 9 && !dry
   const plant = room >= 5 && room <= 8
+  mark('Light atlas')
   illuminate(renderer, scene, camera, quality, time.value)
   scene.fog.color
     .copy(plant ? plantAir : air)
@@ -371,6 +378,7 @@ export function draw(p, room, hall) {
   uniforms.reflectedRoom.value = scene.environment
   water.material.uniforms.enclosure.value = scene.environment
   quad.material.uniforms.airBox.value = scene.environment
+  mark('Condensation')
   humidify(hall, camera, p, room)
   const panels = room === 7 || room === 8 || hall?.glass
   const live = reflect.value && immersion > 0
@@ -385,6 +393,7 @@ export function draw(p, room, hall) {
       ? () => {
           uniforms.wetEnabled.value = false
           const drawReflection = (eye, target) => {
+            mark('Mirror')
             mirrorOcean(renderer, eye, time.value, room)
             const lens = water.material.uniforms.lens
             lens.value = eye.projectionMatrix
@@ -408,6 +417,7 @@ export function draw(p, room, hall) {
   )
   if (immersion < 0.22 && !dry) {
     const level = sea.sample(p.x, p.s)
+    mark('Underwater')
     reflectBelow(renderer, camera, level, size.value)
     const px = quality.grid * 3
     above.setSize(px, px)
@@ -417,6 +427,7 @@ export function draw(p, room, hall) {
     renderer.setRenderTarget(above)
     renderer.render(scene, zenith)
   }
+  mark('Puddles')
   puddles(
     renderer,
     scene,
@@ -424,11 +435,13 @@ export function draw(p, room, hall) {
     size.value,
     !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
   )
+  mark('Refraction')
   if (!dry && !deep) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = immersion > 0
   }
+  mark('Peeker depth')
   if (hall?.figures && !p.title)
     showPeeker(
       hall,
@@ -446,16 +459,21 @@ export function draw(p, room, hall) {
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
   if (dry) scene.background = submerged.value
+  mark('Room + surface')
   renderer.setRenderTarget(hdr)
   camera.layers.enable(2)
   camera.layers.enable(1) // Peripheral figures, main view only
   renderer.render(scene, camera)
+  mark('Breach')
   if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
+  mark('Particle fluid')
   if (!dry && !deep && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
+  mark('Spray')
   if (!dry && !deep) spray(renderer, camera, hdr, sea)
   camera.layers.disable(2)
   camera.layers.disable(1)
   scene.background = skyColor
+  mark('Gaze')
   const rate =
     !dry &&
     !p.title &&
@@ -466,8 +484,11 @@ export function draw(p, room, hall) {
     camera.matrixWorld.elements[9] > 0.18
       ? exposure(watching)
       : 0
+  mark('Bubbles')
   entrain(renderer, camera, p, immersion, size.value)
+  mark('Post')
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
+  finish(field.heights.value)
   return rate
 }

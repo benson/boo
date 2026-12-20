@@ -1,3 +1,4 @@
+import { enabled, currentFrame, deviceInfo } from './perf.js'
 import { hulls } from './boundaries.js'
 import { speed } from './waves.js'
 import { grip } from './swimming.js'
@@ -10,7 +11,11 @@ async function init() {
   const { default: source } = await import('./particles.wgsl?raw')
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter || adapter.info?.isFallbackAdapter) return false
-  const device = await adapter.requestDevice()
+  const timestamps = enabled && adapter.features.has('timestamp-query')
+  deviceInfo.timestamps = timestamps
+  const device = await adapter.requestDevice({
+    requiredFeatures: timestamps ? ['timestamp-query'] : [],
+  })
   const module = device.createShaderModule({ code: source })
   const info = await module.getCompilationInfo()
   const errors = info.messages.filter((m) => m.type === 'error')
@@ -291,7 +296,13 @@ function allocate(config, sea) {
     make(ledger, STORAGE | COPY_SRC | COPY_DST),
     make(draw, STORAGE | COPY_SRC),
   ]
-  const staging = make(ledger + draw, MAP_READ | COPY_DST)
+  const timer = device.features.has('timestamp-query')
+    ? {
+        queries: device.createQuerySet({ type: 'timestamp', count: 64 }),
+        resolve: make(512, GPUBufferUsage.QUERY_RESOLVE | COPY_SRC),
+      }
+    : null
+  const staging = make(ledger + draw + (timer ? 512 : 0), MAP_READ | COPY_DST)
   const group = device.createBindGroup({
     layout: bind,
     entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
@@ -304,6 +315,7 @@ function allocate(config, sea) {
     group,
     buffers,
     staging,
+    timer,
     packet,
     tex,
     origins: [],
@@ -327,6 +339,8 @@ function allocate(config, sea) {
       tex.dispose()
       for (const b of buffers) b.destroy()
       staging.destroy()
+      timer?.queries.destroy()
+      timer?.resolve.destroy()
     },
   }
 }
@@ -351,8 +365,24 @@ async function compute(m, grid, steps) {
   device.queue.writeBuffer(buffers[3], 0, m.data, 0, area * n * 16)
   const cmd = device.createCommandEncoder()
   cmd.clearBuffer(buffers[4], 0, bytes)
+  const f = currentFrame(),
+    labels = [],
+    timer = m.timer
+  if (f) f.mpm = steps * 3
   function run(index) {
-    const pass = cmd.beginComputePass()
+    const index0 = labels.length * 2
+    if (timer) labels.push(['MPM seed', 'MPM scatter', 'MPM grid', 'MPM gather', 'MPM pack'][index])
+    const pass = cmd.beginComputePass(
+      timer
+        ? {
+            timestampWrites: {
+              querySet: timer.queries,
+              beginningOfPassWriteIndex: index0,
+              endOfPassWriteIndex: index0 + 1,
+            },
+          }
+        : undefined,
+    )
     pass.setPipeline(pipelines[index])
     pass.setBindGroup(0, group)
     pass.dispatchWorkgroups((n * (index === 2 ? side * area : slots)) / 128)
@@ -368,10 +398,18 @@ async function compute(m, grid, steps) {
   run(4)
   cmd.copyBufferToBuffer(buffers[4], 0, staging, 0, bytes)
   cmd.copyBufferToBuffer(buffers[5], 0, staging, bytes, draw)
+  if (timer) {
+    cmd.resolveQuerySet(timer.queries, 0, labels.length * 2, timer.resolve, 0)
+    cmd.copyBufferToBuffer(timer.resolve, 0, staging, bytes + draw, labels.length * 16)
+  }
   device.queue.submit([cmd.finish()])
-  await staging.mapAsync(GPUMapMode.READ, 0, bytes + draw)
-  const ready = staging.getMappedRange(0, bytes + draw)
+  await staging.mapAsync(GPUMapMode.READ, 0, bytes + draw + labels.length * 16)
+  const ready = staging.getMappedRange(0, bytes + draw + labels.length * 16)
   try {
+    if (timer && f) {
+      const q = new BigUint64Array(ready, bytes + draw)
+      labels.forEach((k, i) => (f.gpu[k] = (f.gpu[k] || 0) + Number(q[i * 2 + 1] - q[i * 2]) / 1e6))
+    }
     const result = deposit(
       m.packet,
       new Int32Array(ready, 0, bytes / 4),
