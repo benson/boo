@@ -1,12 +1,13 @@
 import { retireDepth } from './tiles.js'
 import { mark } from './perf.js'
 import { clearance, planSize, deckContact } from './displacement.js'
-import { field, sampleField } from './surface.js'
+import { offshore } from './offshore.js'
+import { horizonMesh } from './horizon.js'
+import { field } from './surface.js'
 import { renderSediment } from './sediment.js'
 import { lighting } from './lighting.js'
 import { asset, model } from './assets.js'
 import * as T from 'three'
-import { transport } from './optics.js'
 import { hideShader } from './hide.js'
 
 // Metres. The halls sit alongside one another in a single ocean coordinate
@@ -181,83 +182,13 @@ const daylight = { value: false }
 const reflectionEye = new T.PerspectiveCamera()
 const reflectedView = { value: new T.Matrix4() }
 const overcast = new T.Color(1.48, 1.58, 1.5)
-const seaTime = { value: 0 }
-// Linear deep-water gravity waves for the open reach outside the final
-// door. Resolve long components on the mesh and the wind tail in slopes.
-// Omega^2 = g k, lengths and amplitudes in metres.
-const swell = `
- uniform float seaTime;
- vec3 spectrum(vec2 x,int bands,float footprint){
-   vec3 sum=vec3(0.);
-   float k=.58;
-   for(int i=0;i<12;i++){
-     if(i>=bands)break;
-     float j=float(i);
-     float a=-1.15+.67*sin(j*7.93+1.);
-     vec2 wave=k*vec2(cos(a),sin(a));
-     float phase=dot(wave,x)-sqrt(9.81*k)*seaTime+j*j*4.17;
-     float amplitude=.026*pow(.58/k,1.14)*(1.-smoothstep(1.3,3.14,footprint*k));
-     sum+=amplitude*vec3(sin(phase),-wave*cos(phase));
-     k*=1.64;
-   }
-   return sum;
- }
-`
-const horizon = new T.Mesh(
-  new T.PlaneGeometry(2, 2, 240, 320),
-  new T.ShaderMaterial({
-    uniforms: { ...field, reflectedView, reflection: aperture, seaTime },
-    vertexShader: `
- ${swell}
- varying vec3 world;
- void main(){
-   vec2 q=position.xy;
-   vec2 metres=q*(vec2(45.,80.)+1520.*pow(abs(q),vec2(6.)));
-   world=(modelMatrix*vec4(metres,0.,1.)).xyz;
-   world.y+=spectrum(world.xz,3,0.).x;
-   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
- }`,
-    fragmentShader: `
- ${sampleField}
- ${transport}
- ${swell}
- varying vec3 world;
- uniform sampler2D reflection;
- uniform mat4 reflectedView;
- void main(){
-
-   vec2 p=world.xz;
-   vec2 uv=clamp(vec2(.5+p.x/extent.y,-p.y/extent.z),.001,.999);
-   float footprint=max(length(dFdx(p)),length(dFdy(p)));
-   vec2 n=spectrum(p,12,footprint).yz+slope(uv);
-   // The ending is open to the sky. Integrate the diffuse term
-   // analytically to infinity under a uniform overcast sky.
-   vec3 eye=normalize(cameraPosition-world);
-   vec3 normal=normalize(vec3(n.x,1.,n.y));
-   vec3 ray=refract(-eye,normal,1./seaIOR);
-   vec3 sea=vec3(35.,64.,78.)*phaseHG(.5*ray.y)*scattering/
-      (absorption+scattering+diffuseKd*max(0.,-ray.y));
-   vec3 bounced=reflect(-eye,normal);
-   // Reproject the disturbed reflected ray through the planar camera.
-   vec4 proj=reflectedView*vec4(bounced,0.);
-   vec2 st=proj.xy/proj.w*.5+.5;
-   vec4 mirage=textureLod(reflection,st,clamp(log2(1.+footprint*3.),0.,5.));
-   float c=clamp(dot(eye,normal),0.,1.);
-   float t=sqrt(1.-(1.-c*c)/(seaIOR*seaIOR));
-   vec2 r=(vec2(c,seaIOR*c)-vec2(seaIOR*t,t))/(vec2(c,seaIOR*c)+vec2(seaIOR*t,t));
-   vec3 sky=vec3(1.48,1.58,1.5);
-   float edge=min(min(st.x,st.y),min(1.-st.x,1.-st.y));
-   vec3 reflected=sky+smoothstep(0.,.04,edge)*(mirage.rgb-mirage.a*sky);
-   gl_FragColor=vec4(mix(sea,reflected,.5*dot(r,r)),1.);
- }`,
-  }),
-)
-// The vertex shader spreads the unit grid over kilometres. Its CPU
-// bounding sphere would disappear behind the player at the doorway.
-horizon.frustumCulled = false
-horizon.rotation.x = -Math.PI / 2
-horizon.position.y = 0.5
-ocean.add(horizon)
+let reach, horizon
+function prepareReach() {
+  if (reach) return
+  reach = offshore()
+  horizon = horizonMesh(reach.fields, reflectedView, aperture)
+  ocean.add(horizon)
+}
 const sideEye = new T.PerspectiveCamera()
 const sleeve = new T.Quaternion().setFromEuler(new T.Euler(Math.atan(0.45), 0, 0))
 const across = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -Math.PI / 2)
@@ -561,7 +492,8 @@ export function prepareOcean(camera, p, room, clock, quality) {
   const motion = expression(eyeTime, p.stare, p.blinkAt == null ? 0 : time - p.blinkAt)
   blink.value = motion.lid
   reveal.value = Math.max(pass * 0.42, motion.dilation)
-  daylight.value = horizon.visible = room === 13
+  daylight.value = room === 13
+  if (horizon) horizon.visible = daylight.value
   body.updateMatrixWorld()
   if (p.grab) {
     const at = (p.grab.eye ??= {})
@@ -630,7 +562,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   if (daylight.value) {
     // Reuse the observation texture here, with a virtual eye below sea level.
     // Transparent sky keeps the broken reflection local to the surfacing body.
-    seaTime.value = time
+    reach.update(renderer, time)
     side.setSize(size.x, size.y)
     reflectionEye.copy(eye)
     reflectionEye.position.y = 1 - eye.position.y
@@ -701,11 +633,12 @@ export function drawBreach(renderer, camera) {
   renderer.autoClear = auto
 }
 
-export function oceanPasses() {
-  const list = [horizon]
+export function oceanPasses(n) {
+  if (n === 13) prepareReach()
+  const list = n === 13 ? [horizon] : []
   for (const level of levels) {
     for (const m of [level.skin, level.breach]) list.push(new T.Mesh(level.mesh.geometry, m))
   }
   const depth = (key) => levels.map((l) => new T.Mesh(l.mesh.geometry, l[key]))
-  return { list, top: depth('top'), shadow: depth('shadow') }
+  return { list, warm: n === 13 ? reach.warm : [], top: depth('top'), shadow: depth('shadow') }
 }

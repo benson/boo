@@ -321,10 +321,10 @@ let placeholder
 export async function prepareView(room) {
   const n = room.n
   camera.updateMatrixWorld()
-  const animal = oceanPasses()
+  const animal = oceanPasses(n)
   const fluid = particlePasses(camera, water.material)
   const hall = [...collect(scene), ...limbPasses, ...panelPasses(quality.samples)]
-  const maps = textures([...hall, ...animal.list])
+  const maps = textures([...hall, ...animal.list, ...animal.warm.flatMap(([, items]) => items)])
   progress(0.2, 'Preparing textures')
   const images = upload(renderer, maps, (f) => progress(0.2 + 0.18 * f, 'Uploading textures'))
   await images
@@ -336,6 +336,7 @@ export async function prepareView(room) {
   }
   const { quad: wave, continuation, resolve, gather, detailPass } = waterPasses
   const common = [
+    ...animal.warm,
     ['16/3', [wave, continuation]],
     ['16/2', [resolve]],
     ['16', [aperture, gather, detailPass, ...filmPasses(), dust, bubbles, shafts]],

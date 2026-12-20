@@ -1,3 +1,4 @@
+import { ending } from './ending.mjs'
 import { heap } from './heap.mjs'
 import { coldChrome, sample, peek, matrix } from './cold.mjs'
 import { bench } from './perf.mjs'
@@ -31,6 +32,8 @@ const server = await createServer({
     {
       name: 'route-probe',
       transform(code, id) {
+        if (process.env.ENDING && id.endsWith('/src/ocean.js'))
+          return code + '\nwindow.offshoreProbe = () => typeof reach === "undefined" ? null : {fields:reach.fields,hit,eye,T};'
         if (process.env.AUDIT && id.endsWith('/src/view.js'))
           return (
             code +
@@ -163,7 +166,7 @@ try {
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
   const params = new URLSearchParams({ room: '1' })
-  if (process.env.BENCH || cold === 'sample') params.set('perf', '1')
+  if (process.env.BENCH || process.env.ENDING || cold === 'sample') params.set('perf', '1')
   if (cold && cold !== 'sample') params.set('verify', 1)
   if (process.env.PRESET) params.set('quality', process.env.PRESET)
   await page.goto(server.resolvedUrls.local[0] + '?' + params)
@@ -223,6 +226,7 @@ try {
 
 async function routes(page, errors) {
   const reviews = {
+    ENDING: ending,
     BENCH: bench,
     LANDMARKS: landmarks,
     GRAB: grab,
