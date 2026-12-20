@@ -706,13 +706,13 @@ def grille(t):
         box(0, (j - 3.5) * 0.237, z - 0.044, 1.45, 0.053, 0.07, "chrome")
 
 
-def motor(x, y, z):
-    rod((x - 0.36, y, z), (x + 0.36, y, z), 0.235, "teal", 32)
+def motor(x, y, z, segments=None):
+    rod((x - 0.36, y, z), (x + 0.36, y, z), 0.235, "teal", segments or 32)
     for i in range(9):
         a = x - 0.224 + i * 0.056
-        rod((a, y, z), (a + 0.02, y, z), 0.251, "pool", 28)
+        rod((a, y, z), (a + 0.02, y, z), 0.251, "pool", segments or 28)
     for d in D:
-        rod((x + 0.31 * d, y, z), (x + 0.38 * d, y, z), 0.25, "steel", 32)
+        rod((x + 0.31 * d, y, z), (x + 0.38 * d, y, z), 0.25, "steel", segments or 32)
     box(x, y, z - 0.245, 0.7, 0.43, 0.117, "navy")
     box(x, y, z + 0.228, 0.27, 0.23, 0.135, "teal")
 

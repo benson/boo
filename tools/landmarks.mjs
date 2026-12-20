@@ -12,6 +12,7 @@ export function landmarks({ n, mode }) {
     6: [
       [0, 9, 0.43, -0.51, 0.13],
       [0, 19, 0.43, -1.5, 0.085],
+      [0, 9, 0.43, -1.54, 0.43],
     ],
     7: [[1.1, 13.78, 1.37, -0.55, -0.06]],
     8: [[-0.17, 30.54, 6.3, -0.23, -0.19]],
@@ -41,7 +42,7 @@ export function landmarks({ n, mode }) {
         shots['dew-' + String(i / 2).padStart(4, '0')] = canvas.toDataURL('image/webp', 0.94)
       }
     }
-    shots[j ? 'detail' : 'route'] = renderer.domElement.toDataURL('image/webp', 0.95)
+    shots[['route', 'detail', 'pipe'][j]] = renderer.domElement.toDataURL('image/webp', 0.95)
   }
   return { shots }
 }

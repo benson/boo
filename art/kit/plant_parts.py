@@ -169,11 +169,11 @@ def swimmer(t):
 
 
 @piece(56, "Circulation pump", "The slow flywheel sets the pace of the floating circuit.")
-def pump(t, moving=False):
+def pump(t, moving=False, segments=None):
     box(0, 0, 0.2, 2.8, 1.75, 0.4, "slab", 0.05)
     for d in D:
         box(d * 0.78, 0, 0.68, 0.33, 1.22, 0.6, "steel")
-    place(lambda: motor(0, 0, 0), (0, 0, 1.57), "Z", pi / 2, (2.8, 2.8, 2.8))
+    place(lambda: motor(0, 0, 0, segments), (0, 0, 1.57), "Z", pi / 2, (2.8, 2.8, 2.8))
     if not moving:
         wheel()
 

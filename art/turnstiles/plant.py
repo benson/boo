@@ -23,6 +23,7 @@ from lido_kit import (
     scene,
     solid,
     suspend,
+    strip,
     tube,
     wall,
 )
@@ -194,42 +195,57 @@ def filter_route():
             collider(x, y + 4, 0.53, 1.72, 1.98, "grille")
 
 
+def riser(x, y, finish):
+    # Two tangent quarter bends, with the cross-section normal to the
+    # centreline even next to a long straight. Return to the ceiling.
+    segments = 64
+
+    def ring(s, z, angle, r):
+        return [
+            (x + r * cos(a), y + s + r * sin(a) * cos(angle), z - r * sin(a) * sin(angle))
+            for a in (2 * pi * i / segments for i in range(segments))
+        ]
+
+    rings = [ring(1, 0.41, 0, 0.29)]
+    for i in range(13):
+        a = i * pi / 24
+        rings.append(ring(1.62 - 0.62 * cos(a), 4.6 + 0.62 * sin(a), a, 0.29))
+    for i in range(13):
+        a = (12 - i) * pi / 24
+        rings.append(ring(2.38 + 0.52 * cos(a), 5.74 - 0.52 * sin(a), a, 0.29))
+    rings.append(ring(2.9, 9.41, 0, 0.29))
+    strip(rings, finish, batch="Turned")
+    for s, z in [(1, 0.42), (1, 4), (2.9, 6.5), (2.9, 7.5), (2.9, 9.25)]:
+        strip(
+            [ring(s, z + dz, 0, r) for dz, r in [(0, 0.35), (0.012, 0.366), (0.138, 0.366), (0.15, 0.35)]],
+            "Steel",
+            batch="Turned",
+        )
+
+
 def pumps():
     gallery(9.4, 6, "2-2   /   CIRCULATION", "Iris")
     kit(62, 0, 1.46, -0.645, batch="Pad")
     kit(plant_parts.wheel, 0, 1.16, -1.57, batch="Wheel")
     for i, y in enumerate((9, 19, 29)):
         d = (-1) ** i
-        kit(lambda: plant_parts.pump(0, True), 5.38 * d, y, 0.42, scale=(1.74,) * 3)
+        kit(lambda: plant_parts.pump(0, True, 64), 5.38 * d, y, 0.42, scale=(1.74,) * 3, batch="Turned")
         marker("flywheel", 5.38 * d, y - 1.16 * 1.74, 0.42 + 1.57 * 1.74)
         wall(d * 5.86, y, 0.32, 5.98, 4.65, 0.21, "Terrazzo")
         for k in D:
             rigging.span(box, 5.86 * d, y + 1.71 * k, 0.15, 5.98)
             rod((2.99 * d, y + k * 1.71, 0.14), (2.99 * d, y + k * 1.71, 9.4), 0.048, "Steel")
         for j in range(3):
-            x = d * (4.03 + j * 1.26)
-            pipe(
-                [
-                    (x, y + 1, 0.52),
-                    (x, y + 1, 4.6),
-                    (x, y + 1.3, 5.1),
-                    (x, y + 1.7, 5.22),
-                    (x, y + 2.5, 5.22),
-                    (x, y + 2.9, 5.6),
-                    (x, y + 2.9, 9.4),
-                ],
-                0.29,
-                ["Petrol", "Milk", "Iris"][j],
-                24,
-            )
-            for z in (4, 6.5, 7.5):
-                a = y + (1 if z == 4 else 2.9)
-                rod((x, a, z), (x, a, z + 0.15), 0.366, "Steel", 24)
+            riser(d * (4.03 + j * 1.26), y, ["Petrol", "Milk", "Iris"][j])
         if i != 1:  # The duty office replaces this access platform.
             kit(15, -5.2 * d, y, 0.36, pi / 2, scale=(1.52,) * 3)
             wall(-5.2 * d, y, 0.28, 1.19, 6.8, 0.17, "Steel")
             suspend(-5.2 * d, y, 1.19, 6.8, 0.195, 9.4)
             kit(46, -5.2 * d, y - 2, 0.38)
+        for offset in (-1.1, 1.1):
+            x = 5.38 * d + offset
+            box(x, y - 2.28, 0.54, 0.081, 0.1, 0.61, "Steel")
+            box(x, y-2.34, .79, .081, .14, .12, "Steel")
         sign(5.38 * d, y - 2.39, 0.92, "PUMP   /   0" + str(i + 1), w=2.8)
         box(d * 4, y - 3.1, 5.47, 3.14, 1.12, .14, "Steel")
         box(d * 4, y - 3.1, 5.38, 3, 1, .044, "Exit")
