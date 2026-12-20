@@ -155,6 +155,13 @@ const submerged = new T.ShaderMaterial({
 })
 const camera = new T.Camera()
 let previous
+export function prepareFilm(renderer, width, height) {
+  for (const target of [...tops, ...sheets]) {
+    target.setSize(width, height)
+    renderer.initRenderTarget(target)
+  }
+  previous = null
+}
 export function sweep(renderer, sea, state, spacing) {
   if (!sea.captureTop || sea.isolated) {
     previous = null

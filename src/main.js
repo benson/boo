@@ -48,6 +48,7 @@ const preference = Object.hasOwn(tiers, requested) ? requested : localStorage.ge
 if (Object.hasOwn(tiers, preference)) quality.value = preference
 function size() {
   const tier = tiers[quality.value] ?? tiers[budget.tier]
+  startup.trace?.events.push('resize ' + tier.scale)
   quality.options[0].textContent = 'Auto · ' + budget.tier
   $('#mirror').disabled = !tier.reflection
   resize($('#half').checked, $('#mirror').checked, tier)
@@ -173,7 +174,7 @@ async function change(n, restart = false, transition = false) {
   if (n === 13) room.audio = { ...room, blocks: [] }
   progress(0.18, 'Preparing room')
   pose(room, p)
-  await prepareView(room)
+  await prepareView(room, basin)
   resetAudio(n)
   listener?.listen(p)
   if (started) render()
@@ -437,13 +438,13 @@ function advance(dt) {
     }
   } else {
     acc += dt
-    while (acc >= step && !p.death) {
+    while (acc + 1e-10 >= step && !p.death) {
       previous.x = p.x
       previous.y = p.y
       previous.s = p.s
       interpolate = true
       simulate(keys)
-      acc -= step
+      acc = Math.max(0, acc - step)
     }
     if (atExit(p, room.n, room.length)) {
       if (room.n < levels.length) return travel(room.n + 1)

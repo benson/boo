@@ -1,0 +1,50 @@
+// Cold Room 1, real frame loop, no input or pointer capture.
+import { createServer } from 'vite'
+import { createRequire } from 'node:module'
+import { coldChrome } from './cold.mjs'
+const { chromium } = createRequire(import.meta.url)('playwright')
+const server = await createServer({
+  server: { host: '127.0.0.1', open: false, watch: null, hmr: false },
+  plugins: [
+    {
+      name: 'cadence-probe',
+      transform(code, id) {
+        if (id.endsWith('/src/main.js'))
+          return (
+            code + '\nwindow.ride=async()=>{pending={target:1};await capture(true);p.pitch=-.38;}'
+          )
+      },
+    },
+  ],
+})
+await server.listen()
+const browser = await coldChrome(chromium, {
+  headless: true,
+  channel: 'chrome',
+  args: ['--enable-gpu'],
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 1556, height: 1083 } })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto(server.resolvedUrls.local[0] + '?room=1&perf&quality=balanced&asyncFeedback')
+  await page.waitForFunction(() => window.cold.reveal, null, { timeout: 180000 })
+  await page.evaluate(() => window.ride())
+  await page.waitForTimeout(12500)
+  const data = await page.evaluate(() => ({ log: window.cold, report: window.booPerf.text() }))
+  const gaps = data.log.gaps.sort((a, b) => a - b)
+  console.log(data.report)
+  console.log({
+    frames: gaps.length,
+    median: gaps[Math.floor(gaps.length * 0.5)],
+    p95: gaps[Math.floor(gaps.length * 0.95)],
+    max: gaps.at(-1),
+    over40: gaps.filter((g) => g > 40).length,
+  })
+  if (errors.length) throw Error(errors.join('\n'))
+} finally {
+  await browser.close()
+  await server.close()
+}

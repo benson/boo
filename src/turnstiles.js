@@ -1,5 +1,6 @@
 import { receiverMask } from './clusters.js'
 import { reflectedSample } from './reconstruct.js'
+import { hallBlock } from './hall-block.js'
 import { motion, hingeShader, swayNormals, swayPosition } from './sway.js'
 import { footprintShader, tracks } from './prints.js'
 import { dew, moisture } from './glazing.js'
@@ -190,11 +191,15 @@ function glaze(material, lightMap, corners, room) {
   if (corners) m.defines = { ...m.defines, CORNER_BAKE: 1 }
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms)
+    // Block members can still be enumerated by getActiveUniform. Avoid
+    // Three flattening their arrays for null per-material locations.
+    for (const key of ['shift', 'lean', 'claw', 'eyeshine', 'arms', 'suspension', 'cells'])
+      delete shader.uniforms[key]
     shader.vertexShader =
       `varying vec3 bathPoint,originalPoint;
       ${hingeShader}
       attribute vec4 rig;
-      uniform vec3 shift[17], lean[17];
+      ${hallBlock}
       #ifdef CORNER_BAKE
         attribute vec4 _irradiance;
         varying vec3 bounce;
@@ -228,7 +233,7 @@ function glaze(material, lightMap, corners, room) {
     shader.fragmentShader =
       `varying vec3 bathPoint,originalPoint;
       uniform bool grasping;
-      uniform vec4 claw[16],eyeshine[8];
+      ${hallBlock}
       #ifdef CORNER_BAKE
         varying vec3 bounce;
       #endif

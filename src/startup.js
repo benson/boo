@@ -12,6 +12,7 @@ export class Startup {
     gl.linkProgram = (program) => {
       link.call(gl, program)
       this.links++
+      this.trace?.events.push('link P' + this.links)
       if (!this.loading)
         this.late.push({
           room: this.room,
@@ -30,11 +31,13 @@ export class Startup {
     this.lastReveal = now
     this.firstReveal ??= now
     this.previous = now
+    this.trace?.reset()
   }
   tick(now) {
     if (this.loading) return
     const gap = now - this.previous
     this.previous = now
+    this.trace?.tick(gap, this.room, now - this.firstReveal)
     if (now - this.firstReveal > 60000 || !(gap > 0)) return
     if (this.hitches.length < 5 || gap > this.hitches.at(-1).gap) {
       this.hitches.push({ room: this.room, at: Math.round(now - this.firstReveal), gap })
@@ -52,6 +55,7 @@ export class Startup {
       links: this.links,
       late: this.late,
       hitches: this.hitches,
+      stalls: this.trace?.frames ?? [],
     }
   }
 }

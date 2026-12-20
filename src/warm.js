@@ -1,3 +1,4 @@
+import { idleFrame, chunk } from './idle.js'
 import * as T from 'three'
 import { complete, drained, nextFrame, progress } from './startup.js'
 
@@ -7,7 +8,7 @@ const scratch = new Map()
 function target(kind) {
   if (kind === 'display') return null
   if (!scratch.has(kind)) {
-    const [precision, count, samples] = kind.split('/')
+    const [precision, count, samples, depth] = kind.split('/')
     const type = precision.includes('32')
       ? T.FloatType
       : precision.includes('16')
@@ -25,6 +26,8 @@ function target(kind) {
         count: Number(count) || 1,
         samples: Number(samples) || 0,
         resolveDepthBuffer: false,
+        depthBuffer: depth !== 'none',
+        stencilBuffer: depth === 'stencil',
       }),
     )
   }
@@ -57,24 +60,73 @@ export function textures(objects) {
   }
   return [...maps]
 }
+// A room never uploads speculative GPU textures during play. During
+// the loading screen allow eight small transfers per idle slice.
+const ready = new WeakSet()
 export async function upload(renderer, maps, notify) {
-  let previous = performance.now(),
-    bytes = 0
+  let bytes = 0,
+    previous = performance.now()
+  const gl = renderer.getContext?.()
+  if (gl && maps.length) await idleFrame()
   for (const [i, tex] of maps.entries()) {
-    const size = tex.image.width * tex.image.height * 4
-    if (i && (bytes + size > 4 * 1024 * 1024 || performance.now() - previous > 2)) {
-      await nextFrame()
-      previous = performance.now()
-      bytes = 0
+    const { width, height } = tex.image
+    const row = width * 4,
+      size = row * height
+    const tiled =
+      gl &&
+      size > chunk &&
+      typeof ImageBitmap !== 'undefined' &&
+      tex.image instanceof ImageBitmap &&
+      tex.format === T.RGBAFormat &&
+      tex.type === T.UnsignedByteType &&
+      !tex.mipmaps.length
+    if (!tiled) {
+      if (i && (bytes + size > chunk * 8 || performance.now() - previous > 2)) {
+        await idleFrame()
+        previous = performance.now()
+        bytes = 0
+      }
+      renderer.initTexture(tex)
+      bytes += size
+    } else {
+      // Let Three own the storage, cache key, sampler state and disposal.
+      // dataReady=false reserves immutable storage without a whole-image copy.
+      const source = tex.source
+      source.dataReady = false
+      try {
+        renderer.initTexture(tex)
+      } finally {
+        source.dataReady = true
+      }
+      const handle = renderer.properties.get(tex).__webglTexture
+      if (!ready.has(handle)) {
+        const rows = Math.max(1, Math.floor(chunk / row))
+        for (let y = 0; y < height; y += rows) {
+          const h = Math.min(height - y, rows)
+          if (bytes + h * row > chunk * 8 || performance.now() - previous > 2) {
+            await idleFrame()
+            previous = performance.now()
+            bytes = 0
+          }
+          renderer.state.bindTexture(gl.TEXTURE_2D, handle)
+          gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y)
+          try {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, width, h, gl.RGBA, gl.UNSIGNED_BYTE, tex.image)
+            if (y + h === height && tex.generateMipmaps) gl.generateMipmap(gl.TEXTURE_2D)
+          } finally {
+            gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0)
+            renderer.state.unbindTexture()
+          }
+          bytes += h * row
+        }
+        ready.add(handle)
+      }
     }
-    renderer.initTexture(tex)
     uploaded.set(tex, tex.version)
     tex.addEventListener('dispose', forget)
-    bytes += size
     notify((i + 1) / maps.length)
   }
 }
-
 // Flatten hidden and out-of-frustum objects, including peeker poses. Borrow
 // the real material, geometry, attributes and instance buffers without
 // reparenting live objects or dispatching scene callbacks.
@@ -121,8 +173,30 @@ export async function warmBatch(renderer, camera, batches, min, max) {
       if (!program) continue
       let passes = prepared.get(program)
       if (!passes) prepared.set(program, (passes = new Set()))
-      const key =
-        kind + ':' + o.material.blending + ':' + o.material.transparent + ':' + o.material.side
+      // Link identity alone misses Metal pipelines differing in the
+      // vertex layout, target attachments or material state.
+      const m = o.material
+      const key = [
+        kind,
+        m.id,
+        m.blending,
+        m.blendSrc,
+        m.blendDst,
+        m.blendEquation,
+        m.side,
+        m.depthFunc,
+        m.depthTest,
+        m.depthWrite,
+        m.colorWrite,
+        m.stencilWrite,
+        m.stencilFunc,
+        m.stencilZPass,
+        m.transparent,
+        m.alphaToCoverage,
+        o.isInstancedMesh,
+        o.isPoints,
+        ...Object.values(o.geometry.attributes).map((a) => a.array?.constructor.name + a.itemSize),
+      ].join(':')
       if (!passes.has(key)) {
         passes.add(key)
         representatives.push(o)

@@ -89,10 +89,16 @@ export class Cadence {
       this.reset()
       return 0
     }
-    this.period += 0.18 * (Math.min(delta, 0.1) - this.period)
+    // Average alternating vblanks, repay missed time gradually, and
+    // phase-lock to 60 Hz through sub-millisecond timestamp jitter.
+    // The signed residual is carried, including tiny advances.
+    const tick = 1 / 60
+    this.period += (Math.min(delta, 0.1) - this.period) / 8
     const available = delta + this.owed
-    const used = Math.min(available, Math.max(1 / 60, this.period) + 1 / 360, 0.1)
-    this.owed = Math.max(0, available - used)
+    const limit = Math.max(tick, this.period) + Math.min(0.002, this.owed * 0.08)
+    let used = Math.max(0, Math.min(available, limit, 0.1))
+    if (Math.abs(available - tick) < 0.00045 && Math.abs(delta - tick) < 0.00045) used = tick
+    this.owed = available - used
     return used
   }
 }

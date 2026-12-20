@@ -1,3 +1,5 @@
+import { startup } from './startup.js'
+import { traceDevice } from './hitches.js'
 import { readBoundary } from './readback.js'
 import { readMPMTimes, enabled, currentFrame, deviceInfo } from './perf.js'
 import { hulls } from './boundaries.js'
@@ -53,6 +55,7 @@ async function init() {
   const device = await adapter.requestDevice({
     requiredFeatures: timestamps ? ['timestamp-query'] : [],
   })
+  if (startup.trace) traceDevice(device, startup.trace)
   const module = device.createShaderModule({ code: source })
   const info = await module.getCompilationInfo()
   const errors = info.messages.filter((m) => m.type === 'error')
@@ -558,18 +561,22 @@ function markResolved(m, sea) {
     for (const jet of e.fan) jet.resolved = true
   }
 }
-export function dispatch(renderer, sea, p, tier, output, bed, grid) {
-  if (!api || !p || p.title || sea.isolated || !bed || sea.exchange) return
-  p = sea.swimmer ?? p
+export function prepareMPM(sea, tier) {
+  if (!api || !sea || engine?.busy || sea.isolated || sea.exchange) return
   const config = budgets[tier.grid > 400 ? 2 : tier.grid > 200 ? 1 : 0]
-  if (engine?.busy) {
-    if (engine.sea === sea) markResolved(engine, sea)
-    return
-  }
   if (engine?.sea !== sea || (engine.config !== config && !engine.active)) {
     engine?.dispose()
     engine = sea.zones = allocate(config, sea)
   }
+}
+export function dispatch(renderer, sea, p, tier, output, bed, grid) {
+  if (!api || !p || p.title || sea.isolated || !bed || sea.exchange) return
+  p = sea.swimmer ?? p
+  if (engine?.busy) {
+    if (engine.sea === sea) markResolved(engine, sea)
+    return
+  }
+  prepareMPM(sea, tier)
   const m = engine
   locate(m, sea, p)
   const n = m.origins.length

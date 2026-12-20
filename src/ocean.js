@@ -250,11 +250,21 @@ function drawAnimal(renderer, camera, pass = 'skin') {
   if (pass !== 'skin') for (const level of levels) level.mesh.material = level.skin
 }
 export async function loadCreature(loader, clock) {
-  const textures = new T.TextureLoader()
-  const [far, skin] = await Promise.all([
-    model(loader, 'leviathan.glb'),
-    textures.loadAsync(asset('dermis-far.png')),
-  ])
+  const textures =
+    typeof createImageBitmap === 'function'
+      ? new T.ImageBitmapLoader().setOptions({
+          imageOrientation: 'flipY',
+          premultiplyAlpha: 'none',
+        })
+      : null
+  async function image(name) {
+    if (!textures) return new T.TextureLoader().loadAsync(asset(name))
+    const tex = new T.Texture(await textures.loadAsync(asset(name)))
+    tex.flipY = false
+    tex.needsUpdate = true
+    return tex
+  }
+  const [far, skin] = await Promise.all([model(loader, 'leviathan.glb'), image('dermis-far.png')])
   body = new T.Group()
   body.scale.setScalar(metresPerUnit)
   const dermis = hideTexture
@@ -400,7 +410,7 @@ export async function loadCreature(loader, clock) {
   return async () => {
     const [close, detail] = await Promise.all([
       model(loader, 'leviathan-near.glb', 'low'),
-      textures.loadAsync(asset('dermis.png')),
+      image('dermis.png'),
     ])
     detail.wrapS = detail.wrapT = T.RepeatWrapping
     addLevel(close.scene, true)

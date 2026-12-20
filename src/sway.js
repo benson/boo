@@ -10,8 +10,7 @@ export const motion = {
 export const hingeShader = `
 #ifdef SWING
   attribute float _sway;
-  uniform mat4 arms[12];
-  uniform vec4 suspension[12];
+
 #endif
 `
 export const swayNormals = `

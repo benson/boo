@@ -1,3 +1,6 @@
+import { prepareFilm } from './displacement.js'
+import { prepareSwell } from './swell.js'
+import { startup } from './startup.js'
 import { experiment, omit } from './ablate.js'
 import { channel } from './readback.js'
 const copySurface = channel(true)
@@ -492,6 +495,43 @@ function applyFeedback(data, sea) {
     }
   }
 }
+// The mask is nearest-filtered RGBA8 without mips. Write rectangular
+// subregions straight from the row-strided raster without packing a copy.
+function updateMask(renderer, mask) {
+  const handle = renderer.properties.get(mask).__webglTexture
+  if (!handle) {
+    mask.needsUpdate = true
+    renderer.initTexture(mask)
+    return
+  }
+  const gl = renderer.getContext()
+  const width = mask.image.width
+  renderer.state.bindTexture(gl.TEXTURE_2D, handle)
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, width)
+  try {
+    for (const { left, right, top, bottom } of raster.patches) {
+      if (right <= left) continue
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        left,
+        top,
+        right - left,
+        bottom - top,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        raster.data,
+        4 * (top * width + left),
+      )
+    }
+  } finally {
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+    renderer.state.unbindTexture()
+  }
+}
+
 export function surface(renderer, sea, tier, p) {
   if (current !== sea || resolution !== tier.grid) {
     const { left, right, length } = sea.d
@@ -511,6 +551,9 @@ export function surface(renderer, sea, tier, p) {
       )
     u.mask.value?.dispose()
     u.mask.value = new T.DataTexture(raster.data, nx, ns)
+    raster.prime()
+    u.mask.value.needsUpdate = true
+    renderer.initTexture(u.mask.value)
     u.extent.value.set(left, right - left, length)
     u.stepSize.value.set(dx, ds)
     u.spacing.value.set(1 / sea.nx, 1 / sea.ns)
@@ -520,6 +563,12 @@ export function surface(renderer, sea, tier, p) {
     for (const rt of [...targets, ...resolved]) rt.setSize(nx, ns)
     const color = renderer.getClearColor(new T.Color()),
       alpha = renderer.getClearAlpha()
+    if (startup.loading && sea.captureTop) {
+      for (const rt of [...fine, ...targets, ...resolved, samples]) renderer.initRenderTarget(rt)
+      prepareFilm(renderer, nx, ns)
+      prepareSwell(renderer, sea, tier)
+      if (u.services.value) renderer.initTexture(u.services.value)
+    }
     renderer.setClearColor(0, 0)
     renderer.setRenderTarget(fine[0])
     renderer.clear()
@@ -551,7 +600,7 @@ export function surface(renderer, sea, tier, p) {
       u.activePlant.value = !!sea.services && !sea.isolated
       if (raster.update(sea.frames.length)) {
         if (block) block.uploads++
-        u.mask.value.needsUpdate = true
+        updateMask(renderer, u.mask.value)
       }
       for (const frame of sea.frames) {
         mark('Water + foam')

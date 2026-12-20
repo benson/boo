@@ -302,43 +302,52 @@ export const longMode = {
   inset: { value: new T.Vector2() },
   active: { value: false },
 }
+// Target allocation and the room's solid raster don't require a live
+// fluid tick. Leave the history reset for the first actual advance.
+let prepared
+export function prepareSwell(renderer, sea, tier) {
+  if (prepared === sea && sea.swellTier === tier.grid) return
+  prepared = sea
+  const { left } = sea.d
+  const { nx, ns, width, height, data } = geometry(
+    sea,
+    tier.grid > 400 ? 0.24 : tier.grid > 200 ? 0.28 : 0.34,
+  )
+  u.shape.value?.dispose()
+  u.shape.value = new T.DataTexture(data, nx, ns, T.RGFormat, T.FloatType)
+  u.shape.value.needsUpdate = true
+  renderer.initTexture(u.shape.value)
+  longMode.shell.value = u.shape.value
+  longMode.inset.value.set(pad / width, pad / height)
+  u.dx.value.set(width / nx, height / ns)
+  const color = renderer.getClearColor(new T.Color()),
+    alpha = renderer.getClearAlpha()
+  renderer.setClearColor(0, 0)
+  for (const rt of [...state, ...q, ...top, ...transfer, ...memory]) {
+    rt.setSize(nx, ns)
+    renderer.setRenderTarget(rt)
+    renderer.clear()
+  }
+  if (spills[sea.n] && sea !== previous && !sea.swellTier) {
+    const [x, s, height] = spills[sea.n]
+    u.rinse.value.set(x - left + pad, s + pad, height)
+    renderer.setRenderTarget(state[0])
+    renderer.render(rinse, eye)
+  }
+  renderer.setClearColor(color, alpha)
+  sea.swellTier = tier.grid
+}
+
 export function advanceSwell(renderer, sea, tier) {
   const enabled = !!sea.captureTop && !sea.isolated
   longMode.active.value = enabled
   if (!enabled) {
-    previous = null
+    previous = prepared = null
     return
   }
-  const reset = sea !== previous || tier.grid !== sea.swellTier
+  const reset = sea !== previous || prepared !== sea || tier.grid !== sea.swellTier
   const { left, right, length } = sea.d
-  if (reset) {
-    const { nx, ns, width, height, data } = geometry(
-      sea,
-      tier.grid > 400 ? 0.24 : tier.grid > 200 ? 0.28 : 0.34,
-    )
-    u.shape.value?.dispose()
-    u.shape.value = new T.DataTexture(data, nx, ns, T.RGFormat, T.FloatType)
-    u.shape.value.needsUpdate = true
-    longMode.shell.value = u.shape.value
-    longMode.inset.value.set(pad / width, pad / height)
-    u.dx.value.set(width / nx, height / ns)
-    const color = renderer.getClearColor(new T.Color()),
-      alpha = renderer.getClearAlpha()
-    renderer.setClearColor(0, 0)
-    for (const rt of [...state, ...q, ...top, ...transfer, ...memory]) {
-      rt.setSize(nx, ns)
-      renderer.setRenderTarget(rt)
-      renderer.clear()
-    }
-    if (spills[sea.n] && sea !== previous && !sea.swellTier) {
-      const [x, s, height] = spills[sea.n]
-      u.rinse.value.set(x - left + pad, s + pad, height)
-      renderer.setRenderTarget(state[0])
-      renderer.render(rinse, eye)
-    }
-    renderer.setClearColor(color, alpha)
-    sea.swellTier = tier.grid
-  }
+  if (reset) prepareSwell(renderer, sea, tier)
   previous = sea
   sea.captureTop(renderer, top[1], {
     left: left - pad,
