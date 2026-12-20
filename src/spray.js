@@ -182,11 +182,12 @@ function plume(sheet) {
   return { object, array }
 }
 
-export function installSpray() {
+export function installSpray(passes) {
   const scene = new T.Scene()
   const sheets = plume(true),
     mist = plume(false)
   scene.add(sheets.object, mist.object)
+  passes?.push(sheets.object, mist.object)
   let previous,
     slot = 0,
     end = 0

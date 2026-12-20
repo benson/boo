@@ -281,21 +281,31 @@
         color: #f7f5e6;
         letter-spacing: 0.22em;
       }
-      #wash span {
-        opacity: 0;
+      #wash section {
+        display: none;
       }
-      #wash.wait span {
-        animation: tide 1s 0.35s infinite alternate;
+      #wash.wait section {
+        display: grid;
+        gap: 14px;
+        width: min(68vw, 320px);
+        text-align: center;
+        font-size: 12px;
       }
-      @keyframes tide {
-        from {
-          opacity: 0.2;
-          transform: scaleX(0.82);
-        }
-        to {
-          opacity: 1;
-          transform: scaleX(1);
-        }
+      #progress {
+        appearance: none;
+        width: 100%;
+        height: 3px;
+        background: #173744;
+        border: 0;
+      }
+      #progress::-webkit-progress-bar {
+        background: #173744;
+      }
+      #progress::-webkit-progress-value {
+        background: #aad4c9;
+      }
+      #progress::-moz-progress-bar {
+        background: #aad4c9;
       }
       main.ending:not(.paused) {
         pointer-events: auto;
@@ -392,7 +402,8 @@
         </p>
         <p id="shortcuts">
           WASD move · Mouse look · Space jump · Shift walk<br />Esc pause · L room list · [ previous
-          · ] next<br />Swim where you look · Space up · Ctrl or C dive<br />Swim into the amber ladder rails to climb out
+          · ] next<br />Swim where you look · Space up · Ctrl or C dive<br />Swim into the amber
+          ladder rails to climb out
         </p>
         <div id="rooms" hidden>
           <small>Rooms <span>Press a key or choose a room</span></small>
@@ -418,7 +429,12 @@
         </details>
       </section>
     </main>
-    <div id="wash" aria-hidden="true"><span>Loading…</span></div>
+    <div id="wash" class="wait" style="opacity: 1">
+      <section>
+        <span id="stage">Loading…</span
+        ><progress id="progress" max="1" value="0" aria-labelledby="stage"></progress>
+      </section>
+    </div>
     <small id="room-id" hidden></small>
     <script type="module" src="/src/main.js"></script>
   </body>

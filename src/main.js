@@ -1,3 +1,4 @@
+import { startup, progress, nextFrame, drained } from './startup.js'
 import { pollCopies } from './readback.js'
 import { begin, enabled, simulationTime, copyTime } from './perf.js'
 import { soles, walk } from './soles.js'
@@ -5,7 +6,7 @@ import { installServices } from './services.js'
 import { basinFor, solve } from './buoyancy.js'
 import { FrameBudget, tiers } from './quality.js'
 import { crest, spawn, tick, stare, atExit, retryPoint } from './game.js'
-import { renderer, resize, draw } from './view.js'
+import { renderer, resize, draw, prepareView } from './view.js'
 import { pose, enter, stream } from './rooms.js'
 import { levelSelect, levels, menuKeys, roomShortcut, startRoom } from './levels.js'
 import { bank } from './sounds.js'
@@ -43,7 +44,7 @@ function size() {
   quality.options[0].textContent = 'Auto · ' + budget.tier
   $('#mirror').disabled = !tier.reflection
   resize($('#half').checked, $('#mirror').checked, tier)
-  if (room && !active) started ? render(finished ? epilogue : p) : opening()
+  if (room && !active && !loading) started ? render(finished ? epilogue : p) : opening()
 }
 size()
 window.addEventListener('resize', size)
@@ -137,6 +138,8 @@ function fail(err) {
 async function change(n, restart = false, transition = false) {
   if (!restart) retry = undefined
   loading = true
+  startup.begin(n)
+  progress(0, 'Loading room')
   $('#play').disabled = true
   $('#rooms').inert = true
   acc = 0
@@ -145,10 +148,13 @@ async function change(n, restart = false, transition = false) {
     if (restart) wash.style.opacity = 1
     else await fade(0, 1, room.n === 4 && p.ride ? 460 : n === room.n ? 200 : 310)
     $('main').hidden = active
-    wash.classList.add('wait')
-  }
+  } else wash.style.opacity = 1
+  wash.classList.add('wait')
+  await nextFrame()
   const carry = !restart && transition && room?.n + 1 === n && !p?.death ? p?.feet : null
-  room = await enter(n, Number(localStorage.getItem(tallyKey(n))))
+  room = await enter(n, Number(localStorage.getItem(tallyKey(n))), (fraction) =>
+    progress(0.18 * fraction, 'Loading room'),
+  )
   p = Object.assign(spawn(n), retry)
   p.feet = soles()
   if (carry) Object.assign(p.feet, { left: carry.left, right: carry.right })
@@ -157,14 +163,23 @@ async function change(n, restart = false, transition = false) {
   basin.access = room.access
   installServices(basin, room.services)
   if (n === 13) room.audio = { ...room, blocks: [] }
+  progress(0.18, 'Preparing room')
+  pose(room, p)
+  await prepareView(room)
   resetAudio(n)
   listener?.listen(p)
   if (started) render()
   else opening()
+  startup.firstFrame ??= performance.now()
+  await drained(renderer.getContext())
+  progress(1, 'Ready')
+  startup.reveal(performance.now())
+  budget.reset()
+  wash.classList.remove('wait')
+  if (!transition) wash.style.opacity = 0
   document.body.classList.add('ready')
   stream(n)
   if (transition) {
-    wash.classList.remove('wait')
     menu()
     await fade(1, 0, restart ? 320 : 460)
   }
@@ -324,6 +339,8 @@ let previousFrame
 let nextIdleFrame = 0
 function frame(now) {
   requestAnimationFrame(frame)
+  if (!document.hidden) startup.tick(now)
+  else startup.previous = undefined
   const frameTime = now - previousFrame
   previousFrame = now
   if (loading || (finished && active)) return
@@ -331,6 +348,7 @@ function frame(now) {
     !document.hidden &&
     (!started || active) &&
     quality.value === 'auto' &&
+    startup.eligible(now) &&
     frameTime > 0 &&
     budget.sample(frameTime)
   )

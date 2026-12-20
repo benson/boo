@@ -147,3 +147,9 @@ export function reflectPanel(camera, size, tier, render) {
     for (const panel of g.panels) panel.material = slots[i].material
   })
 }
+
+export function panelPasses(samples) {
+  if (!panels.length) return []
+  const active = (slots[0] ??= slot(samples))
+  return [silver, active.material].map((m) => new T.Mesh(pane, m))
+}

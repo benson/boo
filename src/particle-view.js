@@ -192,3 +192,14 @@ export function drawFluid(renderer, camera, hdr, sea, water) {
   blur.material = filter
   renderer.autoClear = clear
 }
+
+export function particlePasses(camera, water) {
+  const g = new T.BufferGeometry()
+  g.setAttribute('parcel', new T.Float16BufferAttribute(new Uint16Array(4), 4))
+  return {
+    depth: new T.Points(g, depth),
+    sum: new T.Points(g, sum),
+    blur,
+    composite: new T.Mesh(plane, fluidMaterial(camera, water)),
+  }
+}

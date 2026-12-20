@@ -1,3 +1,4 @@
+import { coldChrome, sample, peek, matrix } from './cold.mjs'
 import { bench } from './perf.mjs'
 import { landmarks } from './landmarks.mjs'
 // Run with Playwright on NODE_PATH or installed locally. No input events,
@@ -73,7 +74,7 @@ const server = await createServer({
       import {camera} from './view.js'
       import {machinery,advancePatrol} from './game.js'
       import {grip} from './swimming.js'
-      window.check={mpmReady,field,DataUtils,DataTexture,FloatType,RGBAFormat,grip,camera,advancePatrol,
+      window.check={get warming(){return typeof startup==='undefined'?undefined:startup.loading},mpmReady,field,DataUtils,DataTexture,FloatType,RGBAFormat,grip,camera,advancePatrol,
         energy(){
           const rt=field.heights.value.renderTarget
           const pixels=new Uint16Array(4*rt.width*rt.height)
@@ -109,11 +110,13 @@ const server = await createServer({
 await server.listen()
 const out = process.env.SHOTS || 'art/turnstiles/build/review'
 mkdirSync(out, { recursive: true })
-const browser = await chromium.launch({
+const options = {
   headless: true,
   channel: 'chrome',
   args: ['--enable-gpu', '--disable-frame-rate-limit', '--disable-gpu-vsync'],
-})
+}
+const cold = process.env.COLD
+const browser = cold ? await coldChrome(chromium, options) : await chromium.launch(options)
 try {
   const laptop = process.env.LAPTOP === '1'
   const mac = process.env.MAC === '1'
@@ -139,8 +142,18 @@ try {
   if (process.env.NO_GPU || process.env.BASELINE)
     await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
   const errors = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('pageerror', (e) => {
+    console.error(e)
+    errors.push(String(e))
+  })
   page.on('console', (m) => {
+    if (
+      cold &&
+      (m.text().includes('Particle path unavailable') ||
+        m.type() === 'error' ||
+        m.text().includes('INVALID'))
+    )
+      console.log(m.text().slice(0, 700))
     if (process.env.BENCH && /READ-usage|invalid GPU feedback fence/.test(m.text()))
       errors.push(m.text())
     if (process.env.ZONES && m.type() === 'warning' && /Particle|WebGPU|INVALID/.test(m.text()))
@@ -149,15 +162,23 @@ try {
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
   const params = new URLSearchParams({ room: '1' })
-  if (process.env.BENCH) params.set('perf', '1')
+  if (process.env.BENCH || cold === 'sample') params.set('perf', '1')
+  if (cold && cold !== 'sample') params.set('verify', 1)
   if (process.env.PRESET) params.set('quality', process.env.PRESET)
   await page.goto(server.resolvedUrls.local[0] + '?' + params)
   await page
-    .waitForFunction(() => !document.querySelector('#play').disabled)
+    .waitForFunction(
+      () =>
+        !document.querySelector('#play').disabled ||
+        document.querySelector('#play').textContent.includes('failed'),
+      null,
+      { timeout: 120000 },
+    )
     .catch((e) => {
       console.error(errors)
       throw e
     })
+  if (errors.length) throw Error(errors.join('\n'))
   await page.waitForFunction(() => window.check.room.figures)
   if (laptop) await page.waitForTimeout(2800)
   console.log(
@@ -167,6 +188,38 @@ try {
       window.check.renderer.domElement.width,
     ]),
   )
+  if (cold === 'matrix') {
+    await page.evaluate('window.peekTest=' + peek.toString())
+    await page.evaluate(matrix)
+    if (errors.length) throw Error(errors.join('\n'))
+  } else if (cold === 'sample') {
+    console.log('startup', JSON.stringify(await page.evaluate(sample)))
+    if (errors.length) throw Error(errors.join('\n'))
+  } else await routes(page, errors)
+  if (cold) {
+    const log = await page.evaluate(() => window.cold)
+    writeFileSync(out + '/cold.json', JSON.stringify(log, null, 2))
+    console.log(
+      'cold',
+      log.first,
+      log.reveal,
+      log.links,
+      log.late.length,
+      log.gaps.sort((a, b) => b - a).slice(0, 5),
+    )
+    console.log('Premature queries', log.premature.length, 'WebGPU kernels', log.kernels)
+    if ((await page.evaluate(() => window.check.mpmReady)) && log.kernels.length !== 5)
+      throw Error('Expected five asynchronous WebGPU kernels')
+    if (log.premature.length) throw Error('Program queried before link completed, see cold.json')
+    if (log.late.length && !process.env.REFERENCE)
+      throw Error('Program linked after reveal, see cold.json')
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}
+
+async function routes(page, errors) {
   const reviews = {
     BENCH: bench,
     LANDMARKS: landmarks,
@@ -249,6 +302,8 @@ try {
     await page.evaluate(() => {
       for (let i = 0; i < 85; i++) window.check.advance(1 / 60)
     })
+    if (cold && !(await page.evaluate(() => window.check.p.grab?.joints?.length > 0)))
+      throw Error('No grab')
     await shot('01-under')
     await page.evaluate(async () => {
       const c = window.check
@@ -259,6 +314,10 @@ try {
     await shot('01-respawn')
     const trip = await page.evaluate(dive, { n: 1, mode: 'check' })
     console.log('Dive and climb', trip.low, trip.climbed)
+    if (cold) {
+      await page.evaluate(() => window.check.start(2))
+      await page.evaluate(peek)
+    }
     await page.evaluate(() => window.check.start(1))
   }
   for (const n of rooms.length ? rooms : Array.from({ length: 13 }, (_, i) => i + 1)) {
@@ -335,9 +394,6 @@ try {
     }
     if (errors.length || report.error) throw Error([...errors, report.error].join('\n'))
   }
-} finally {
-  await browser.close()
-  await server.close()
 }
 
 async function run({ n, stride, surveyRoute, mode }) {

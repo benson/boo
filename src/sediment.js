@@ -165,3 +165,5 @@ export function renderSediment(renderer, camera, hit, time, room) {
   renderer.render(dust, camera)
   renderer.setClearColor(clear, alpha)
 }
+
+export { advection, dust }

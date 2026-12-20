@@ -173,3 +173,5 @@ export function showArm(scene, g) {
   }
   cascade.instanceMatrix.needsUpdate = true
 }
+
+export const limbPasses = [limb, cascade]

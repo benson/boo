@@ -700,3 +700,12 @@ export function drawBreach(renderer, camera) {
   drawAnimal(renderer, breachEye, 'breach')
   renderer.autoClear = auto
 }
+
+export function oceanPasses() {
+  const list = [horizon]
+  for (const level of levels) {
+    for (const m of [level.skin, level.breach]) list.push(new T.Mesh(level.mesh.geometry, m))
+  }
+  const depth = (key) => levels.map((l) => new T.Mesh(l.mesh.geometry, l[key]))
+  return { list, top: depth('top'), shadow: depth('shadow') }
+}

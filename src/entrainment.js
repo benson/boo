@@ -146,3 +146,5 @@ export function entrain(renderer, camera, p, immersion, size) {
   renderer.render(bubbles, camera)
   renderer.setClearColor(color, alpha)
 }
+
+export { bubbles }
