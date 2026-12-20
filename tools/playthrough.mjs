@@ -179,6 +179,7 @@ try {
   if (process.env.BENCH || process.env.ENDING || cold === 'sample') params.set('perf', '1')
   if (cold && cold !== 'sample') params.set('verify', 1)
   if (process.env.PRESET) params.set('quality', process.env.PRESET)
+  if (process.env.ASYNC_FEEDBACK) params.set('asyncFeedback', '1')
   await page.goto(server.resolvedUrls.local[0] + '?' + params)
   await page
     .waitForFunction(

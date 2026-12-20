@@ -2,7 +2,7 @@ import { binLight } from './clusters.js'
 import * as T from 'three'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import { grip } from './swimming.js'
-import { field, sampleField } from './surface.js'
+import { field, sampleField, surfaceRevision } from './surface.js'
 
 RectAreaLightUniformsLib.init()
 const cluster = []
@@ -19,7 +19,8 @@ const flux = rectTarget(),
     depthBuffer: false,
   })
 const clearColor = new T.Color()
-let lastCount = -1,
+let lastSurface = -1,
+  lastCount = -1,
   rebuild = true
 // Normalized dirty bounds in each air slice. Repaint the union of old
 // and new splats in the original additive order, including static overlap.
@@ -223,12 +224,38 @@ mask.geometry.setAttribute('pose', new T.InterleavedBufferAttribute(hulls, 4, 4)
 // Pack twelve logarithmic depth slices and eight air layers in a 4 x 5 atlas. Splat a
 // refracted footprint into each slice per emitter. R stores downwelling
 // flux, GB the first directional moment, A the focused contribution.
+// The grid stencil is linear. Evaluate it once per source texel rather
+// than once per overlapping fixture and depth. Include the one-cell halo
+// so filtering at the clamped edge still sees the correct differences.
+// Ripples have a different spacing and remain on their native lattice.
+const gradient = new T.WebGLRenderTarget(1, 1, { type: T.FloatType, depthBuffer: false })
+export const derivatives = new T.Mesh(
+  new T.PlaneGeometry(2, 2),
+  new T.ShaderMaterial({
+    depthTest: false,
+    depthWrite: false,
+    uniforms: field,
+    vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader:
+      sampleField +
+      `
+  void main(){
+    vec2 uv=(gl_FragCoord.xy-1.)/vec2(textureSize(heights,0));
+    float lap;
+    vec2 normal=longSlope(uv,lap);
+    gl_FragColor=vec4(normal,lap,0.);
+  }`,
+  }),
+)
+derivatives.frustumCulled = false
 const shafts = batch({
   uniforms: {
     ...field,
     airStep: lighting.airStep,
     bounds: lighting.bounds,
     occluders: { value: cover.texture },
+    gradient: { value: null },
+    filtered: { value: false },
     movingBank,
     seconds,
   },
@@ -276,12 +303,14 @@ const shafts = batch({
    if(power==0.){gl_Position=vec4(2.,2.,2.,1.);return;}
    tile=(q-center)/size+.5;
    vec2 slot=vec2(mod(layer,4.),floor(layer*.25));
-   gl_Position=vec4((slot+tile)*vec2(.5,.4)-1.,0.,1.);
+   // Clip horizontal spill into adjacent slices before fragment shading.
+   gl_Position=vec4((slot+tile)*vec2(.5,.4)-1.,tile.x*2.-1.,1.);
  }`,
   fragmentShader:
     sampleField +
     `
- uniform sampler2D occluders;
+ uniform sampler2D occluders,gradient;
+ uniform bool filtered;
  uniform vec3 bounds;
  varying vec2 tile,local,foot,beam,right;
  varying float spread,power;
@@ -295,7 +324,15 @@ const shafts = batch({
    vec2 st=(foot-vec2(extent.x,0.))/extent.yz;
    // Transform the water normal into this fixture's footprint basis.
    float lap;
-   vec2 normal=(slope(st,lap)*vec2(1.,-1.))*mat2(right,-right.y,right.x);
+   vec2 normal;
+   if(filtered){
+     vec2 dims=vec2(textureSize(heights,0));
+     vec3 g=texture2D(gradient,(st*dims+1.)/(dims+2.)).xyz;
+     lap=g.z;
+     normal=g.xy;
+   }else normal=longSlope(st,lap);
+   if(spread>0.)normal+=shortSlope(st);
+   normal=(normal*vec2(1.,-1.))*mat2(right,-right.y,right.x);
    vec2 bent=local-normal*min(1.4,spread*.17);
    float block=textureLod(occluders,uv,min(4.,log2(1.+spread*.29))).r;
    // A diffuser has a wide shoulder as well as its central beam. Put
@@ -468,6 +505,24 @@ export function illuminate(renderer, scene, camera, tier, time) {
     renderer.setRenderTarget(cover)
     renderer.render(mask, eye)
   }
+  // Repeated renders of one simulation tick share even the submerged
+  // slices. Moving emitters invalidate both their old and new footprints.
+  const relight =
+    rebuild || dirty || lastSurface !== surfaceRevision || airTiles.some((box) => !box.isEmpty())
+  if (!relight) {
+    renderer.setClearColor(color, alpha)
+    return
+  }
+  const u = shafts.material.uniforms
+  if (renderer.extensions.has('OES_texture_float_linear') && lastSurface !== surfaceRevision) {
+    const { width, height } = field.heights.value.image
+    gradient.setSize(width + 2, height + 2)
+    renderer.setRenderTarget(gradient)
+    renderer.render(derivatives, eye)
+    u.gradient.value = gradient.texture
+    u.filtered.value = true
+  }
+  lastSurface = surfaceRevision
   renderer.setRenderTarget(flux)
   renderer.render(shafts, eye)
   if (!rebuild)

@@ -7,6 +7,7 @@ import * as T from 'three'
 import { budgets, side, area, patch, deposit, rasterSolid } from './coupling.js'
 
 let api, engine
+export const computeDevice = () => api?.device
 
 // Exercise the same bind layout and one workgroup of each kernel before
 // publishing the device. Empty slots and grid, isolated from the live pool.

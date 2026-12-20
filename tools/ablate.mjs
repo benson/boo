@@ -16,6 +16,10 @@ try {
     viewport: { width: 1556, height: 1083 },
     deviceScaleFactor: 2,
   })
+  if (process.env.MAC === '1') {
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  }
   const errors = []
   page.on('pageerror', (e) => {
     console.error(e)
@@ -27,8 +31,12 @@ try {
       errors.push(m.text())
     }
   })
-  await page.goto(server.resolvedUrls.local[0] + '?perf=ablate')
-  await page.waitForFunction(() => window.booPerf?.experiment?.done, null, { timeout: 300000 })
+  await page.goto(
+    server.resolvedUrls.local[0] +
+      '?perf=ablate' +
+      (process.env.ASYNC_FEEDBACK ? '&asyncFeedback' : ''),
+  )
+  await page.waitForFunction(() => window.booPerf?.experiment?.done, null, { timeout: 600000 })
   const report = await page.evaluate(() => window.booPerf.text())
   console.log(report)
   if (

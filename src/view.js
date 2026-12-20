@@ -6,16 +6,25 @@ import { filmPasses } from './displacement.js'
 import { horizontal, swellPasses } from './swell.js'
 import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
-import { retireDepth, waterRows } from './tiles.js'
-import { channel, sealCopies } from './readback.js'
+import { retireDepth, waterRows, clipBands } from './tiles.js'
+import { feedbackBridge } from './feedback-bridge.js'
+import { channel, sealCopies, transfers, setFeedbackBridge } from './readback.js'
 import { initPerf, mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { limbPasses, showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
 import { bubbles, entrain, beads, wetLens } from './entrainment.js'
 import { drawFluid, particlePasses } from './particle-view.js'
-import { mpmReady, boundaryPass } from './mpm.js'
-import { setCluster, mask, shafts, illuminate, lighting, incident } from './lighting.js'
+import { computeDevice, mpmReady, boundaryPass } from './mpm.js'
+import {
+  setCluster,
+  mask,
+  shafts,
+  derivatives,
+  illuminate,
+  lighting,
+  incident,
+} from './lighting.js'
 import { waterPasses, surface, sampleField, field } from './surface.js'
 import { advection, dust, advectSediment, sediment } from './sediment.js'
 import { transport, columnLight } from './optics.js'
@@ -42,6 +51,16 @@ import { clamp, gazeRate } from './game.js'
 
 export const renderer = new T.WebGLRenderer({ powerPreference: 'high-performance' })
 initPerf(renderer)
+let feedback
+mpmReady.then(() => {
+  const device = computeDevice()
+  const gl = renderer.getContext()
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  const metal = info && /Apple|Metal/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+  if (device && (metal || new URLSearchParams(location.search).has('asyncFeedback'))) {
+    feedback = feedbackBridge(device, transfers)
+  }
+})
 document.body.prepend(renderer.domElement)
 export const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(74, 1, 0.035, 350)
@@ -81,6 +100,8 @@ const mirror = water.onBeforeRender
 // framebuffer. Nested rendering here forces a tile store and reload.
 water.onBeforeRender = () => {}
 water.renderOrder = 1
+const deckMin = new T.Vector3(),
+  deckMax = new T.Vector3(26, 0.547, 26)
 const clip = new T.Matrix4(),
   paneBounds = new T.Box3(),
   frustum = new T.Frustum()
@@ -361,14 +382,20 @@ export async function prepareView(room) {
     ['16', [aperture, gather, detailPass, ...filmPasses(), dust, bubbles, shafts]],
     ['red16', [mask, ...animal.shadow]],
     ['red32', animal.top],
-    ['32', [...swellPasses, advection]],
+    ['32', [...swellPasses, advection, derivatives]],
     ['rg32', [horizontal]],
     ['16', animal.list],
     ['16', sprayPasses],
     ['8', [visibility, probe, snapshot]],
     [
       'display',
-      [quadWith(post[0]), quadWith(post[1]), upscale.pass, ...(present ? [present] : [])],
+      [
+        ...(feedback ? [feedback.strip] : []),
+        quadWith(post[0]),
+        quadWith(post[1]),
+        upscale.pass,
+        ...(present ? [present] : []),
+      ],
     ],
     ['8', [quadWith(post[2]), quadWith(post[3])]],
   ]
@@ -552,6 +579,7 @@ export function draw(p, room, hall) {
   const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
   mark('Water setup')
+  setFeedbackBridge(feedback)
   surface(renderer, sea, quality, p)
   if (water.geometry.userData.grid !== quality.grid) {
     water.geometry.dispose()
@@ -619,16 +647,10 @@ export function draw(p, room, hall) {
   // Side windows, mirrors and the slide use independent cameras. Preserve
   // the complete grid for them and for any interaction with the interface.
   const shared = dry || panels || room === 4 || immersion < 0.22
+  const height = p.stare || p.tide || p.death || p.grab ? 8 : 1.8
   const visible =
-    shared ||
-    waterRows(
-      frustum.planes,
-      length,
-      11,
-      p.stare || p.tide || p.death || p.grab ? 8 : 1.8,
-      water.geometry,
-    )
-  if (shared) water.geometry.setDrawRange(0, Infinity)
+    (shared || waterRows(frustum.planes, length, 11, height, water.geometry)) &&
+    clipBands(frustum.planes, length, 11, height, water.geometry, shared)
   if (!visible) advectSediment(renderer, camera, time.value, room)
   else
     renderOcean(
@@ -694,7 +716,14 @@ export function draw(p, room, hall) {
       scene,
       camera,
       size.value,
-      !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
+      !dry &&
+        quality.puddles &&
+        reflect.value &&
+        !deep &&
+        p.y < 3.5 &&
+        (shared ||
+          frustum.intersectsBox(paneBounds.set(deckMin.set(-26, 0.453, -length - 26), deckMax))),
+      room === 1 && !p.grab && !p.door && !p.stare && !p.death && !p.swimming ? p : null,
     )
   mark('Refraction')
   // High needs a distinct sample at the pixel centre. The fountains
@@ -770,6 +799,8 @@ export function draw(p, room, hall) {
     owner = null
   }
   quad.material = post[(quality.upscale ? 2 : 0) + (immersion < 0.22 ? 1 : 0)]
+  feedback?.flush(renderer, camera)
+  setFeedbackBridge(null)
   mark('Post')
   renderer.setRenderTarget(quality.upscale ? upscale.image : null)
   if (!omit('Post')) renderer.render(quad, camera)

@@ -358,6 +358,7 @@ void main(){
 )
 let output = targets[0]
 const eye = new T.Camera()
+export let surfaceRevision = 0
 export const field = {
   film,
   ripples: { value: null },
@@ -380,7 +381,7 @@ export const sampleField = `
  float elevation(vec2 uv){return longLevel(uv)+shortLevel(uv);}
  // The atlas uses both slope and curvature. Other consumers compile
  // out the unused centre tap, with the same four-neighbour stencil.
- vec2 slope(vec2 st,out float lap){
+ vec2 longSlope(vec2 st,out float lap){
    vec2 d=stepSize/extent.yz;
    vec2 u=vec2(d.x,0.),v=vec2(0.,d.y);
    vec4 h=vec4(texture2D(heights,st+u).r,texture2D(heights,st-u).r,
@@ -390,10 +391,16 @@ export const sampleField = `
    vec2 c=texture2D(capillary,st+v).yz,e=texture2D(capillary,st-v).yz;
    vec2 large=vec2((h.y+b.x+b.y)-(h.x+a.x+a.y),
                    (h.z+c.x+c.y)-(h.w+e.x+e.y))/(2.*stepSize);
+   return large;
+ }
+ vec2 shortSlope(vec2 st){
    vec2 texel=1./vec2(textureSize(ripples,0));
    vec2 X=vec2(texel.x,0.),Y=vec2(0.,texel.y);
-   return large+vec2(shortLevel(st-X)-shortLevel(st+X),
+   return vec2(shortLevel(st-X)-shortLevel(st+X),
                  shortLevel(st+Y)-shortLevel(st-Y))/(2.*texel*extent.yz);
+ }
+ vec2 slope(vec2 st,out float lap){
+   return longSlope(st,lap)+shortSlope(st);
  }
  vec2 slope(vec2 st){float lap;return slope(st,lap);}
 `
@@ -488,6 +495,7 @@ function applyFeedback(data, sea) {
 export function surface(renderer, sea, tier, p) {
   if (current !== sea || resolution !== tier.grid) {
     const { left, right, length } = sea.d
+    surfaceRevision++
     current = sea
     resolution = tier.grid
     const size = grid(sea.d, resolution)
@@ -531,6 +539,7 @@ export function surface(renderer, sea, tier, p) {
     if (!omit('Thin film + swell')) advanceSwell(renderer, sea, tier)
     mark('Water + foam')
     if (!omit('Water + foam')) {
+      surfaceRevision++
       u.moving.value = !!film.value
       u.activePlant.value = !!sea.services && !sea.isolated
       raster.update(sea.frames.length)
