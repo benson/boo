@@ -76,6 +76,44 @@ export function waterRows(planes, length, halfWidth, height, geometry) {
   geometry.setDrawRange(first * widthSegments * 6, (end - first) * widthSegments * 6)
   return true
 }
+// Project the water slab enlarged by the longest sampling ray. The
+// 10th SSR probe travels 6.1232 m, always upwards. Transmission travels
+// at most 1.2 m. Clip the twelve box edges at the near plane before the
+// divide, then include the bilinear footprint. A close camera can require
+// the entire frame even if the water itself covers only the bottom half.
+export function sourceRect(rect, matrix, length, height, near, w, h) {
+  const m = matrix.elements
+  let minX = 1,
+    minY = 1,
+    maxX = -1,
+    maxY = -1
+  function project(x, y, z, d) {
+    const u = (m[0] * x + m[4] * y + m[8] * z + m[12]) / d
+    const v = (m[1] * x + m[5] * y + m[9] * z + m[13]) / d
+    minX = Math.min(minX, u)
+    maxX = Math.max(maxX, u)
+    minY = Math.min(minY, v)
+    maxY = Math.max(maxY, v)
+  }
+  const reach = 6.13
+  for (let i = 0; i < 8; i++) {
+    const x = (i & 1 ? 1 : -1) * (11 + reach)
+    const y = i & 2 ? height + reach : -height - 1.2
+    const z = i & 4 ? reach : -length - reach
+    const d = m[3] * x + m[7] * y + m[11] * z + m[15]
+    if (d < near) continue
+    project(x, y, z, d)
+    if (d - 2 * x * m[3] < near) project(x + (near - d) / m[3], y, z, near)
+    if (d + (reach - 1.2 - 2 * y) * m[7] < near) project(x, y + (near - d) / m[7], z, near)
+    if (d + (-length - 2 * z) * m[11] < near) project(x, y, z + (near - d) / m[11], near)
+  }
+  const left = Math.max(0, Math.floor((1 + minX) * w * 0.5) - 2)
+  const bottom = Math.max(0, Math.floor((1 + minY) * h * 0.5) - 2)
+  const right = Math.min(w, Math.ceil((1 + maxX) * w * 0.5) + 2)
+  const top = Math.min(h, Math.ceil((1 + maxY) * h * 0.5) + 2)
+  if (right <= left || top <= bottom) return rect.set(0, 0, w, h)
+  return rect.set(left, bottom, right - left, top - bottom)
+}
 export function retireDepth(renderer) {
   const target = renderer.getRenderTarget()
   if (!target?.depthBuffer || target.depthTexture) return

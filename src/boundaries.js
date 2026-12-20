@@ -59,12 +59,29 @@ export function section(sea, grid) {
   const { left, round } = sea.d
   const base = new Uint8Array(nx * ns * 4),
     data = base.slice()
+  // Keep exact bounds of all writes on each row. Reuse the GPU mask
+  // when the final encoded texels (including velocity) are unchanged.
+  // Include the *previous* spans too so retreating hulls clear their wake.
+  const words = new Uint32Array(data.buffer)
+  const previous = new Uint32Array(words.length)
+  const lo = new Int32Array(ns).fill(nx),
+    hi = new Int32Array(ns)
+  const oldLo = new Int32Array(ns).fill(nx),
+    oldHi = new Int32Array(ns)
+  let initial = true
+  function track(x0, x1, s0, s1) {
+    for (let j = s0; j < s1; j++) {
+      lo[j] = Math.min(lo[j], x0)
+      hi[j] = Math.max(hi[j], x1)
+    }
+  }
   let pixels = base
   function stamp(x, s, w, l, block = 1, vx = 0, vs = 0, piston = 0, hole = 0) {
     const x0 = Math.max(0, Math.floor((x - w / 2 - left) / dx)),
       x1 = Math.min(nx, Math.ceil((x + w / 2 - left) / dx))
     const s0 = Math.max(0, Math.floor((s - l / 2) / ds)),
       s1 = Math.min(ns, Math.ceil((s + l / 2) / ds))
+    if (pixels === data) track(x0, x1, s0, s1)
     for (let j = s0; j < s1; j++)
       for (let i = x0; i < x1; i++) {
         const a = Math.abs(left + (i + 0.5) * dx - x),
@@ -154,6 +171,7 @@ export function section(sea, grid) {
     const x1 = Math.min(nx, Math.ceil((Math.max(old.x, now.x) - left + q.w / 2 + radius) / dx))
     const s0 = Math.max(0, Math.floor((Math.min(old.s, now.s) - q.l / 2 - radius) / ds))
     const s1 = Math.min(ns, Math.ceil((Math.max(old.s, now.s) + q.l / 2 + radius) / ds))
+    track(x0, x1, s0, s1)
     const halfW = q.w / 2,
       halfL = q.l / 2
     for (let i = x0; i < x1; i++) {
@@ -200,6 +218,8 @@ export function section(sea, grid) {
     update(ticks = 1) {
       data.set(base)
       pixels = data
+      lo.fill(nx)
+      hi.fill(0)
       for (const l of sea.access?.ladders ?? []) {
         if (l.b.rig?.hung) continue
         const { x, s } = grip(l)
@@ -267,6 +287,20 @@ export function section(sea, grid) {
           ring ? 0.48 : 0,
         )
       }
+      let changed = initial
+      if (initial) previous.set(words)
+      for (let j = 0; j < ns; j++) {
+        const end = j * nx + Math.max(hi[j], oldHi[j])
+        for (let i = j * nx + Math.min(lo[j], oldLo[j]); i < end; i++) {
+          if (words[i] === previous[i]) continue
+          previous[i] = words[i]
+          changed = true
+        }
+      }
+      oldLo.set(lo)
+      oldHi.set(hi)
+      initial = false
+      return changed
     },
   }
 }

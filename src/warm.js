@@ -19,7 +19,7 @@ function target(kind) {
         type,
         format: precision.startsWith('red')
           ? T.RedFormat
-          : precision === 'rg32'
+          : precision.startsWith('rg')
             ? T.RGFormat
             : T.RGBAFormat,
         count: Number(count) || 1,

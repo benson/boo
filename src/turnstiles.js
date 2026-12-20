@@ -136,17 +136,19 @@ vec3 haze(vec3 endPoint){
   for(int i=0;i<count;i++){
     float u=(float(i)+.5)/float(count);
     vec3 at=cameraPosition+ray*(u*u*span/max(.01,dist));
-    float layer=12.+clamp(at.y/airStep,0.,7.);
-    vec2 q=vec2(at.x,-at.z);
-    // All eight air slices have identical footprints.
-    vec2 st=(q-vec2(bounds.x+bounds.y*.5,bounds.z*.5))/bounds.yz+.5;
+    float layer=clamp(at.y/airStep,0.,7.);
+    vec2 st=(vec2(at.x,-at.z)-vec2(bounds.x+bounds.y*.5,bounds.z*.5))/bounds.yz+.5;
     vec2 fade=smoothstep(vec2(0.),vec2(.038),.5-abs(st-.5));
-    vec2 inset=vec2(2.,2.5)/vec2(textureSize(volume,0));
+    vec2 inset=vec2(2.)/vec2(textureSize(volume,0));
     st=clamp(st,inset,1.-inset);
-    float lo=floor(layer),hi=ceil(layer);
-    float light=mix(textureLod(volume,(vec2(mod(lo,4.),floor(lo*.25))+st)/vec2(4.,5.),0.).r,
-                    textureLod(volume,(vec2(mod(hi,4.),floor(hi*.25))+st)/vec2(4.,5.),0.).r,
-                    fract(layer))*fade.x*fade.y;
+    // Four air layers per texel. Only the middle interval
+    // needs a second bilinear gather.
+    int channel=int(layer)%4;
+    vec2 uv=(st+vec2(step(4.,layer),3.))*.25;
+    vec4 group=textureLod(volume,uv,0.);
+    float upper=group[min(3,channel+1)];
+    if(channel==3&&layer<4.)upper=textureLod(volume,uv+vec2(.25,0.),0.).x;
+    float light=mix(group[channel],upper,fract(layer))*fade.x*fade.y;
     fog+=min(1.5,light)*u*exp(-.084*u*u*span);
   }
   return vec3(.0022,.0041,.0045)*fog*(2.*span/float(count));

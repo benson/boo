@@ -1,4 +1,4 @@
-import { omit } from './ablate.js'
+import { experiment, omit } from './ablate.js'
 import { channel } from './readback.js'
 const copySurface = channel(true)
 import { mark } from './perf.js'
@@ -538,12 +538,21 @@ export function surface(renderer, sea, tier, p) {
     mark('Swell')
     if (!omit('Thin film + swell')) advanceSwell(renderer, sea, tier)
     mark('Water + foam')
+    // An ablation holds the last valid water textures. Still invalidate
+    // dependent lighting on schedule or its entire cost leaks into this row.
+    surfaceRevision++
+    const block = experiment?.sample()
+    if (block) {
+      block.ticks += sea.frames.length
+      block.maxTicks = Math.max(block.maxTicks, sea.frames.length)
+    }
     if (!omit('Water + foam')) {
-      surfaceRevision++
       u.moving.value = !!film.value
       u.activePlant.value = !!sea.services && !sea.isolated
-      raster.update(sea.frames.length)
-      u.mask.value.needsUpdate = true
+      if (raster.update(sea.frames.length)) {
+        if (block) block.uploads++
+        u.mask.value.needsUpdate = true
+      }
       for (const frame of sea.frames) {
         mark('Water + foam')
         const dive = frame.dive
@@ -571,7 +580,8 @@ export function surface(renderer, sea, tier, p) {
         if (frame.arm) u.armColumns.value = frame.arm
         u.clock.value = frame.time
         u.count.value = frame.inputs.length / 4
-        u.sources.value.set(frame.inputs)
+        if (block) block.impulses += u.count.value
+        if (u.count.value) u.sources.value.set(frame.inputs)
         for (let i = 0; i < 2; i++) u.volume.value[i].fromArray(frame.volumes, i * 4)
         for (let sub = 0; sub < 2; sub++) {
           const first = sub === 0
@@ -598,7 +608,8 @@ export function surface(renderer, sea, tier, p) {
             }) ?? receive(sea, u)
           u.linked.value = !!u.exchange.value
           renderer.setRenderTarget(targets[1])
-          renderer.render(first ? quad : continuation, eye)
+          // Only the paddle clock and impulse loop distinguish a first step.
+          renderer.render(first && (u.waveRoom.value || u.count.value) ? quad : continuation, eye)
           targets.reverse()
         }
         mark('Capillaries')
