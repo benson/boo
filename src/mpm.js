@@ -6,6 +6,41 @@ import * as T from 'three'
 import { budgets, side, area, patch, deposit, rasterSolid } from './coupling.js'
 
 let api, engine
+
+// Exercise the same bind layout and one workgroup of each kernel before
+// publishing the device. Empty slots and grid, isolated from the live pool.
+async function warmCompute(device, bind, pipelines) {
+  const { UNIFORM, STORAGE, COPY_DST } = GPUBufferUsage
+  const buffers = [96, 128 * 96, 128 * 16, 64, 16, 128 * 8].map((size, i) =>
+    device.createBuffer({
+      size,
+      usage: i ? STORAGE : UNIFORM | COPY_DST,
+    }),
+  )
+  try {
+    const config = new Uint32Array(24)
+    config[0] = config[20] = 128
+    new Float32Array(config.buffer).set([0.04, 1 / 240], 2)
+    device.queue.writeBuffer(buffers[0], 0, config)
+    const group = device.createBindGroup({
+      layout: bind,
+      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+    })
+    const encoder = device.createCommandEncoder()
+    const pass = encoder.beginComputePass()
+    pass.setBindGroup(0, group)
+    for (const pipeline of pipelines) {
+      pass.setPipeline(pipeline)
+      pass.dispatchWorkgroups(1)
+    }
+    pass.end()
+    device.queue.submit([encoder.finish()])
+    await device.queue.onSubmittedWorkDone()
+  } finally {
+    for (const b of buffers) b.destroy()
+  }
+}
+
 async function init() {
   if (!globalThis.navigator?.gpu) return false
   const { default: source } = await import('./particles.wgsl?raw')
@@ -31,6 +66,7 @@ async function init() {
       device.createComputePipelineAsync({ layout, compute: { module, entryPoint } }),
     ),
   )
+  await warmCompute(device, bind, pipelines)
   device.lost.then(() => {
     api = null
     if (engine) engine.visible = false
@@ -557,3 +593,5 @@ export function dispatch(renderer, sea, p, tier, output, bed, grid) {
       m.busy = false
     })
 }
+
+export { sample as boundaryPass }

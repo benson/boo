@@ -619,3 +619,5 @@ export function surface(renderer, sea, tier, p) {
   field.capillary.value = targets[0].textures[2]
   renderer.setRenderTarget(null)
 }
+
+export const waterPasses = { quad, resolve, gather, detailPass }

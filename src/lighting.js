@@ -303,7 +303,8 @@ export const incident = `
    return mix(sliceAt(q,floor(layer)),sliceAt(q,ceil(layer)),fract(layer));
  }
 `
-export function illuminate(renderer, scene, camera, tier, time) {
+export { mask, shafts }
+export function setCluster(scene, tier) {
   const count = tier.shadows > 35 ? 8 : tier.shadows > 20 ? 5 : 3
   while (cluster.length < count) {
     const lamp = new T.RectAreaLight()
@@ -311,6 +312,10 @@ export function illuminate(renderer, scene, camera, tier, time) {
     cluster.push(lamp)
   }
   while (cluster.length > count) scene.remove(cluster.pop())
+  return count
+}
+export function illuminate(renderer, scene, camera, tier, time) {
+  const count = setCluster(scene, tier)
   if (mounts.length) {
     const data = shafts.geometry.attributes.source.data
     for (const { deck: b, position: p, rest: r, start } of mounts) {

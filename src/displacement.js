@@ -74,7 +74,7 @@ const uniforms = {
   topThen: { value: null },
   lastSheet: { value: null },
   water: { value: null },
-  spacing: { value: null },
+  spacing: { value: new T.Vector2(1, 1) },
   elapsed: { value: 0 },
   init: { value: true },
 }
@@ -175,4 +175,8 @@ export function sweep(renderer, sea, state, spacing) {
   tops.reverse()
   sheets.reverse()
   film.value = sheets[0].texture
+}
+
+export function filmPasses() {
+  return [contact, submerged].map((m) => new T.Mesh(runoff.geometry, m))
 }

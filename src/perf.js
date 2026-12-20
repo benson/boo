@@ -1,3 +1,4 @@
+import { startup } from './startup.js'
 // Diagnostic only. End the current interval before starting another, even
 // inside Reflector.onBeforeRender. WebGL forbids nested elapsed queries.
 export const enabled =
@@ -104,7 +105,7 @@ export function copyTime(t) {
 export function simulationTime(t) {
   simulation += performance.now() - t
 }
-export function begin(r, n, tier, sea) {
+export function initPerf(r) {
   if (!enabled) return
   if (!renderer) {
     renderer = r
@@ -115,6 +116,7 @@ export function begin(r, n, tier, sea) {
     deviceInfo.gpuName = debug
       ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)
       : gl.getParameter(gl.RENDERER)
+    startup.watch(gl)
     trackMemory()
     renderer.info.autoReset = false
     const host = document.createElement('aside')
@@ -139,6 +141,11 @@ export function begin(r, n, tier, sea) {
     document.body.append(host)
     window.booPerf = { reset, report }
   }
+}
+
+export function begin(r, n, tier, sea) {
+  if (!enabled) return
+  initPerf(r)
   if (room !== n || activeTier !== tier) {
     activeTier = tier
     tierGrid = tier.grid
@@ -206,6 +213,7 @@ function report() {
   const latest = ok.at(-1)
   const data = {
     ...deviceInfo,
+    startup: startup.report(),
     room,
     tierGrid,
     frames: ok.length,
@@ -245,6 +253,17 @@ function format(r) {
       ' steps · ' +
       (r.mpm || 0).toFixed(1) +
       ' MPM',
+    'Startup ms · first frame ' +
+      Math.round(r.startup.firstFrame || 0) +
+      ' · reveal ' +
+      Math.round(r.startup.reveal || 0),
+    'Top gaps ≤60s (ms @ s) ' +
+      r.startup.hitches.map((h) => Math.round(h.gap) + '@' + (h.at / 1000).toFixed(1)).join(' '),
+    r.startup.links +
+      ' links · ' +
+      r.startup.late.length +
+      ' late ' +
+      r.startup.late.map((l) => '#' + l.program + ' R' + l.room + ' +' + l.ms + 'ms').join(' '),
     'Pass                      CPU     GPU',
     ...[...new Set([...Object.keys(r.cpu), ...Object.keys(r.gpu)])].map((k) =>
       row(k, r.cpu[k], r.gpu[k]),

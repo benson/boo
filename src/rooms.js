@@ -7,7 +7,7 @@ import { mountServices, showDrops } from './services.js'
 import { mountLadders } from './ladders.js'
 import { fixtures } from './lighting.js'
 import { suspended } from './buoyancy.js'
-import { model } from './assets.js'
+import { model, prefetch } from './assets.js'
 import { buildCorners, figures } from './corners.js'
 import { dress, screens } from './afterhours.js'
 import * as T from 'three'
@@ -49,21 +49,20 @@ function load(n, priority) {
   return cache.get(n)
 }
 let refinements, dressing
-export function stream(n) {
-  // Bound lookahead to one room. A failed speculative request is
-  // retried in the foreground at the threshold.
-  if (n < levels.length) load(n + 1, 'low').catch(() => {})
-  dressing ??= Promise.all([
-    model(loader, 'afterhours.glb', 'low'),
-    model(loader, 'corners.glb', 'low'),
-  ])
-    .then(([{ scene }, corners]) => {
+function extras() {
+  dressing ??= Promise.all([model(loader, 'afterhours.glb'), model(loader, 'corners.glb')]).then(
+    ([{ scene }, corners]) => {
       cornerKit = corners.scene
       details = scene
-      furnish(current)
-    })
-    .catch(console.warn)
+    },
+  )
   refinements ??= animal.then((start) => start()).catch(console.warn)
+  return Promise.all([dressing, refinements])
+}
+export function stream(n) {
+  // Only one contiguous room ahead. Never make a GPU upload in a
+  // speculative callback. Failed requests are retried on entry.
+  prefetch(n < levels.length && !cache.has(n + 1) ? 'room' + (n + 1) + '.glb' : null)
   return refinements
 }
 const chalk = document.createElement('canvas')
@@ -221,8 +220,17 @@ function transferScreen(hall, n) {
 }
 
 let current
-export async function enter(n, deaths) {
-  const [hall] = await Promise.all([load(n, 'high'), animal])
+export async function enter(n, deaths, notify) {
+  const tasks = [load(n, 'high'), animal, extras()]
+  let completed = 0
+  const [hall] = await Promise.all(
+    tasks.map((task) =>
+      task.then((value) => {
+        notify?.(++completed / tasks.length)
+        return value
+      }),
+    ),
+  )
   const { templates } = activateBath(hall, n)
   if (current) scene.remove(current.hall)
   if (!hall.userData.ready) {

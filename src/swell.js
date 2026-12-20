@@ -382,3 +382,5 @@ export function advanceSwell(renderer, sea, tier) {
   longMode.discharge.value = q[0].texture
   sea.longMode = { L, pad, state: state[0], top: top[0], shape: u.shape.value, dx: u.dx.value }
 }
+
+export const swellPasses = [split, horizontal, vertical, rinse, faces, balance]

@@ -2,12 +2,44 @@ export function asset(name) {
   return import.meta.env.BASE_URL + 'assets/' + name + '?v=' + __ASSET_VERSIONS__[name]
 }
 
-export async function model(loader, name, priority = 'auto') {
-  if (!import.meta.env.PROD || !globalThis.DecompressionStream) return loader.loadAsync(asset(name))
-  const response = await fetch(asset(name).replace('.glb?', '.glb.bin?'), { priority })
+const packed = import.meta.env?.PROD && !!globalThis.DecompressionStream
+let next
+
+async function request(name, priority, signal) {
+  const url = asset(name)
+  const response = await fetch(packed ? url.replace('.glb?', '.glb.bin?') : url, {
+    priority,
+    signal,
+  })
   if (!response.ok) throw new Error('Cannot load ' + name + ' (' + response.status + ')')
-  const bytes = await new Response(
-    response.body.pipeThrough(new DecompressionStream('gzip')),
-  ).arrayBuffer()
+  return response
+}
+
+// Only one upcoming GLB. Keep the compressed bytes, never schedule image
+// decode, meshopt work, scene construction or GPU uploads during gameplay.
+export function prefetch(name) {
+  if (next?.name === name) return
+  next?.controller.abort()
+  next = null
+  if (!name || navigator.connection?.saveData) return
+  const controller = new AbortController()
+  const bytes = request(name, 'low', controller.signal)
+    .then((r) => r.arrayBuffer())
+    .catch(() => null)
+  next = { name, controller, bytes }
+}
+
+export async function model(loader, name, priority = 'auto') {
+  let data
+  if (next?.name === name) {
+    const pending = next
+    next = null
+    data = await pending.bytes
+  }
+  if (!data && !packed) return loader.loadAsync(asset(name))
+  const response = data ? new Response(data) : await request(name, priority)
+  const bytes = packed
+    ? await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    : data
   return loader.parseAsync(bytes, '')
 }

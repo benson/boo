@@ -1,22 +1,28 @@
+import { collect, prelinkProbe, textures, upload, warmBatch } from './warm.js'
+import { progress, nextFrame } from './startup.js'
+import { filmPasses } from './displacement.js'
+import { swellPasses } from './swell.js'
+import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
 import { retireDepth, waterRows } from './tiles.js'
 import { channel } from './readback.js'
-import { mark, finish } from './perf.js'
+import { initPerf, mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
-import { showArm } from './arm.js'
+import { limbPasses, showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
-import { entrain, beads, wetLens } from './entrainment.js'
-import { drawFluid, fluidMaterial } from './particle-view.js'
-import { mpmReady } from './mpm.js'
-import { illuminate, lighting, incident } from './lighting.js'
-import { surface, sampleField, field } from './surface.js'
-import { advectSediment, sediment } from './sediment.js'
+import { bubbles, entrain, beads, wetLens } from './entrainment.js'
+import { drawFluid, particlePasses } from './particle-view.js'
+import { mpmReady, boundaryPass } from './mpm.js'
+import { setCluster, mask, shafts, illuminate, lighting, incident } from './lighting.js'
+import { waterPasses, surface, sampleField, field } from './surface.js'
+import { advection, dust, advectSediment, sediment } from './sediment.js'
 import { transport, columnLight } from './optics.js'
 import { Basin } from './waves.js'
 import { installSpray } from './spray.js'
 import * as T from 'three'
 import {
   hideDepth,
+  oceanPasses,
   prepareOcean,
   drawBreach,
   renderOcean,
@@ -29,10 +35,11 @@ import {
 } from './ocean.js'
 import { deckReflection, poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
-import { reflectPanel } from './panels.js'
+import { panelPasses, reflectPanel } from './panels.js'
 import { clamp, gazeRate } from './game.js'
 
 export const renderer = new T.WebGLRenderer({ powerPreference: 'high-performance' })
+initPerf(renderer)
 document.body.prepend(renderer.domElement)
 export const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(74, 1, 0.035, 350)
@@ -40,7 +47,8 @@ scene.background = new T.Color(0x092839)
 scene.fog = new T.FogExp2(0xf4ebd0, 0.027)
 
 const time = { value: 0 }
-const spray = installSpray()
+const sprayPasses = []
+const spray = installSpray(sprayPasses)
 const titleSurface = new Basin(1, 32)
 const hdr = new T.WebGLRenderTarget(1, 1, {
   type: T.HalfFloatType,
@@ -270,26 +278,87 @@ const submergedPost = new T.ShaderMaterial({
 })
 const upscale = reconstruction(quad.geometry)
 let quality
-// Linking the immersion and particle programs at first splash causes a
-// visible hitch. Schedule once after first paint, without running any
-// particle work or allocating the fluid buffers on a dry frame.
-let warmed = false
-function warmEntry() {
-  if (warmed || !globalThis.requestIdleCallback) return
-  warmed = true
-  const compile = (material, target) => {
-    const before = renderer.getRenderTarget()
-    try {
-      renderer.setRenderTarget(target)
-      renderer.compileAsync(new T.Mesh(quad.geometry, material), camera, scene)
-    } finally {
-      renderer.setRenderTarget(before)
-    }
+// Separate, resident programs for all four lens/output combinations.
+// Changing Auto or surfacing never changes a material's defines.
+const post = [dryPost, submergedPost]
+for (const pass of [dryPost, submergedPost]) {
+  post.push(
+    new T.ShaderMaterial({
+      defines: { ...pass.defines, RECONSTRUCT: 1 },
+      uniforms: pass.uniforms,
+      vertexShader: pass.vertexShader,
+      fragmentShader: pass.fragmentShader,
+    }),
+  )
+}
+const readyRooms = new Set()
+let placeholder
+export async function prepareView(room) {
+  const n = room.n
+  camera.updateMatrixWorld()
+  const animal = oceanPasses()
+  const fluid = particlePasses(camera, water.material)
+  const hall = [...collect(scene), ...limbPasses, ...panelPasses(quality.samples)]
+  const maps = textures([...hall, ...animal.list])
+  progress(0.2, 'Preparing textures')
+  const images = upload(renderer, maps, (f) => progress(0.2 + 0.18 * f, 'Uploading textures'))
+  await images
+  progress(0.38, 'Preparing particle fluid')
+  const particle = await mpmReady
+  if (readyRooms.has(n)) {
+    progress(0.96, 'Preparing first frame')
+    return
   }
-  requestIdleCallback(() => compile(submergedPost, quality.upscale ? upscale.image : null))
-  mpmReady.then((ready) => {
-    if (ready) requestIdleCallback(() => compile(fluidMaterial(camera, water.material), hdr))
-  })
+  const { quad: wave, resolve, gather, detailPass } = waterPasses
+  const common = [
+    ['16/3', [wave]],
+    ['16/2', [resolve]],
+    ['16', [gather, detailPass, ...filmPasses(), dust, bubbles, shafts]],
+    ['red16', [mask, ...animal.shadow]],
+    ['red32', animal.top],
+    ['32', [...swellPasses, advection]],
+    ['16', animal.list],
+    ['16', sprayPasses],
+    ['8', [visibility, probe]],
+    ['display', [quadWith(post[0]), quadWith(post[1]), upscale.pass]],
+    ['8', [quadWith(post[2]), quadWith(post[3])]],
+  ]
+  if (particle)
+    common.push(
+      ['32', [boundaryPass]],
+      ['16', [fluid.depth, fluid.blur, fluid.composite]],
+      ['red16', [fluid.sum]],
+    )
+  await warmBatch(renderer, camera, common, 0.38, 0.62)
+  const original = scene.environment
+  if (!placeholder) {
+    const cube = new T.WebGLCubeRenderTarget(512, { type: T.HalfFloatType })
+    placeholder = await prelinkProbe(renderer, cube.texture)
+    cube.dispose()
+  }
+  for (const [i, tier] of [tiers.high, tiers.low].entries()) {
+    setCluster(scene, tier)
+    scene.environment = null
+    const roomPasses = hall.filter((o) => o.material !== water.material)
+    await warmBatch(renderer, camera, [['16', roomPasses, scene]], 0.66 + i * 0.14, 0.72 + i * 0.14)
+    scene.environment = placeholder.texture
+    const groups = [
+      ['8', roomPasses, scene],
+      ['16', hall, scene],
+    ]
+    if (tier.samples)
+      groups.push(['16/1/4', hall, scene], ['16/1/4', animal.list], ['16/1/4', sprayPasses])
+    if (particle && tier.samples) groups.push(['16/1/4', [fluid.composite]])
+    await warmBatch(renderer, camera, groups, 0.72 + i * 0.14, 0.8 + i * 0.14)
+  }
+  setCluster(scene, quality)
+  scene.environment = original
+  readyRooms.add(n)
+  progress(0.96, 'Preparing first frame')
+  await nextFrame()
+}
+function quadWith(m) {
+  return new T.Mesh(quad.geometry, m)
 }
 export function resize(half, reflections, tier) {
   quality = tier
@@ -307,13 +376,6 @@ export function resize(half, reflections, tier) {
   water.material.uniforms.reconstruct.value = !!tier.upscale
   if (tier.upscale) upscale.image.setSize(w, h)
   else upscale.image.dispose()
-  for (const pass of [dryPost, submergedPost]) {
-    if (!!pass.defines.RECONSTRUCT !== !!tier.upscale) {
-      if (tier.upscale) pass.defines.RECONSTRUCT = 1
-      else delete pass.defines.RECONSTRUCT
-      pass.needsUpdate = true
-    }
-  }
   size.value.set(w, h)
   uniforms.resolution.value.copy(size.value)
   for (const rt of [refract, hdr]) rt.setSize(w, h)
@@ -617,7 +679,7 @@ export function draw(p, room, hall) {
     valid++
     owner = null
   }
-  quad.material = immersion < 0.22 ? submergedPost : dryPost
+  quad.material = post[(quality.upscale ? 2 : 0) + (immersion < 0.22 ? 1 : 0)]
   mark('Post')
   renderer.setRenderTarget(quality.upscale ? upscale.image : null)
   renderer.render(quad, camera)
@@ -626,7 +688,11 @@ export function draw(p, room, hall) {
     renderer.setRenderTarget(null)
     renderer.render(upscale.pass, camera)
   }
+  if (placeholder?.dispose && scene.environment) {
+    // The real probe now owns the PMREM programs and filtered texture.
+    placeholder.dispose()
+    placeholder = { texture: scene.environment }
+  }
   finish(field.heights.value, size.value)
-  warmEntry()
   return rate
 }
