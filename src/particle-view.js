@@ -5,7 +5,11 @@ import * as T from 'three'
 const target = (depthBuffer = false) =>
   new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, depthBuffer })
 const front = target(true),
-  thickness = target(),
+  thickness = new T.WebGLRenderTarget(1, 1, {
+    format: T.RedFormat,
+    type: T.HalfFloatType,
+    depthBuffer: false,
+  }),
   fluid = target(),
   backdrop = target()
 const origins = { value: Array.from({ length: 4 }, () => new T.Vector3()) }
@@ -93,11 +97,27 @@ const blur = new T.Mesh(
 )
 blur.frustumCulled = false
 let material, previous, version
+const planes = new T.Frustum(),
+  projection = new T.Matrix4(),
+  bounds = new T.Box3()
 const color = new T.Color()
 export function drawFluid(renderer, camera, hdr, sea, water) {
   const m = sea.zones
   if (!m?.visible) return
   const { dx } = m.config
+  // The ledger still runs for hidden parcels. Only the image can be culled.
+  planes.setFromProjectionMatrix(
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+  )
+  const extent = dx * 48
+  if (
+    !m.origins.some((o) => {
+      bounds.min.set(o.x - dx, o.y - dx, -o.s - extent)
+      bounds.max.set(o.x + extent, o.y + extent, -o.s + dx)
+      return planes.intersectsBox(bounds)
+    })
+  )
+    return
   if (!material) {
     material = new T.ShaderMaterial({
       defines: { PARTICLE_PHASE: 1 },
@@ -117,7 +137,7 @@ export function drawFluid(renderer, camera, hdr, sea, water) {
       blendDstAlpha: T.OneFactor,
     })
   }
-  material.uniforms.inverseLens.value=camera.projectionMatrixInverse
+  material.uniforms.inverseLens.value = camera.projectionMatrixInverse
   if (previous !== m) {
     previous = m
     version = -1

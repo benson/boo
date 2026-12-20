@@ -1,3 +1,5 @@
+import { channel } from './readback.js'
+import { mark, finish } from './perf.js'
 import { humidify, reflection } from './glazing.js'
 import { showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
@@ -55,7 +57,11 @@ planar.minFilter = T.LinearMipmapLinearFilter
 water.rotation.x = -Math.PI / 2
 const mirror = water.onBeforeRender
 water.onBeforeRender = function (...args) {
-  if (reflect.value) mirror.apply(this, args)
+  if (reflect.value) {
+    mark('Planar')
+    mirror.apply(this, args)
+    mark('Room + surface')
+  }
 }
 const mat = water.material
 Object.assign(mat.uniforms, {
@@ -267,11 +273,23 @@ const probe = new T.Mesh(
   }),
 )
 probe.frustumCulled = false
-function exposure(watching) {
+const gazeCopy = channel(),
+  siteCopy = channel()
+let recent,
+  owner,
+  valid = 0
+function exposure(watching, p) {
+  if (owner !== p) {
+    owner = p
+    recent = 0
+    valid++
+  }
   renderer.setRenderTarget(probeTarget)
   renderer.render(probe, camera)
-  renderer.readRenderTargetPixels(probeTarget, 0, 0, 5, 5, samples)
-  return gazeRate(samples, watching)
+  gazeCopy(renderer, 5, 5, samples, valid, (data, token) => {
+    if (token === valid) recent = gazeRate(data, watching)
+  })
+  return recent
 }
 
 // Test the actual room depth, after the moving trays have been drawn.
@@ -300,7 +318,14 @@ const visibility = new T.Mesh(
   }),
 )
 visibility.frustumCulled = false
-function clearSite({ point, hand, handPoint }) {
+function clearSite(site) {
+  const { point, hand, handPoint } = site
+  const result = site.depthCheck
+  if (result && result.hand === hand && visibilityFrame - result.frame <= 4) {
+    if (!result.ready) return null
+    site.depthCheck = null
+    return result.clear
+  }
   const u = visibility.material.uniforms
   const q = u.site.value.copy(hand ? handPoint : point)
   const z = -q.applyMatrix4(camera.matrixWorldInverse).z
@@ -311,16 +336,26 @@ function clearSite({ point, hand, handPoint }) {
     .multiplyScalar(0.035 / z)
   renderer.setRenderTarget(sight)
   renderer.render(visibility, camera)
-  renderer.readRenderTargetPixels(sight, 0, 0, 3, 3, sightBytes)
-  let seen = 0
-  for (let i = 0; i < 36; i += 4) if (sightBytes[i]) seen++
-  return seen >= 5
+  const check = (site.depthCheck = { frame: visibilityFrame, hand })
+  if (
+    !siteCopy(renderer, 3, 3, sightBytes, check, (bytes, t) => {
+      let seen = 0
+      for (let i = 0; i < 36; i += 4) if (bytes[i]) seen++
+      t.clear = seen >= 5
+      t.ready = true
+    })
+  )
+    site.depthCheck = null
+  return null
 }
 
+let visibilityFrame = 0
 export function draw(p, room, hall) {
+  visibilityFrame++
   time.value = p.time + p.death
   const watching = prepareOcean(camera, p, room, uniforms.clock, quality)
   const sea = p.sea ?? titleSurface
+  mark('Water setup')
   surface(renderer, sea, quality, p)
   if (water.geometry.userData.grid !== quality.grid) {
     water.geometry.dispose()
@@ -340,6 +375,7 @@ export function draw(p, room, hall) {
   const dry = room === 13,
     deepEnd = room >= 9 && !dry
   const plant = room >= 5 && room <= 8
+  mark('Light atlas')
   illuminate(renderer, scene, camera, quality, time.value)
   scene.fog.color
     .copy(plant ? plantAir : air)
@@ -371,6 +407,7 @@ export function draw(p, room, hall) {
   uniforms.reflectedRoom.value = scene.environment
   water.material.uniforms.enclosure.value = scene.environment
   quad.material.uniforms.airBox.value = scene.environment
+  mark('Condensation')
   humidify(hall, camera, p, room)
   const panels = room === 7 || room === 8 || hall?.glass
   const live = reflect.value && immersion > 0
@@ -385,6 +422,7 @@ export function draw(p, room, hall) {
       ? () => {
           uniforms.wetEnabled.value = false
           const drawReflection = (eye, target) => {
+            mark('Mirror')
             mirrorOcean(renderer, eye, time.value, room)
             const lens = water.material.uniforms.lens
             lens.value = eye.projectionMatrix
@@ -408,6 +446,7 @@ export function draw(p, room, hall) {
   )
   if (immersion < 0.22 && !dry) {
     const level = sea.sample(p.x, p.s)
+    mark('Underwater')
     reflectBelow(renderer, camera, level, size.value)
     const px = quality.grid * 3
     above.setSize(px, px)
@@ -417,6 +456,7 @@ export function draw(p, room, hall) {
     renderer.setRenderTarget(above)
     renderer.render(scene, zenith)
   }
+  mark('Puddles')
   puddles(
     renderer,
     scene,
@@ -424,11 +464,13 @@ export function draw(p, room, hall) {
     size.value,
     !dry && quality.puddles && reflect.value && !deep && p.y < 3.5,
   )
+  mark('Refraction')
   if (!dry && !deep) {
     renderer.setRenderTarget(refract)
     renderer.render(scene, camera)
     water.visible = immersion > 0
   }
+  mark('Peeker depth')
   if (hall?.figures && !p.title)
     showPeeker(
       hall,
@@ -446,17 +488,22 @@ export function draw(p, room, hall) {
   // Keep the same animal visible through the plunge after an attack.
   const skyColor = scene.background
   if (dry) scene.background = submerged.value
+  mark('Room + surface')
   renderer.setRenderTarget(hdr)
   camera.layers.enable(2)
   camera.layers.enable(1) // Peripheral figures, main view only
   renderer.render(scene, camera)
+  mark('Breach')
   if (!dry && !deep && immersion > 0) drawBreach(renderer, camera)
+  mark('Particle fluid')
   if (!dry && !deep && immersion > 0) drawFluid(renderer, camera, hdr, sea, water.material)
+  mark('Spray')
   if (!dry && !deep) spray(renderer, camera, hdr, sea)
   camera.layers.disable(2)
   camera.layers.disable(1)
   scene.background = skyColor
-  const rate =
+  mark('Gaze')
+  const testing =
     !dry &&
     !p.title &&
     !p.ride &&
@@ -464,10 +511,16 @@ export function draw(p, room, hall) {
     !p.swimming &&
     !p.escape &&
     camera.matrixWorld.elements[9] > 0.18
-      ? exposure(watching)
-      : 0
+  const rate = testing ? exposure(watching, p) : 0
+  if (!testing && owner) {
+    valid++
+    owner = null
+  }
+  mark('Bubbles')
   entrain(renderer, camera, p, immersion, size.value)
+  mark('Post')
   renderer.setRenderTarget(null)
   renderer.render(quad, camera)
+  finish(field.heights.value)
   return rate
 }

@@ -1,3 +1,4 @@
+import { bench } from './perf.mjs'
 import { landmarks } from './landmarks.mjs'
 // Run with Playwright on NODE_PATH or installed locally. No input events,
 // pointer lock or audio. Exercise the live GLBs, physics, camera and gaze.
@@ -115,11 +116,13 @@ const browser = await chromium.launch({
 })
 try {
   const laptop = process.env.LAPTOP === '1'
-  const viewport = ['sites', 'hands'].includes(process.env.STUDY_MODE)
-    ? { width: 1600, height: 900 }
-    : laptop
-      ? { width: 1280, height: 720 }
-      : { width: 1920, height: 1080 }
+  const viewport = process.env.UHD
+    ? { width: 3840, height: 2160 }
+    : ['sites', 'hands'].includes(process.env.STUDY_MODE)
+      ? { width: 1600, height: 900 }
+      : laptop
+        ? { width: 1280, height: 720 }
+        : { width: 1920, height: 1080 }
   const page = await browser.newPage({ viewport })
   if (laptop) {
     const cdp = await page.context().newCDPSession(page)
@@ -135,12 +138,14 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('console', (m) => {
+    if (process.env.BENCH && /READ-usage|invalid GPU feedback fence/.test(m.text()))
+      errors.push(m.text())
     if (process.env.ZONES && m.type() === 'warning' && /Particle|WebGPU|INVALID/.test(m.text()))
       console.log(m.text().slice(0, 600))
     if (m.type() === 'warning' && m.text().includes('INVALID')) errors.push(m.text())
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
-  await page.goto(server.resolvedUrls.local[0] + '?room=1')
+  await page.goto(server.resolvedUrls.local[0] + (process.env.BENCH ? '?room=1&perf' : '?room=1'))
   await page
     .waitForFunction(() => !document.querySelector('#play').disabled)
     .catch((e) => {
@@ -157,6 +162,7 @@ try {
     ]),
   )
   const reviews = {
+    BENCH: bench,
     LANDMARKS: landmarks,
     GRAB: grab,
     WATCH: watch,
@@ -271,9 +277,15 @@ try {
           String(n).padStart(2, '0') +
           '-' +
           name +
-          (review || name.startsWith('clip-') ? '.webp' : '.png'),
+          ((review && review !== bench) || name.startsWith('clip-') ? '.webp' : '.png'),
         Buffer.from(data.split(',')[1], 'base64'),
       )
+    if (review === bench && n === 1) {
+      await page.evaluate(() => window.check.start(1))
+      const { result } = await page.evaluate(bench, { n, mode: 'impact' })
+      writeFileSync(out + '/impact.json', JSON.stringify({ result }))
+    }
+    if (review === bench) writeFileSync(out + '/' + n + '.json', JSON.stringify(report))
     console.log(preset ?? n, JSON.stringify(report))
     if (
       review === zones &&
@@ -380,6 +392,15 @@ async function run({ n, stride, surveyRoute, mode }) {
     shots[name] = renderer.domElement.toDataURL()
     ;[p.pitch, p.yaw] = old
   }
+  // Let Chrome retire the same fences as a real animation tick. A chain
+  // of resolved promises never yields to the WebGL command processor.
+  const { port1, port2 } = new MessageChannel()
+  function yieldTask() {
+    return new Promise((resolve) => {
+      port1.onmessage = () => resolve()
+      port2.postMessage(0)
+    })
+  }
   const step = async (run = false, slow = false) => {
     const was = p.grounded
     const takeoff =
@@ -432,8 +453,7 @@ async function run({ n, stride, surveyRoute, mode }) {
       if (p.sea?.zones?.busy) await p.sea.zones.pending
       if (!p.ride) stare(p, rate, stride / 120, n)
       peak = Math.max(peak, p.stare)
-      // Synchronize the GPU periodically even in views with no gaze readback.
-      if (frames % 30 === 0) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      await yieldTask()
       spent += performance.now() - t
       frames++
     }

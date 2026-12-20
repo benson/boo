@@ -9,7 +9,9 @@ const beads = { value: null },
   humidity = { value: 0 }
 export const moisture = { beads, drains, filmSeconds: seconds, excess: humidity }
 const silver = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType })
-const planes = new T.Frustum()
+const corner = new T.Vector3()
+const screen = new T.Box2()
+const inverse = new T.Matrix4()
 const projection = new T.Matrix4()
 const facing = new T.Vector3()
 let active, model, elapsed
@@ -208,12 +210,38 @@ function wired(w, h) {
 export function reflection(pane, camera, size, render, view) {
   if (!pane) return
   pane.visible = false
-  planes.setFromProjectionMatrix(
-    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-  )
-  if (!planes.intersectsObject(pane)) return
+  // A sphere around an 18 m window intersects even when looking away.
+  // Bound the actual pane in the reversed reflection viewport. A near
+  // plane crossing needs the full viewport (projection passes infinity).
+  projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+  projection.multiply(pane.matrixWorld)
+  if (corner.copy(camera.position).applyMatrix4(inverse.copy(pane.matrixWorld).invert()).z <= 0)
+    return
+  const { width, height } = pane.geometry.parameters
+  let behind = 0
+  screen.makeEmpty()
+  for (const x of [-width / 2, width / 2])
+    for (const y of [-height / 2, height / 2]) {
+      const e = projection.elements
+      if (e[3] * x + e[7] * y + e[15] <= 0) {
+        behind++
+        continue
+      }
+      corner.set(x, y, 0).applyMatrix4(projection)
+      screen.expandByPoint(corner)
+    }
+  if (behind === 4) return
+  const w = Math.ceil(size.x / 2),
+    h = Math.ceil(size.y / 2)
+  const x0 = behind ? 0 : Math.max(0, Math.floor(((1 - screen.max.x) * w) / 2) - 2)
+  const y0 = behind ? 0 : Math.max(0, Math.floor(((1 + screen.min.y) * h) / 2) - 2)
+  const x1 = behind ? w : Math.min(w, Math.ceil(((1 - screen.min.x) * w) / 2) + 2)
+  const y1 = behind ? h : Math.min(h, Math.ceil(((1 + screen.max.y) * h) / 2) + 2)
+  if (x1 <= x0 || y1 <= y0) return
   pane.visible = true
-  silver.setSize(Math.ceil(size.x * 0.5), Math.ceil(size.y * 0.5))
+  silver.setSize(w, h)
+  silver.scissorTest = true
+  silver.scissor.set(x0, y0, x1 - x0, y1 - y0)
   pane.material.uniforms.hallView.value = view
   render(reflectedCamera(camera, pane), silver)
 }

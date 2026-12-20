@@ -1,3 +1,6 @@
+import { channel } from './readback.js'
+const copySurface = channel()
+import { mark } from './perf.js'
 import { dispatch, receive } from './mpm.js'
 import { shortWave, serviceTexture } from './air.js'
 import { advanceSwell, longMode, L } from './swell.js'
@@ -419,14 +422,27 @@ void main(){
 }`,
 )
 u.spacing = { value: new T.Vector2() }
-let current, resolution, raster, buffer
+let current, resolution, raster, buffer, nativeHalf
 function feedback(renderer, sea) {
   u.state.value = output.texture
   u.transport.value = output.textures[1]
   renderer.setRenderTarget(samples)
   renderer.render(gather, eye)
-  renderer.readRenderTargetPixels(samples, 0, 0, sea.nx, sea.ns * 2, buffer)
-  const half = T.DataUtils.fromHalfFloat
+  if (nativeHalf === undefined) {
+    // A floating attachment guarantees RGBA/FLOAT reads. Use the smaller
+    // native pair only where ANGLE actually advertises it.
+    const gl = renderer.getContext()
+    nativeHalf =
+      gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) === gl.HALF_FLOAT &&
+      gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) === gl.RGBA
+  }
+  if (!nativeHalf && buffer instanceof Uint16Array) buffer = new Float32Array(buffer.length)
+  copySurface(renderer, sea.nx, sea.ns * 2, buffer, sea, applyFeedback)
+}
+const identity = (x) => x
+function applyFeedback(data, sea) {
+  if (sea !== current || data !== buffer) return
+  const half = nativeHalf ? T.DataUtils.fromHalfFloat : identity
   for (let i = 0; i < sea.h.length; i++) {
     sea.h[i] = half(buffer[4 * i])
     sea.wet[i] = half(buffer[4 * (sea.h.length + i) + 3])
@@ -490,13 +506,17 @@ export function surface(renderer, sea, tier, p) {
   if (sea.frames.length) {
     u.fountains.value = sea.n === 3 && !sea.isolated
     u.waveRoom.value = sea.n === 10 && sea.waveMachine !== false
+    mark('Thin film')
     sweep(renderer, sea, output, u.stepSize.value)
+    mark('Swell')
     advanceSwell(renderer, sea, tier)
+    mark('Water + foam')
     u.moving.value = !!film.value
     u.activePlant.value = !!sea.services && !sea.isolated
     raster.update(sea.frames.length)
     u.mask.value.needsUpdate = true
     for (const frame of sea.frames) {
+      mark('Water + foam')
       const dive = frame.dive
       u.diving.value = !!dive
       if (dive) {
@@ -551,6 +571,7 @@ export function surface(renderer, sea, tier, p) {
         renderer.render(quad, eye)
         targets.reverse()
       }
+      mark('Capillaries')
       if (u.activePlant.value) {
         u.shortState.value = fine[0].texture
         u.transport.value = targets[0].textures[1]
@@ -565,6 +586,7 @@ export function surface(renderer, sea, tier, p) {
         fine.reverse()
       }
     }
+    mark('Water + foam')
     output = targets[0]
     if (longMode.active.value) {
       u.previousFlow.value = resolved[0].textures[1]
@@ -577,7 +599,9 @@ export function surface(renderer, sea, tier, p) {
       resolved.reverse()
       output = resolved[0]
     }
+    mark('Feedback')
     feedback(renderer, sea)
+    mark('MPM transfer')
     dispatch(renderer, sea, p, tier, output, film.value, {
       nx: output.width,
       ns: output.height,
