@@ -1,3 +1,5 @@
+import { brow, runoff } from './brow.js'
+import { surfacePose } from './trim.js'
 import { partition } from './cells.js'
 import { omit } from './ablate.js'
 import { retireDepth } from './tiles.js'
@@ -125,18 +127,20 @@ function captureTop(renderer, rt, domain) {
   const plan = domain.bottom < 0 ? openTop : localTop
   Object.assign(plan, { left, right, top: length, bottom: domain.bottom ?? 0 })
   plan.position.copy(lighting.oceanOrigin.value)
-  plan.position.y = 40
+  plan.position.y = daylight.value ? 110 : 40
   plan.updateProjectionMatrix()
   const alpha = renderer.getClearAlpha()
   renderer.getClearColor(clear)
   renderer.setClearColor(0, 0)
   renderer.setRenderTarget(rt)
+  if (daylight.value) horizon.visible = false
   drawAnimal(renderer, plan, 'top')
+  if (daylight.value) horizon.visible = true
   renderer.setClearColor(clear, alpha)
   // In the pool rig +Z is vertical. The highest vertex is the sliding
-  // lid (12.28 m cap) plus <= .47 m of breathing. At -14 m the whole
+  // lid (12.28 m cap) plus breathing and bank. At -15.5 m the whole
   // skin is below the -0.75 m runoff stencil, including the open eye.
-  return body.position.y < -14 && body.rotation.x === -Math.PI / 2
+  return !daylight.value && body.position.y < -15.5
 }
 export const submerged = { value: hit.texture }
 export const smoothSampling = `
@@ -186,12 +190,13 @@ const daylight = { value: false }
 const reflectionEye = new T.PerspectiveCamera()
 const reflectedView = { value: new T.Matrix4() }
 const overcast = new T.Color(1.48, 1.58, 1.5)
-let reach, horizon
+let reach, horizon, faceFilm
 function prepareReach() {
   if (reach) return
   reach = offshore()
-  horizon = horizonMesh(reach.fields, reflectedView, aperture)
-  ocean.add(horizon)
+  horizon = horizonMesh(reach.fields, reflectedView, aperture, field.heights)
+  faceFilm = brow()
+  ocean.add(horizon, faceFilm.drips, faceFilm.parcels)
 }
 const sideEye = new T.PerspectiveCamera()
 const sleeve = new T.Quaternion().setFromEuler(new T.Euler(Math.atan(0.45), 0, 0))
@@ -256,7 +261,12 @@ export async function loadCreature(loader, clock) {
       // In mesh-local glTF coordinates Z is up. Include breathing,
       // clearance deflection and the full sweep of the deep folds.
       if (high && (name === 'Strata' || name === 'Vault'))
-        partition(o, name === 'Vault' ? new T.Vector3(25, 16, 12) : new T.Vector3(0.1, 0.1, 12), 96)
+        partition(
+          o,
+          name === 'Vault' ? new T.Vector3(28, 16, 5.5) : new T.Vector3(3.2, 0.1, 5.5),
+          96,
+          0.012,
+        )
       o.material = new T.ShaderMaterial({
         side: T.DoubleSide,
         uniforms: {
@@ -269,6 +279,7 @@ export async function loadCreature(loader, clock) {
           planSize,
           bathSize: field.extent,
           filmMap: field.film,
+          runoff,
           freeSurface: field.heights,
           blink,
           lid: { value: name === 'Lid' },
@@ -283,7 +294,7 @@ export async function loadCreature(loader, clock) {
       uniform vec3 planSize,oceanOrigin;
       uniform sampler2D clearance;
       uniform float clock,blink;
-      uniform bool ocular,lid,vault;
+      uniform bool ocular,lid,vault,daylight;
       uniform vec4 pupil;
       attribute float _rim;
       varying float seam;
@@ -314,8 +325,17 @@ export async function loadCreature(loader, clock) {
           p.z=min(p.z,12.28);
         }else{
           float r=length(p.xy);
-          float lag=.23*clock-.054*r;
-          p.z+=smoothstep(9.,35.,r)*(.63*sin(lag)+.31*sin(lag*.6+p.x*.13));
+          // Metres of travelling flex, pinned at the socket. A longer
+          // propagation delay down the hanging folds carries the turn.
+          float lag=.238*clock-.034*r-.013*p.y;
+          float flex=smoothstep(9.,48.,r);
+          p.z+=flex*(1.86*sin(lag)+.71*sin(lag*.66+p.x*.034));
+          if(daylight){
+            float pulse=mod(clock-r*.056,21.);
+            float twitch=exp(-pow(abs(pulse-5.),2.)*.9);
+            p.z+=smoothstep(9.,18.,r)*(1.36*sin(.61*clock-.04*r)+twitch*.62*sin(2.3*pulse));
+            p.x+=flex*3.*sin(.28*clock-.052*r);
+          }
           if(vault){
             float drop=max(0.,-p.z);
             p.xy+=smoothstep(30.,260.,drop)*vec2(24.*sin(.083*clock-.013*drop),15.*cos(.072*clock+p.x*.013-.008*drop));
@@ -328,7 +348,7 @@ export async function loadCreature(loader, clock) {
         objectPoint=position;
         N=normalize(mat3(modelMatrix)*axis);
         world=(modelMatrix*vec4(p,1.)).xyz;
-        if(world.y>-.9 && modelMatrix[3].y<0. && planSize.y>0.){
+        if(!daylight && world.y>-.9 && modelMatrix[3].y<0. && planSize.y>0.){
           vec2 st=((world.xz-oceanOrigin.xz)*vec2(1.,-1.)-vec2(planSize.x,0.))/planSize.yz;
           if(all(greaterThanEqual(st,vec2(0.)))&&all(lessThanEqual(st,vec2(1.)))){
              float stop=texture2D(clearance,st).r;
@@ -358,7 +378,10 @@ export async function loadCreature(loader, clock) {
         mesh: o,
         high,
         skin,
-        top: section('world.y+300.'),
+        chart: variant('varying vec3 world;void main(){gl_FragColor=vec4(world,1.);}'),
+        top: variant(
+          'uniform bool daylight; varying vec3 world; void main(){gl_FragColor=vec4(world.y+(daylight?299.5:300.),0.,0.,1.);}',
+        ),
         shadow: section('-world.y/600.'),
         breach: variant(hideShader, { BREACH: 1 }),
       })
@@ -424,12 +447,18 @@ export function swim(model, n, p) {
     return 0
   }
   if (n === 13) {
-    const emergence = smooth(p.door, 1, 13)
-    model.rotation.set(-0.56, 0.1, -0.18 + 0.04 * Math.sin(p.time * 0.09), 'YXZ')
-    model.position.set(17 - 31 * emergence, -65 + 81 * emergence, -90)
+    surfacePose(model, p)
     return 0
   }
   const pass = patrol(model, n, p)
+  const a = p.keel
+  if (a) {
+    model.position.x += a.x
+    model.position.z -= a.s
+    model.rotation.z += a.yaw
+    model.rotateX(a.pitch)
+    model.rotateY(a.roll)
+  }
   // Retract with the catch. Both the bed raster and the rendered eye
   // descend, leaving clearance for the swimmer above the cornea.
   if (p.death) model.position.y -= 6.15 * smooth(p.death, 0.06, 3.68)
@@ -519,7 +548,10 @@ export function prepareOcean(camera, p, room, clock, quality) {
   toSculpt.value.multiply(offset.makeTranslation(origins[room][0], 0, origins[room][1]))
   if (!daylight.value) deckContact(p.sea)
   else planSize.value.setScalar(0)
-  if (p.sea) p.sea.captureTop = !daylight.value ? captureTop : null
+  if (p.sea) {
+    p.sea.captureTop = !daylight.value || p.door > 1 ? captureTop : null
+    if (daylight.value) p.sea.confined = false
+  }
   return watching
 }
 // The underside reflects rays back into the ocean. Mirror the eye about
@@ -611,6 +643,8 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
     )
     horizon.visible = false
     renderer.setClearColor(0, 0)
+    if (p.door > 0)
+      faceFilm.update(renderer, body, time, field.heights.value, p.sea, drawAnimal, p.door)
     renderer.setRenderTarget(side)
     drawAnimal(renderer, reflectionEye)
     horizon.visible = true
@@ -644,6 +678,7 @@ export function renderOcean(renderer, camera, size, p, room, quality, mirrors) {
   if (tunnel) reveal.value = 1
   glazing.value = tunnel ? -1.573 : 0
   drawAnimal(renderer, eye)
+  if (daylight.value) faceFilm.drips.visible = faceFilm.parcels.visible = false
   glazing.value = 0
   mark('Sediment')
   if (!tunnel && !daylight.value) renderSediment(renderer, camera, hit, time, room)
@@ -679,5 +714,18 @@ export function oceanPasses(n) {
     for (const m of [level.skin, level.breach]) list.push(new T.Mesh(level.mesh.geometry, m))
   }
   const depth = (key) => levels.map((l) => new T.Mesh(l.mesh.geometry, l[key]))
-  return { list, warm: n === 13 ? reach.warm : [], top: depth('top'), shadow: depth('shadow') }
+  return {
+    list,
+    warm:
+      n === 13
+        ? [
+            ...reach.warm,
+            ['32', depth('chart')],
+            ['16/2', [faceFilm.step]],
+            ['16', [faceFilm.drips, faceFilm.parcels]],
+          ]
+        : [],
+    top: depth('top'),
+    shadow: depth('shadow'),
+  }
 }

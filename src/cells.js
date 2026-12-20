@@ -8,13 +8,13 @@ const matrix = new T.Matrix4()
 const clip = new T.Frustum()
 const box = new T.Box3()
 const vertex = new T.Vector3()
-export function partition(mesh, margin, batch = 192) {
+export function partition(mesh, margin, batch = 192, angularGuard = 0) {
   const geometry = mesh.geometry
   const { position } = geometry.attributes
   const original = geometry.index
   if (!original || mesh.isInstancedMesh || original.count < 18000) return
   const source = original.array
-  const guard = batch === 96 ? 2 : 0.5
+  const guard = angularGuard ? 0.65 : batch === 96 ? 2 : 0.5
   const span = 3 * batch
   const count = Math.ceil(source.length / span)
   const cells = []
@@ -23,7 +23,20 @@ export function partition(mesh, margin, batch = 192) {
     const end = Math.min(start + span, source.length)
     for (let i = start; i < end; i++)
       box.expandByPoint(vertex.fromBufferAttribute(position, source[i]))
-    cells.push(box.clone().expandByVector(margin))
+    const cell = box.clone().expandByVector(margin)
+    // A bank sweeps the tail kilometres from the socket. Pad each leaf
+    // by its own swept radius instead of rebuilding the entire draw list
+    // every time a distant extremity moves by the linear guard distance.
+    if (angularGuard) {
+      const { min, max } = cell
+      const radius = Math.hypot(
+        Math.max(Math.abs(min.x), Math.abs(max.x)),
+        Math.max(Math.abs(min.y), Math.abs(max.y)),
+        Math.max(Math.abs(min.z), Math.abs(max.z)),
+      )
+      cell.expandByScalar(radius * angularGuard)
+    }
+    cells.push(cell)
   }
   const bounds = cells.reduce((all, b) => all.union(b), new T.Box3())
   const lists = new WeakMap()
@@ -61,6 +74,14 @@ export function partition(mesh, margin, batch = 192) {
         const prev = list.planes.planes[i],
           next = clip.planes[i]
         const { x, y, z } = vertex.subVectors(prev.normal, next.normal)
+        // |deltaNormal dot position| <= angularGuard * radius. The
+        // constant term is separately covered by the linear guard.
+        if (
+          angularGuard &&
+          prev.constant >= next.constant &&
+          vertex.lengthSq() <= angularGuard * angularGuard
+        )
+          continue
         inside =
           prev.constant -
             next.constant +

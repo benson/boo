@@ -7,11 +7,14 @@ export async function ending({ mode }) {
   const frame = (t) => {
     p.door = t
     p.time = t + 2
+    if (t) p.sea.step()
     render()
   }
-  for (let i = 0; i < 360; i++) {
-    frame(2 + i / 60)
-    if (!(i % 10)) await new Promise(requestAnimationFrame)
+  // Advance from the first opening so the wet front, film and wake have
+  // the same history as the room. Yield often enough to retire GPU copies.
+  for (let i = 0; i < 480; i++) {
+    frame(i / 60)
+    if (!(i % 3)) await new Promise(requestAnimationFrame)
   }
   for (const [view, t, pitch, yaw] of [
     ['sea', 8, -0.45, 0],
@@ -20,7 +23,10 @@ export async function ending({ mode }) {
   ]) {
     p.pitch = pitch
     p.yaw = yaw
-    for (let i = Math.round(p.door * 60) + 1; i <= t * 60; i++) frame(i / 60)
+    for (let i = Math.round(p.door * 60) + 1; i <= t * 60; i++) {
+      frame(i / 60)
+      if (i < t * 60 && !(i % 3)) await new Promise(requestAnimationFrame)
+    }
     shots[mode + '-' + view] = renderer.domElement.toDataURL('image/webp', 0.97)
   }
   // Separate readback and capture from the timed intervals.
@@ -130,8 +136,20 @@ export async function ending({ mode }) {
   }
   for (let i = 0; i < 360 && timer.report().frames < 100; i++)
     await new Promise(requestAnimationFrame)
-  const { gpu, calls, frames, triangles } = timer.report()
+  const { gpu, calls, frames, triangles, time } = timer.report()
   const error = renderer.getContext().getError()
   if (frames < 95) throw Error('Too few timer samples ' + frames)
-  return { shots, samples, yawError, foam, error, frames, calls, triangles, gpu }
+  return {
+    shots,
+    samples,
+    yawError,
+    foam,
+    error,
+    frames,
+    calls,
+    triangles,
+    gpu,
+    time,
+    dispatches: p.sea.zones?.stats.submits,
+  }
 }

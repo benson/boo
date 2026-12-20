@@ -91,6 +91,7 @@ const u = {
   span: {},
   reset: {},
   pressure: {},
+  ocean: { value: false },
   walls: {},
   rates: {},
   history: {},
@@ -101,7 +102,10 @@ const shared = `
 uniform sampler2D shape,now,then,old,flux,rates,history,localRate;
 uniform vec2 dx;
 uniform float fraction,span,pressure;
-uniform bool reset,walls;
+uniform bool reset,walls,ocean;
+ // A free surface only excludes the immersed portion of the body.
+ // The rest of the emergent height belongs to the film, not the wake.
+ float immersed(float h){return ocean?min(300.,h):h;}
 const float L=${L},dt=${fluidStep},g=9.81;
 const ivec2 X=ivec2(1,0),Y=ivec2(0,1);
 vec2 profile(ivec2 i){
@@ -111,7 +115,7 @@ vec2 profile(ivec2 i){
 }
 float bed(ivec2 i,float a){
  float y=texelFetch(now,i,0).r;
- return (reset?y:mix(texelFetch(then,i,0).r,y,a))-300.;
+ return immersed(reset?y:mix(texelFetch(then,i,0).r,y,a))-300.;
 }
 float displaced(float y){return y>=-2.?L+2.+y:L*exp((y+2.)/L);}
 float reach(float h){return L*tanh(max(0.,h)/L);}
@@ -137,7 +141,7 @@ function program(code) {
 // Filter the signed volume CHANGE, never the collision surface.
 const split = program(`
 vec3 layers(float h){
- float y=displaced(h-300.);
+ float y=displaced(immersed(h)-300.);
  return vec3(min(L,y),clamp(y-L,0.,1.3),max(0.,y-L-1.3));
 }
 void main(){
@@ -356,6 +360,7 @@ export function advanceSwell(renderer, sea, tier) {
   else u.runoff.value.z = 0
   sea.spill = null
   u.pressure.value = sea.pressure ?? 1
+  u.ocean.value = sea.n === 13
   u.walls.value = sea.confined ?? true
   u.history.value = memory[0].texture
   renderer.setRenderTarget(transfer[0])
