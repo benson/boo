@@ -10,6 +10,8 @@ async function request(name, priority, signal) {
   const url = asset(name)
   const response = await fetch(packed ? url.replace('.glb?', '.glb.bin?') : url, {
     priority,
+    // Build-hashed URLs change whenever the corresponding bytes change.
+    cache: packed ? 'force-cache' : 'default',
     signal,
   })
   if (!response.ok) throw new Error('Cannot load ' + name + ' (' + response.status + ')')

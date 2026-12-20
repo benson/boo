@@ -2,6 +2,7 @@
 export const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 export class Startup {
   constructor() {
+    this.stages = []
     this.links = 0
     this.late = []
     this.hitches = []
@@ -29,6 +30,18 @@ export class Startup {
   reveal(now) {
     this.loading = false
     this.lastReveal = now
+    if (!this.firstReveal && this.trace) {
+      this.stages.push(['Reveal', Math.round(now)])
+      this.assets = performance
+        .getEntriesByType('resource')
+        .filter((e) => e.name.includes('/assets/') && !e.name.includes('/audio/'))
+        .map((e) => [
+          new URL(e.name).pathname.split('/').pop(),
+          Math.round(e.startTime),
+          Math.round(e.responseEnd),
+          e.transferSize,
+        ])
+    }
     this.firstReveal ??= now
     this.previous = now
     this.trace?.reset()
@@ -53,6 +66,8 @@ export class Startup {
       firstFrame: this.firstFrame,
       reveal: this.firstReveal,
       links: this.links,
+      stages: this.stages,
+      assets: this.assets ?? [],
       late: this.late,
       hitches: this.hitches,
       stalls: this.trace?.frames ?? [],
@@ -61,6 +76,9 @@ export class Startup {
 }
 export const startup = new Startup()
 export function progress(amount, stage) {
+  if (!startup.firstReveal && startup.stages.at(-1)?.[0] !== stage) {
+    startup.stages.push([stage, Math.round(performance.now())])
+  }
   const meter = document.querySelector('#progress')
   meter.value = amount
   document.querySelector('#stage').textContent = stage + ' · ' + Math.round(amount * 100) + '%'

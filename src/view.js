@@ -1,5 +1,6 @@
 import { experiment, omit } from './ablate.js'
 import { aperture, restrictPlanar } from './planar.js'
+import { watchPipelines, replay } from './pipelines.js'
 import { collect, prelinkProbe, textures, upload, warmBatch } from './warm.js'
 import { progress, nextFrame } from './startup.js'
 import { filmPasses } from './displacement.js'
@@ -7,6 +8,8 @@ import { horizontal, swellPasses } from './swell.js'
 import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
 import { retireDepth, waterRows, clipBands, sourceRect } from './tiles.js'
+import { boundaryStrip, boundaryBridge } from './boundary-bridge.js'
+import { setBoundaryCopy } from './readback.js'
 import { feedbackBridge } from './feedback-bridge.js'
 import { channel, sealCopies, transfers, setFeedbackBridge } from './readback.js'
 import { updateHall } from './hall-block.js'
@@ -15,7 +18,7 @@ import { humidify, reflection } from './glazing.js'
 import { limbPasses, showArm } from './arm.js'
 import { showPeeker } from './peekers.js'
 import { bubbles, entrain, beads, wetLens } from './entrainment.js'
-import { drawFluid, particlePasses } from './particle-view.js'
+import { prepareFluid, drawFluid, particlePasses } from './particle-view.js'
 import { prepareMPM, computeDevice, mpmReady, boundaryPass } from './mpm.js'
 import {
   setCluster,
@@ -54,6 +57,7 @@ import { panelPasses, reflectPanel } from './panels.js'
 import { clamp, gazeRate } from './game.js'
 
 export const renderer = new T.WebGLRenderer({ powerPreference: 'high-performance' })
+watchPipelines(renderer, new URLSearchParams(location.search).has('perf') && !experiment)
 initPerf(renderer)
 let feedback
 mpmReady.then(() => {
@@ -61,8 +65,12 @@ mpmReady.then(() => {
   const gl = renderer.getContext()
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   const metal = info && /Apple|Metal/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
-  if (device && (metal || new URLSearchParams(location.search).has('asyncFeedback'))) {
+  if (metal || new URLSearchParams(location.search).has('asyncFeedback')) {
     feedback = feedbackBridge(device, transfers)
+    if (device) {
+      setBoundaryCopy(boundaryBridge(device, transfers))
+      device.lost.then(() => setBoundaryCopy(null))
+    }
   }
 })
 document.body.prepend(renderer.domElement)
@@ -412,8 +420,18 @@ export async function prepareView(room, sea) {
   renderer.initRenderTarget(probeTarget)
   renderer.initRenderTarget(sight)
   if (sea) feedback?.prepare(sea)
-  prepareMPM(sea, quality)
+  prepareMPM(sea, quality, renderer)
+  if (n !== 13) {
+    const grid = quality.grid * 3
+    above.setSize(grid, grid)
+    const under = returnRay.value.renderTarget
+    under.setSize(Math.ceil(size.value.x * 0.5), Math.ceil(size.value.y * 0.5))
+    const drops = beads.value.renderTarget
+    drops.setSize(Math.floor(size.value.x * 0.66), Math.floor(size.value.y * 0.66))
+    for (const target of [above, under, drops]) renderer.initRenderTarget(target)
+  }
   if (readyRooms.has(n)) {
+    if (particle && n !== 13) prepareFluid(renderer, sea, size.value)
     progress(0.96, 'Preparing first frame')
     return
   }
@@ -461,7 +479,7 @@ export async function prepareView(room, sea) {
     [
       'display',
       [
-        ...(feedback ? [feedback.strip] : []),
+        ...(feedback ? [feedback.strip, boundaryStrip] : []),
         quadWith(post[0]),
         quadWith(post[1]),
         upscale.pass,
@@ -473,9 +491,10 @@ export async function prepareView(room, sea) {
   ]
   if (particle)
     common.push(
-      ['32', [boundaryPass]],
-      ['16', [fluid.depth, fluid.blur, fluid.composite]],
-      ['red16', [fluid.sum]],
+      ['32/1/0/none', [boundaryPass]],
+      ['16', [fluid.depth, fluid.composite]],
+      ['16/1/0/none', [fluid.blur]],
+      ['red16/1/0/none', [fluid.sum]],
     )
   await warmBatch(renderer, camera, common, 0.38, 0.62)
   const original = scene.environment
@@ -500,24 +519,34 @@ export async function prepareView(room, sea) {
     material.map = material.uniforms.t2D.value = submerged.value
     hall.push(new T.Mesh(new T.PlaneGeometry(2, 2).deleteAttribute('normal'), material))
   }
-  for (const [i, tier] of [tiers.high, tiers.low].entries()) {
+  // Snapshot the light lists before queueing. One asynchronous completion
+  // barrier lets the driver overlap all four hall variants.
+  const groups = []
+  const roomPasses = hall.filter((o) => o.material !== water.material)
+  for (const tier of [tiers.high, tiers.low]) {
     setCluster(scene, tier)
-    scene.environment = null
-    const roomPasses = hall.filter((o) => o.material !== water.material)
-    await warmBatch(renderer, camera, [['16', roomPasses, scene]], 0.66 + i * 0.14, 0.72 + i * 0.14)
-    scene.environment = placeholder.texture
-    const groups = [
-      ['8', roomPasses, scene],
-      ['16', hall, scene],
-      ['16/1/0/stencil', [...roomPasses, aperture], scene],
-    ]
+    const world = {
+      children: scene.children.filter((o) => o.isLight),
+      fog: scene.fog,
+      environment: null,
+    }
+    const lit = { ...world, environment: placeholder.texture }
+    groups.push(
+      ['16', roomPasses, world],
+      ['8', roomPasses, lit],
+      ['16', hall, lit],
+      ['16/1/0/stencil', [...roomPasses, aperture], lit],
+    )
     if (tier.samples)
-      groups.push(['16/1/4', hall, scene], ['16/1/4', animal.list], ['16/1/4', sprayPasses])
+      groups.push(['16/1/4', hall, lit], ['16/1/4', animal.list], ['16/1/4', sprayPasses])
     if (particle && tier.samples) groups.push(['16/1/4', [fluid.composite]])
-    await warmBatch(renderer, camera, groups, 0.72 + i * 0.14, 0.8 + i * 0.14)
   }
+  await warmBatch(renderer, camera, groups, 0.66, 0.94)
   setCluster(scene, quality)
   scene.environment = original
+  progress(0.95, 'Warming pipeline states')
+  if (particle && n !== 13) prepareFluid(renderer, sea, size.value)
+  await replay(renderer)
   readyRooms.add(n)
   progress(0.96, 'Preparing first frame')
   await nextFrame()

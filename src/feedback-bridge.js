@@ -45,8 +45,27 @@ export function feedbackBridge(device, stats) {
     serial = 0,
     applied = 0,
     cursor = 0
-  device.lost.then(() => {
-    disabled = true
+  let worker
+  const jobs = new Map()
+  async function offThread(source, height, id) {
+    if (!worker) {
+      worker = new Worker(new URL('./feedback-worker.js', import.meta.url), { type: 'module' })
+      worker.onmessage = ({ data }) => {
+        jobs.get(data.id)(data.bytes)
+        jobs.delete(data.id)
+      }
+    }
+    const image = await createImageBitmap(source, 0, source.height - height, width, height, {
+      imageOrientation: 'flipY',
+      colorSpaceConversion: 'none',
+    })
+    return new Promise((resolve) => {
+      jobs.set(id, resolve)
+      worker.postMessage({ id, image }, [image])
+    })
+  }
+  device?.lost.then(() => {
+    device = null
   })
   function enqueue(renderer, w, array, owner, done) {
     const canvas = renderer.domElement
@@ -76,13 +95,15 @@ export function feedbackBridge(device, stats) {
     return true
   }
   function fail(error) {
-    disabled = true
-    console.warn('Falling back to fenced WebGL feedback', error)
+    disabled = !device
+    device = null
+    console.warn('Async feedback transfer failed', error)
   }
   // A gaze-only packet is one row. Never shrink a water slot for it.
   // On displays faster than the fluid clock this used to destroy both
   // resources on practically every packet.
   function reserve(slot, height) {
+    if (!device) return
     const bytes = width * height * 4
     if (slot.bytes >= bytes || slot.busy) return
     slot.texture?.destroy()
@@ -124,27 +145,32 @@ export function feedbackBridge(device, stats) {
         renderer.setViewport(0, 0, renderer.domElement.width, renderer.domElement.height)
       }
       const source = renderer.domElement
-      device.queue.copyExternalImageToTexture(
-        { source, origin: [0, source.height - height], flipY: true },
-        { texture: slot.texture },
-        size,
-      )
-      const encoder = device.createCommandEncoder()
-      encoder.copyTextureToBuffer(
-        { texture: slot.texture },
-        { buffer: slot.buffer, bytesPerRow: width * 4 },
-        size,
-      )
-      device.queue.submit([encoder.finish()])
+      const gpu = device
+      let transfer
+      if (gpu) {
+        device.queue.copyExternalImageToTexture(
+          { source, origin: [0, source.height - height], flipY: true },
+          { texture: slot.texture },
+          size,
+        )
+        const encoder = device.createCommandEncoder()
+        encoder.copyTextureToBuffer(
+          { texture: slot.texture },
+          { buffer: slot.buffer, bytesPerRow: width * 4 },
+          size,
+        )
+        device.queue.submit([encoder.finish()])
+        transfer = slot.buffer
+          .mapAsync(GPUMapMode.READ)
+          .then(() => new Uint8Array(slot.buffer.getMappedRange()))
+      } else transfer = offThread(source, height, id)
       slot.busy = true
-      slot.buffer
-        .mapAsync(GPUMapMode.READ)
-        .then(() => {
+      transfer
+        .then((data) => {
           try {
             if (disabled || id <= applied) return
             applied = id
             const t = performance.now()
-            const data = new Uint8Array(slot.buffer.getMappedRange())
             if (slot.water) {
               const { array, owner, done } = slot.water
               for (let i = 0; i < n; i++) {
@@ -159,11 +185,12 @@ export function feedbackBridge(device, stats) {
               for (let i = 0; i < part.array.length; i += 4) part.array[i] = data[offset + i]
               part.done(part.array, part.owner)
             }
-            stats.asyncReads++
+            if (gpu) stats.asyncReads++
+            else stats.workerReads++
             stats.bytes += bytes
             stats.apply += performance.now() - t
           } finally {
-            slot.buffer.unmap()
+            if (gpu) slot.buffer.unmap()
           }
         })
         .catch(fail)

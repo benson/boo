@@ -29,11 +29,17 @@ try {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
-  await page.goto(server.resolvedUrls.local[0] + '?room=1&perf&quality=balanced&asyncFeedback')
+  const diagnostic = process.env.PLAIN ? '' : '&perf'
+  await page.goto(
+    server.resolvedUrls.local[0] + '?room=1&quality=balanced&asyncFeedback' + diagnostic,
+  )
   await page.waitForFunction(() => window.cold.reveal, null, { timeout: 180000 })
   await page.evaluate(() => window.ride())
   await page.waitForTimeout(12500)
-  const data = await page.evaluate(() => ({ log: window.cold, report: window.booPerf.text() }))
+  const data = await page.evaluate(() => ({
+    log: window.cold,
+    report: window.booPerf?.text() ?? 'No profiler',
+  }))
   const gaps = data.log.gaps.sort((a, b) => a - b)
   console.log(data.report)
   console.log({

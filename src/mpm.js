@@ -1,6 +1,6 @@
 import { startup } from './startup.js'
 import { traceDevice } from './hitches.js'
-import { readBoundary } from './readback.js'
+import { readBoundary, transfers } from './readback.js'
 import { readMPMTimes, enabled, currentFrame, deviceInfo } from './perf.js'
 import { hulls } from './boundaries.js'
 import { speed } from './waves.js'
@@ -386,6 +386,12 @@ function allocate(config, sea) {
     staging,
     timer,
     packet,
+    dirty: Array.from({ length: zones }, () => ({
+      left: patch,
+      top: Infinity,
+      right: 0,
+      bottom: 0,
+    })),
     tex,
     origins: [],
     tick: 0,
@@ -504,6 +510,7 @@ async function compute(m, grid, steps, f) {
       config,
       grid,
       speed ** 2 / 9.81,
+      m.dirty,
     )
     m.points.set(new Uint16Array(ready, bytes, draw / 2))
     m.drawCount = draw / 8
@@ -531,14 +538,67 @@ async function compute(m, grid, steps, f) {
   }
 }
 
-export function receive(sea, uniforms) {
+// The ledger is RGBA32F. Include the previous footprint so cells that
+// ceased depositing get overwritten by exact zeros, even after a gap.
+export function uploadLedger(renderer, m) {
+  const gl = renderer.getContext()
+  const handle = renderer.properties.get(m.tex).__webglTexture
+  if (!handle) {
+    m.tex.source.dataReady = false
+    m.tex.needsUpdate = true
+    try {
+      renderer.initTexture(m.tex)
+    } finally {
+      m.tex.source.dataReady = true
+    }
+  }
+  if (!m.hasFlux) return
+  renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(m.tex).__webglTexture)
+  gl.pixelStorei(gl.UNPACK_ROW_LENGTH, patch)
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+  let bytes = 0
+  try {
+    for (const rect of m.dirty) {
+      const { left, top, right, bottom } = rect
+      const old = rect.previous
+      const x = Math.min(left, old?.left ?? patch),
+        y = Math.min(top, old?.top ?? Infinity)
+      const w = Math.max(right, old?.right ?? 0) - x,
+        h = Math.max(bottom, old?.bottom ?? 0) - y
+      if (w > 0) bytes += w * h * 16
+      if (w > 0)
+        gl.texSubImage2D(
+          gl.TEXTURE_2D,
+          0,
+          x,
+          y,
+          w,
+          h,
+          gl.RGBA,
+          gl.FLOAT,
+          m.packet,
+          4 * (y * patch + x),
+        )
+      rect.previous = { left, top, right, bottom }
+      rect.left = patch
+      rect.top = Infinity
+      rect.right = rect.bottom = 0
+    }
+  } finally {
+    transfers.peakLedgerBytes = Math.max(transfers.peakLedgerBytes, bytes)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+    renderer.state.unbindTexture()
+  }
+}
+export function receive(sea, uniforms, renderer) {
   uniforms.patchCount.value = 0
   const m = sea.zones
   if (!api || !m?.available || m !== engine) return null
   m.available = false
   m.stats.received++
   m.stats.lagTicks += Math.round((sea.time - m.time) * 60)
-  m.tex.needsUpdate = true
+  uploadLedger(renderer, m)
   uniforms.patchCount.value = m.origins.length
   m.origins.forEach((o, i) => uniforms.patchOrigin.value[i].fromArray(o.cell))
   m.visible = m.active > 0
@@ -561,12 +621,17 @@ function markResolved(m, sea) {
     for (const jet of e.fan) jet.resolved = true
   }
 }
-export function prepareMPM(sea, tier) {
+export function prepareMPM(sea, tier, renderer) {
   if (!api || !sea || engine?.busy || sea.isolated || sea.exchange) return
   const config = budgets[tier.grid > 400 ? 2 : tier.grid > 200 ? 1 : 0]
   if (engine?.sea !== sea || (engine.config !== config && !engine.active)) {
     engine?.dispose()
     engine = sea.zones = allocate(config, sea)
+    if (renderer) {
+      uploadLedger(renderer, engine)
+      boundary.setSize(side, side * 2 * config.zones)
+      renderer.initRenderTarget(boundary)
+    }
   }
 }
 export function dispatch(renderer, sea, p, tier, output, bed, grid) {
@@ -584,7 +649,7 @@ export function dispatch(renderer, sea, p, tier, output, bed, grid) {
   const { dx } = m.config
   markResolved(m, sea)
   m.origins.forEach((o, i) => u.origins.value[i].set(o.x, o.y, o.s, 0))
-  boundary.setSize(side, side * 2 * n)
+  boundary.setSize(side, side * 2 * m.config.zones)
   u.mask.value = grid.texture
   u.height.value = output.texture
   u.velocity.value = output.textures[1]

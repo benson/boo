@@ -124,6 +124,40 @@ export function fluidMaterial(camera, water) {
   }
   return material
 }
+function bindParticles(m) {
+  if (previous !== m) {
+    previous = m
+    version = -1
+    points.geometry.dispose()
+    points.geometry = new T.BufferGeometry()
+    points.geometry.setAttribute(
+      'parcel',
+      new T.Float16BufferAttribute(m.points, 4).setUsage(T.DynamicDrawUsage),
+    )
+  }
+}
+export function prepareFluid(renderer, sea, size) {
+  const w = Math.ceil(size.x * 0.6),
+    h = Math.ceil(size.y * 0.6)
+  backdrop.setSize(size.x, size.y)
+  renderer.initRenderTarget(backdrop)
+  for (const rt of [front, thickness, fluid]) {
+    rt.setSize(w, h)
+    renderer.initRenderTarget(rt)
+  }
+  if (!sea?.zones) return
+  bindParticles(sea.zones)
+  points.geometry.setDrawRange(0, 1)
+  params.value.set(1, 0.04, h)
+  points.material = depth
+  renderer.setRenderTarget(front)
+  renderer.render(points, new T.Camera())
+  points.material = sum
+  renderer.setRenderTarget(thickness)
+  renderer.render(points, new T.Camera())
+  renderer.setRenderTarget(null)
+  version = -1
+}
 export function drawFluid(renderer, camera, hdr, sea, water) {
   const m = sea.zones
   if (!m?.visible) return
@@ -143,16 +177,7 @@ export function drawFluid(renderer, camera, hdr, sea, water) {
     return
   fluidMaterial(camera, water)
   material.uniforms.inverseLens.value = camera.projectionMatrixInverse
-  if (previous !== m) {
-    previous = m
-    version = -1
-    points.geometry.dispose()
-    points.geometry = new T.BufferGeometry()
-    points.geometry.setAttribute(
-      'parcel',
-      new T.Float16BufferAttribute(m.points, 4).setUsage(T.DynamicDrawUsage),
-    )
-  }
+  bindParticles(m)
   if (version !== m.version) {
     const attr = points.geometry.attributes.parcel
     attr.array.set(m.points.subarray(0, m.drawCount * 4))
