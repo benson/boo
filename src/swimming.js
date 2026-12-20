@@ -16,6 +16,12 @@ export function access(blocks, n, foundations = []) {
     const { type, w, l, s, x, angle } = b
     if (type === 'ledge') {
       if (Math.round((angle * 10) / Math.PI) % 3 === 1) add(b, -sin(angle), cos(angle), l / 2)
+    } else if (type === 'span') {
+      // Board the outboard face of the gallery bridge. A ladder on the
+      // flight itself would be inside the twin hulls, unreachable from outside.
+      add(b, 0, 1, l / 2)
+    } else if (type === 'tile' && n === 4 && b.dock) {
+      continue
     } else if (type === 'service') {
       for (const station of [12, 24, 36])
         add(b, -Math.sign(x), 0, w / 2, (station - s) * -Math.sign(x))
@@ -34,8 +40,7 @@ export function access(blocks, n, foundations = []) {
     } else if (
       ['tile', 'wet', 'marker', 'refuge', 'shadow', 'bench', 'stage', 'beam', 'raft'].includes(type)
     ) {
-      if ((n === 1 || n === 9 || n === 11 || n === 4 || (n === 3 && type === 'tile')) && i++ % 2)
-        continue
+      if ((n === 1 || n === 9 || n === 11 || (n === 3 && type === 'tile')) && i++ % 2) continue
       const side = ladders.length % 2 ? 1 : -1
       add(b, side, 0, w / 2)
       if (n === 3 || n === 12 || n === 6) add(b, -side, 0, w / 2)
@@ -149,6 +154,17 @@ export function paddle(p, blocks, n, inputX, inputS, surface, dt, up = 0) {
   }
   p.roof = Infinity
   for (const b of masonry) exclude(p, b, -0.56)
+  for (const b of sea.bodies ?? [])
+    if (b.dock) {
+      for (const side of [-1, 1]) {
+        const offset = (side * (b.w - b.beam)) / 2
+        exclude(
+          p,
+          { x: b.x + offset, s: b.s, w: b.beam, l: b.l },
+          b.rig.dz - b.draft + offset * b.roll - b.tilt * (p.s - b.s),
+        )
+      }
+    }
   for (const b of blocks) {
     if (b.y < -0.1 || b.y > 1.5 || b.w < 0.4 || b.type === 'towel' || b.type === 'barrier') continue
     exclude(p, b, b.floating ? -0.21 : b.y - 0.36)

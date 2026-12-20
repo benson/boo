@@ -43,12 +43,12 @@ export function spawn(n) {
   return p
 }
 
-// Only use solid, stationary landings for a retry. Never restore the
-// timing of a hazard, active stare, drowning or a moving platform.
+// Retry at the authored berth. Never save the instantaneous motion
+// of the hull, the timing of a hazard, active stare or drowning.
 export function retryPoint(n, ground) {
   if (!ground) return
-  if (n === 2 && ground.type === 'tile' && ground.s === 53)
-    return { s: 53, x: ground.x, y: ground.top, crossing: 25 }
+  if (n === 2 && ground.type === 'tile' && (ground.s0 ?? ground.s) === 53)
+    return { s: 53, x: ground.x0 ?? ground.x, y: ground.top, crossing: 25 }
   if (n === 8 && ground.type === 'ledge' && Math.abs(ground.angle - Math.PI) < 0.01)
     return { s: ground.s, x: ground.x, y: ground.top, yaw: 1.73 }
 }
@@ -296,8 +296,8 @@ export function tick(p, blocks, room, length, keys, dt) {
     }
     p.y += dt * 2.4
     p.x += (b.x - p.x) * dt * 9
-    if (p.y >= b.top) {
-      p.y = b.top
+    if (p.y >= b.y) {
+      p.y = b.y
       p.s = b.s
       p.grounded = b
       p.ladder = null
@@ -364,8 +364,8 @@ export function tick(p, blocks, room, length, keys, dt) {
     }
     if (
       ['seat', 'ladder'].includes(b.type) &&
-      p.y >= b.base - 0.05 &&
-      p.y < b.top - 0.1 &&
+      p.y >= b.base + (b.dock && b.base > 1 ? b.y - b.top : 0) - 0.08 &&
+      p.y < b.y - 0.1 &&
       vs > 0 &&
       p.s < b.s
     ) {
@@ -378,7 +378,7 @@ export function tick(p, blocks, room, length, keys, dt) {
       !b.floating &&
       b !== p.grounded &&
       !['seat', 'ladder'].includes(b.type) &&
-      b.top > p.y + 0.04 &&
+      (b.dock ? b.y : b.top) > p.y + 0.04 &&
       p.y + 1.8 > b.top - 0.6
     ) {
       if (!overlaps(b, oldX, p.s)) p.x = oldX
@@ -402,7 +402,11 @@ export function tick(p, blocks, room, length, keys, dt) {
     const h = height(b, p)
     // A rising or tilted float can sweep through a falling foot between
     // ticks. Compare the previous contact pair in its own coordinates.
-    const prior = b.floats ? footing(b, oldS, b.stepped === p.time ? 'oldY' : 'y') + floatRadius : h
+    const prior = b.dock
+      ? h + (b.previousY ?? b.y) - b.y
+      : b.floats
+        ? footing(b, oldS, b.stepped === p.time ? 'oldY' : 'y') + floatRadius
+        : h
     if (
       h > top &&
       (p.grounded === b ||

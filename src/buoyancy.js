@@ -8,6 +8,7 @@ const bound = (v, d) => max(-d, min(v, d))
 const masses = { noodle: 14, raft: 140, ring: 88, pad: 425 }
 const roofs = [0, 3.88, 4.56, 6.24, 16.6, 4.85, 9.4, 5.26, 17, 6.45, 8.2, 4.85, 17.6]
 export function suspended(b, n) {
+  if (b.dock) return false
   return (
     (b.type === 'tile' && b.l < 5 && n !== 2) ||
     ['wet', 'beam', 'bench', 'partition', 'stage', 'wash', 'refuge', 'marker'].includes(b.type)
@@ -16,6 +17,8 @@ export function suspended(b, n) {
 // Captive guides and cable stops, in metres. The vertical allowance
 // includes the maximum tilt at the edge of the player's contact footprint.
 export function travelLimit(b, n) {
+  if (b.dock && n === 2) return [0.083, 0.28]
+  if (b.dock) return n === 4 ? [0.052, 0.094] : [0.083, 0.16]
   if (suspended(b, n)) return [0.092, 0.044]
   // Cable contact is sampled locally. Reserve the entire normal draft
   // through to the swim transition for route planning.
@@ -28,13 +31,42 @@ export function basinFor(p, n, length, blocks) {
     const sea = new Basin(n, length)
     Object.defineProperty(p, 'sea', { value: sea })
     sea.bodies = blocks.filter((b) => suspended(b, n) || masses[b.type])
+    // The tower's eight standing surfaces share one metacentric frame.
+    // The other docks have one passenger deck per pair of floats.
+    const boats = blocks
+      .filter((b) => b.waterplane)
+      .map((deck) => {
+        const [x, s, w, l, draft, beam, top] = deck.waterplane
+        return {
+          dock: deck.dock,
+          members: blocks.filter((b) => b.dock === deck.dock),
+          type: 'pontoon',
+          floating: true,
+          beam,
+          draft,
+          area: 2 * beam * l,
+          top,
+          x,
+          s,
+          w,
+          l,
+          x0: x,
+          s0: s,
+          y: top,
+          roll: 0,
+          tilt: 0,
+          drop: 0,
+        }
+      })
+    sea.bodies.push(...boats)
     sea.cables = blocks.filter((b) => b.type === 'rope')
-    for (const b of sea.cables) rigCable(b)
+    for (const b of sea.cables) rigCable(b, blocks)
     sea.edges = blocks.filter(
-      (b) => !b.floats && b.top < 1.55 && b.type !== 'barrier' && b.type !== 'towel',
+      (b) => !b.dock && !b.floats && b.top < 1.55 && b.type !== 'barrier' && b.type !== 'towel',
     )
+    sea.edges.push(...boats)
     for (const b of sea.bodies) {
-      const mass = masses[b.type] || 420
+      const mass = b.dock ? 1000 * b.area * b.draft : masses[b.type] || 420
       const [travel, heave] = travelLimit(b, n)
       b.rig = {
         mass,
@@ -52,6 +84,13 @@ export function basinFor(p, n, length, blocks) {
         pitch: 0,
         contact: 0,
         stress: 0,
+      }
+      if (b.dock) {
+        b.rig.ix = ((b.w - b.beam) / 2) ** 2
+        b.rig.is = b.l ** 2 / 12
+        b.rig.cx = b.x
+        b.rig.cs = b.s
+        for (const m of b.members) m.rig = b.rig
       }
     }
   }
@@ -86,11 +125,12 @@ function contacts(sea) {
 
 function body(b, p, sea, tide) {
   const r = b.rig,
-    on = p.grounded === b,
+    on = p.grounded?.rig === r,
     payload = on ? 72 : 0,
     mass = r.mass + payload
-  const w = b.w * 0.39,
-    l = b.l * 0.39
+  // Sample over each log, never in the open channel between them.
+  const w = b.dock ? (b.w - b.beam) / 2 : b.w * 0.39,
+    l = b.dock ? b.l / Math.sqrt(12) : b.l * 0.39
   const baseX = b.type === 'pad' ? b.x - r.dx : b.x0,
     baseS = b.type === 'pad' ? b.s - r.ds : b.s0
   let force = 0,
@@ -103,7 +143,7 @@ function body(b, p, sea, tide) {
   // Four waterplane elements. Static displacement balances the bare hull.
   // Compression changes both lift and drag. Suspended trays only see
   // hydrodynamic forces when a crest actually wets the underside.
-  const area = r.hung ? b.w * b.l * 0.23 : max(0.63, b.w * b.l * 0.65)
+  const area = b.area ?? (r.hung ? b.w * b.l * 0.23 : max(0.63, b.w * b.l * 0.65))
   const k = 9810 * area
   const damping = 1.46 * Math.sqrt(k * mass)
   for (let i = -1; i <= 1; i += 2)
@@ -116,10 +156,15 @@ function body(b, p, sea, tide) {
       const v = sea.sample(wx, ws, sea.v)
       const height = r.dz + x * b.roll - s * b.tilt
       const immersion = h - height
-      const wet = r.hung ? max(0, immersion - keel) : max((-r.mass * 9.81) / k, immersion)
+      const wet = b.dock
+        ? max(-b.draft, min(b.top, immersion))
+        : r.hung
+          ? max(0, immersion - keel)
+          : max((-r.mass * 9.81) / k, immersion)
       if (r.hung && !wet) continue
       const speed = r.vz + x * r.spin - s * r.pitch
-      const lift = (k * wet + damping * (v - speed)) * 0.25
+      const coupling = b.dock ? min(1, (b.draft + wet) / b.draft) : 1
+      const lift = (k * wet + coupling * damping * (v - speed)) * 0.25
       force += lift
       roll += x * lift
       pitch -= s * lift
@@ -127,10 +172,10 @@ function body(b, p, sea, tide) {
       dragX += sea.sample(wx, ws, sea.u) * 0.56 - i * pressure
       dragS += sea.sample(wx, ws, sea.w) * 0.56 - j * pressure
     }
-  const dx = bound(p.x - b.x, w),
-    ds = bound(p.s - b.s, l)
+  const dx = bound(p.x - b.x, b.dock ? b.w / 2 : w),
+    ds = bound(p.s - b.s, b.dock ? b.l / 2 : l)
   const grip = p.grab
-  const load = grip?.support === b ? grip.load : 0
+  const load = grip?.support?.rig === r ? grip.load : 0
   if (load) {
     // About 600 litres of exposed tissue bearing on the near lip.
     const normal = load * 600 * 9.81
@@ -151,8 +196,14 @@ function body(b, p, sea, tide) {
     pitch -= (b.tilt * 34000 + r.pitch * 5200) * l * l
   }
   const f = 9.81 / max(0.8, r.length)
-  r.vx += (dragX - (r.hung ? f : 10) * r.dx - 2.4 * r.vx) * dt
-  r.vs += (dragS - (r.hung ? f : 10) * r.ds - 2.4 * r.vs) * dt
+  // The bridles hang slack for the first third of travel, then stretch.
+  const tension = b.dock
+    ? 47 * max(0, 1 - (0.33 * r.travel) / max(0.001, hypot(r.dx, r.ds)))
+    : r.hung
+      ? f
+      : 10
+  r.vx += (dragX - tension * r.dx - 2.4 * r.vx) * dt
+  r.vs += (dragS - tension * r.ds - 2.4 * r.vs) * dt
   r.vz += (force / mass) * dt
   r.spin += (roll / (mass * max(0.06, w * w))) * dt
   r.pitch += (pitch / (mass * max(0.06, l * l))) * dt
@@ -168,11 +219,14 @@ function body(b, p, sea, tide) {
   }
   r.dz += r.vz * dt
   const allowance = r.heave + (p.death ? 0.34 * load : 0)
-  if (abs(r.dz) > allowance * 0.56) {
-    r.dz = bound(r.dz, allowance * 0.56)
+  // The lap pontoons need more upward scope on the long pool seiche.
+  const trim = b.dock && sea.n === 2 ? 0.16 : r.heave
+  const limit = (trim + allowance - r.heave) * 0.22
+  const stop = allowance - 2 * limit
+  if (abs(r.dz) > stop) {
+    r.dz = bound(r.dz, stop)
     r.vz *= 0.25
   }
-  const limit = allowance * 0.22
   b.roll = bound(b.roll + r.spin * dt, Math.atan(limit / (b.w * 0.5 + 0.3)))
   b.tilt = bound(b.tilt + r.pitch * dt, Math.atan(limit / (b.l * 0.5 + 0.3)))
   r.spin = bound(r.spin, 1.2)
@@ -193,6 +247,21 @@ function body(b, p, sea, tide) {
   if (sea.time >= (r.nextSound || 0) && abs(b.roll - (r.creak || 0)) > 0.002) {
     r.creak = b.roll
     r.nextSound = sea.time + 0.38
+  }
+  if (b.dock) {
+    for (const m of b.members) {
+      m.previousY = m.y
+      m.x = m.x0 + r.dx
+      m.s = m.s0 + r.ds
+      m.roll = b.roll
+      m.tilt = b.tilt
+      m.y = m.top + r.dz + (m.x0 - b.x0) * b.roll - (m.s0 - b.s0) * b.tilt
+    }
+    // The GPU sweep integrates both waterplanes. The offline basin has
+    // only impulse inputs, so return the swept volume at the hulls there.
+    if (!sea.stream && abs(r.vz) > 0.005)
+      for (const sign of [-1, 1]) sea.impulse(b.x + sign * w, b.s, 0.52, -dt * r.vz * b.area * 0.25)
+    return
   }
   const draft = r.hung ? keel : b.type === 'pad' ? -0.15 : -0.04
   const contact = sea.sample(b.x, b.s) + tide(p.time, b.s) - draft - r.dz + b.drop
@@ -242,10 +311,9 @@ export function solve(p, blocks, n, length, tide) {
       }
   sea.step(tide)
   contacts(sea)
+  for (const b of sea.bodies) body(b, p, sea, tide)
+  // Set the wire endpoints after their fairleads have moved this tick.
   for (const b of sea.cables) stepCable(b, p, sea)
-  for (const b of sea.bodies) {
-    body(b, p, sea, tide)
-  }
   if (!sea.stream) breaks(sea, p, tide)
 }
 
@@ -256,11 +324,18 @@ export function land(p, b, v) {
   const energy = min(1, v / 5)
   if (b.rig) {
     const r = b.rig
-    r.vz -= ((energy * 72 * v) / (r.mass + 72)) * 0.26
+    const impulse = ((energy * 72 * v) / (r.mass + 72)) * (b.dock ? 0.53 : 0.26)
+    r.vz -= impulse
+    if (b.dock) {
+      const dx = p.x - r.cx - r.dx,
+        ds = p.s - r.cs - r.ds
+      r.spin -= (impulse * dx) / r.ix
+      r.pitch += (impulse * ds) / r.is
+    }
     r.vx += 0.049 * p.vx * energy
     r.vs += 0.049 * p.vs * energy
   }
-  if (b.type !== 'pad' && b.top < 1.5 && (!sea.stream || (b.rig && !b.rig.hung))) {
+  if (!b.dock && b.type !== 'pad' && b.top < 1.5 && (!sea.stream || (b.rig && !b.rig.hung))) {
     const s = b.s - bound(b.l * 0.5, 1.2)
     sea.impact(p.x, s, energy * (b.floating ? 2.6 : 0.88))
   }

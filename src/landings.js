@@ -112,7 +112,7 @@ export function fitLandings(hall, n, blocks) {
   }
   strips.forEach((strip, i) => {
     update(strip, i)
-    if (strip.b.model || suspended(strip.b, n)) moving.push(i)
+    if (strip.b.dock || strip.b.model || suspended(strip.b, n)) moving.push(i)
   })
   batch.instanceMatrix.needsUpdate = true
   return () => {

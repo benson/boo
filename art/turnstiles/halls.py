@@ -3,7 +3,7 @@
 from math import cos, pi, sin
 
 import bpy
-import rigging
+from pontoons import hull, deck_top, trestle
 from lido_kit import (
     area,
     box,
@@ -18,7 +18,7 @@ from lido_kit import (
     room,
     shell,
     strip,
-    suspend,
+    moving,
     tube,
     wall,
 )
@@ -187,33 +187,8 @@ def basin(h, bays, accent):
             )
 
 
-def landing(x, y, top, w, l, mat="Porcelain", kind="tile", base=None):
-    obj = collider(x, y, top, w, l, kind)
-    if base is not None:
-        obj["base"] = base
-    wall(x, y, top - 0.17, w - 0.04, l - 0.04, 0.28)
-    wall(x, y, top - 0.062, w, l, 0.124, mat, 0.027)
-    box(x, y, top - 0.176, w - 0.015, l - 0.015, 0.069, "Petrol" if mat == "Glaze" else "Pink")
-    for d in [-1, 1]:
-        box(x, y + d * (l / 2 - 0.04), top - 0.041, w, 0.085, 0.082, "Milk", 0.024, seg=3)
-    if room == 3:
-        suspend(x, y, w, l, top - 0.31, 6.24)
-
-
 def lap():
     basin(4.56, 18, "Iris")
-
-    # Three lanes share each pair of wall-to-wall rolled joists.
-    for j in range(9):
-        for d in [-1, 1]:
-            s = 13 + j * 10 + d * 0.65
-            rigging.span(box, 0, s, 0.13, 17.75)
-            for sign in [-1, 1]:
-                box(sign * 8.74, s, 0.17, 0.16, 0.35, 0.29, "Steel")
-            for x in [-2, 2]:
-                rod((x, s, 0.13), (x, s, 4.56), 0.023, "Chrome")
-                rod((x, s, 0.08), (x, s, 0.34), 0.047, "Petrol")
-                box(x, s, 4.52, 0.18, 0.22, 0.1, "Steel")
 
     # One repeating metre of lane divider. Rounded bobbins, cable, collars.
     def spool(profile, mat):
@@ -237,11 +212,16 @@ def lap():
             floating("rope", x, 8 + i * 10, 0.32, 0.15, 8)
             if i < 9:
                 y = 13 + i * 10
-                landing(lane, y, 0.5, 2, 2)
-                for d in [-1, 1]:
-                    sx = lane - d * (x - lane)
-                    rod((sx, y + d * 0.96, 0.25), (sx, y + d * 1.05, 0.25), 0.112, "Chrome")
-                label(lane, y - 1, 0.308, str(i + 1).zfill(2), 0.15, "Petrol")
+                slot = 1 + i + 9 * (1 + lane // 4)
+                obj = collider(lane, y, 0.5, 2, 2)
+                hull(obj, slot, lane, y, 1.86, 1.89, 0.16, 0.52, 0.126)
+                with moving(-slot):
+                    deck_top(lane, y, 0.5, 2, 2, "Iris" if i % 3 else "Pink")
+                    for d in [-1, 1]:
+                        sx = lane - d * (x - lane)
+                        box(sx, y + d * 0.941, 0.218, 0.14, 0.103, 0.137, "Steel")
+                        rod((sx, y + d * 0.94, 0.17), (sx, y + d * 1.01, 0.17), 0.044, "Chrome")
+                    label(lane, y - 1.002, 0.341, str(i + 1).zfill(2), 0.135, "Petrol")
     # Suspended backstroke flags. Double sided folded pennants.
     for y in [7, 37, 67, 97]:
         rod((-8.8, y, 3.28), (8.8, y, 3.28), 0.018, "Steel", 8)
@@ -391,8 +371,12 @@ def fountains():
     basin(6.24, 9, "Pink")
     float_kit()
     for i in range(4):
-        landing(0, 5.8 + i * 3.6, 1.12 + i * 0.62, 2, 3.6)
-        box(0, 4.007 + i * 3.6, 0.86 + i * 0.62, 1.96, 0.045, 0.14, "Iris")
+        y, top = 5.8 + i * 3.6, 1.12 + i * 0.62
+        obj = collider(0, y, top, 2, 3.3)
+        hull(obj, i + 1, 0, y, 2.51, 3.25, 0.19 + i * 0.023, 0.55, 0.28)
+        with moving(-i - 1):
+            trestle(0, y, 0.866, 1.415, 0.387, top - 0.23, 0.11)
+            deck_top(0, y, top, 2, 3.3, "Iris")
     for x, y, key in [
         (0, 22.5, "raft"),
         (0.45, 26.68, "ring"),
@@ -436,8 +420,19 @@ def chair(i, x):
     last = i == 3
     obj = collider(x, y, top, 0.8, 0.8, "ladder" if last else "seat")
     obj["base"] = z
-    collider(x, y + 1.6, top, 2.5, 2.4)
-    suspend(x, y + 1.6, 2.5, 2.4, top - 0.44, 16.6)
+    obj["dock"] = 1
+    deck_col = collider(x, y + 1.6, top, 2.5, 2.4)
+    deck_col["dock"] = 1
+    # A single ballasted catamaran carries all four flights. The first
+    # landing projects over the apron, with the runners clear either side.
+    if i == 0:
+        hull(deck_col, 1, 0, 10.55, 6.18, 15.1, 0.43, 0.984, 0.38)
+    mid, half = (4.97, 0.64) if i == 0 else (y + 1.6, 1.01)
+    trestle(x, mid, 1.09, half, 0.48, top - 0.44, 0.157)
+    for d in (-1, 1):
+        box(0, mid + d * half, 0.474, 5.96, 0.187, 0.171, "Steel")
+    for side in (-1, 1):
+        box(side * 2.67, y + 1.51, 0.424, 0.21, 3.96, 0.115, "Petrol")
     wall(x, y + 1.6, top - 0.22, 2.5, 2.4, 0.44)
     box(x, y + 1.6, top - 0.21, 2.54, 2.43, 0.095, "Iris")
     box(x, y, top - 0.092, 0.82, 0.83, 0.176, "Glaze" if last else "Ring", 0.064, seg=4)
@@ -530,8 +525,15 @@ def flume():
         )
 
     # Fibreglass halves. The wide observation section looks into the deep.
+    # Beyond the moving launch the flume is part of the building. Saddle
+    # brackets bridge the two side galleries, clear of the observation tube.
     for s in range(20, 43, 6):
-        suspend(0, s, 3.26, 0.48, point(s, 0, 1.62)[2], 16.6)
+        z = point(s, 0, 1.62)[2]
+        box(0, s, z - 0.106, 17.7, 0.18, 0.224, "Steel")
+        for d in (-1, 1):
+            box(d * 8.73, s, z - 0.15, 0.16, 0.51, 0.71, "Petrol")
+            rod((d * 8.71, s, z - 0.49), (d * 6.82, s, z - 0.14), 0.064, "Steel")
+            rod((d * 1.66, s, z), (d * 1.22, s, z + 0.555), 0.09, "Petrol")
     for start in range(18, 72, 2):
         end = start + 2
         window = 48 <= start < 64
@@ -583,7 +585,8 @@ def tower():
                 wall(8.72 * d, y, z + 1.63, 0.18, 5, 1.06, "Exit")
                 area((8.47 * d, y, z + 1.63), 106, 5, 1.06, (0.91, 0.96, 1), (-d, 0, -0.45))
     for i, x in enumerate([0, 0.65, 0, 0]):
-        chair(i, x)
+        with moving(-1):
+            chair(i, x)
     flume()
     return [
         ("chairs", (-2.8, 0.88, 3.09), (0.54, 6.4, 4.5)),

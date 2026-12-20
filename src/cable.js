@@ -1,4 +1,4 @@
-// A lane section is strung between fixed fairleads on the transfer decks.
+// A lane section is strung between moving fairleads on the transfer decks.
 // Floats are captive on the wire at 1/6 m pitch. Only transverse modes
 // are free. The common tension responds to the full stretched arc length.
 import { dt } from './waves.js'
@@ -46,7 +46,15 @@ function unloaded(count) {
   }
   return profiles.get(count)
 }
-export function rigCable(b) {
+export function rigCable(b, blocks = []) {
+  b.ends = [-1, 1].map((side) => {
+    const s = b.s0 + (side * b.l) / 2
+    const deck = blocks.find(
+      (d) =>
+        d.dock && Math.abs(d.x0 - b.x0) < d.w / 2 && Math.abs(d.s0 - s - (side * d.l) / 2) < 0.01,
+    )
+    return { deck, x: b.x0, s, y: 0.17, s0: s }
+  })
   const count = Math.round(b.l / pitch)
   const initial = unloaded(count)
   b.floats = Array.from({ length: count }, (_, i) => ({
@@ -64,7 +72,7 @@ export function rigCable(b) {
   }))
   // Keep the five internal tension/drag substeps in contiguous binary64
   // storage. Only publish once to the objects shared with rendering and
-  // collision. Slots zero and n+1 are the two fixed fairleads.
+  // collision. Slots zero and n+1 are the two fairleads.
   const a = () => new Float64Array(count + 2)
   b.chain = {
     x: a(),
@@ -85,7 +93,13 @@ export function rigCable(b) {
   b.load = 0
 }
 export function footing(b, s, key) {
-  const t = max(0, min(b.floats.length - 1, (s - b.s0 + b.l / 2) / pitch - 0.5))
+  const t = max(
+    0,
+    min(
+      b.floats.length - 1,
+      ((s - b.ends[0].s) * b.floats.length) / (b.ends[1].s - b.ends[0].s) - 0.5,
+    ),
+  )
   const i = Math.floor(t),
     a = b.floats[i],
     c = b.floats[i + 1] || a
@@ -107,11 +121,22 @@ export function stepCable(b, p, sea) {
   const { x, y, vx, vy, tx, ty, mass, bed, up, across, level, share, hit } = b.chain
   let weight = 0,
     impact = 0
-  x[0] = x[n + 1] = b.x0
-  y[0] = y[n + 1] = 0.17
+  for (let k = 0; k < 2; k++) {
+    const e = b.ends[k],
+      d = e.deck
+    if (d) {
+      e.x = b.x0 + d.x - d.x0
+      e.s = e.s0 + d.s - d.s0
+      e.y = 0.17 + d.y - d.top + d.roll * (b.x0 - d.x0) - d.tilt * (e.s0 - d.s0)
+    }
+    x[k * (n + 1)] = e.x
+    y[k * (n + 1)] = e.y
+  }
+  const spacing = (b.ends[1].s - b.ends[0].s) / n
   for (let i = 1; i <= n; i++) {
     const f = list[i - 1]
     x[i] = f.x
+    f.s = b.ends[0].s + (i - 0.5) * spacing
     f.oldY = y[i] = f.y
     vx[i] = f.vx
     vy[i] = f.vy
@@ -132,9 +157,9 @@ export function stepCable(b, p, sea) {
     for (let i = 0; i <= n; i++) {
       const dx = x[i + 1] - x[i],
         dy = y[i + 1] - y[i]
-      const l = i && i < n ? pitch : pitch / 2
+      const l = i && i < n ? spacing : spacing / 2
       const len = sqrt(l * l + dx * dx + dy * dy)
-      extension += len - l
+      extension += len - (i && i < n ? pitch : pitch / 2)
       const u = dx / len,
         v = dy / len
       if (i) {
@@ -144,7 +169,7 @@ export function stepCable(b, p, sea) {
       tx[i + 1] = -u
       ty[i + 1] = -v
     }
-    const tension = 650 + (16000 * extension) / b.l
+    const tension = max(0, 650 + (16000 * extension) / b.l)
     for (let i = 1; i <= n; i++) {
       const load = ((72 + extra) * share[i]) / (weight || 1)
       mass[i] = displaced(level[i] - y[i])
@@ -177,7 +202,7 @@ export function stepCable(b, p, sea) {
     f.vx = vx[i]
     f.vy = vy[i]
     f.wet = mass[i]
-    const span = (i > 1 && i < n ? 2 : 1.5) * pitch
+    const span = (i > 1 && i < n ? 2 : 1.5) * spacing
     f.tilt = Math.atan2(y[i + 1] - y[i - 1], span)
     f.yaw = Math.atan2(x[i - 1] - x[i + 1], span)
   }

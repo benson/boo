@@ -126,11 +126,12 @@ def pivot(kind, x, s, y, axis, length):
 @contextmanager
 def moving(slot):
     global joint
+    previous = joint
     joint = slot
     try:
         yield
     finally:
-        joint = 0
+        joint = previous
 
 
 def solid(points, faces, mat, bevel, batch="Detail", segments=1):
@@ -414,7 +415,19 @@ def hall():
 
 
 def deck(x, y, w, l, wet=False, island=False):
-    collider(x, y, 0.5, w, l, "wet" if wet else "tile")
+    obj = collider(x, y, 0.5, w, l, "wet" if wet else "tile")
+    if island:
+        from pontoons import hull
+
+        slot = 1 + round((y - 6.7) / 3.65)
+        hull(obj, slot, x, y, w - 0.14, l - 0.12, 0.174, 0.524, 0.077)
+        with moving(-slot):
+            finish_deck(x, y, w, l, wet, island)
+    else:
+        finish_deck(x, y, w, l, wet, island)
+
+
+def finish_deck(x, y, w, l, wet, island):
     wall(x, y, 0.295, w - 0.06, l - 0.06, 0.19)
     if not island:
         for d in [-1, 1]:
@@ -468,7 +481,6 @@ def deck(x, y, w, l, wet=False, island=False):
                 3,
             )
     if island:
-        suspend(x, y, w, l, 0.2, 3.88)
         # Low, shielded spill onto the next jump face.
         for t in [1 if round(y / 3.65) % 2 else -1]:
             area((x + t * .69, y - 1.03, .204), 4.5, .21, .046, (.23, .82, 1), (0, -1, -.46))
@@ -581,7 +593,7 @@ def entrance():
 
 
 def bind_joint(mesh, slot):
-    attribute = mesh.attributes.new("_sway", "FLOAT", "POINT")
+    attribute = mesh.attributes.new("_dock" if int(slot) < 0 else "_sway", "FLOAT", "POINT")
     attribute.data.foreach_set("value", [float(slot)] * len(mesh.vertices))
 
 
