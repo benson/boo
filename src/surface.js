@@ -307,7 +307,10 @@ void main(){
  float level=a.r+local.r;
  if(block.y<5.){
    level=min(level,block.x);
-   if(a.y>.001){
+   // Below the mesh's vertical tolerance, resolve rinse water on the
+   // tile itself. Pulling the ocean mesh up through a slab for a 3 mm
+   // film would produce a discontinuous normal at the wetting front.
+   if(a.y>.007){
      level=block.y+a.y;
      flow=q.zw/max(.025,a.y);
    }
@@ -328,6 +331,9 @@ void main(){
  float trail=texture2D(prior,st-total*elapsed/extent.yz).z;
  foam=max(foam,trail*exp(-elapsed*3.1)+(1.-trail)*breaking*elapsed*3.);
  float wet=max(level,ph.w*exp(-elapsed*.18)-elapsed*.004);
+ if(block.y<5. && a.y>.0001){
+   wet=max(wet,block.y-.04*(1.-smoothstep(.0001,.003,a.y)));
+ }
  gl_FragColor=vec4(level,v,foam,wet);
  // Backtrace on the combined long and short flow. Limit deformation
  // memory to a few bubble lifetimes so sheets do not stretch indefinitely.

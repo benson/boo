@@ -241,19 +241,28 @@ def bench(t):
         box(-0.44, 0, 0.585 + i * 0.065, 0.54, 0.44, 0.069, "linen" if i != 1 else "snow", 0.055)
 
 
-def lockers(count, h):
+def lockers(count, h, ajar=-1):
     for i in range(count):
         x = (i - (count - 1) / 2) * 0.485
         box(x, 0, h / 2, 0.483, 0.53, h, "navy")
-        box(x, -0.268, h / 2, 0.463, 0.046, h - 0.045, ["mint", "chalk", "iris", "pink"][i % 4])
-        for j in range(5):
-            box(x, -0.293, h - 0.09 - j * 0.027, 0.26, 0.012, 0.012, "navy", 0.005)
-            box(x, -0.298, h - 0.081 - j * 0.027, 0.275, 0.021, 0.009, "snow", 0.003)
-        badge(x, -0.3, h * 0.66, str(17 + i), 0.076)
-        box(x - 0.164, -0.3, h * 0.49, 0.083, 0.042, 0.19, "steel")
-        rod((x - 0.164, -0.318, h * 0.49), (x - 0.164, -0.36, h * 0.49), 0.028, "navy")
-        for j in D:
-            box(x + 0.21, -0.292, h * (0.5 + j * 0.34), 0.028, 0.026, 0.094, "chrome")
+
+        def leaf(x=x, i=i):
+            box(x, -0.268, h / 2, 0.463, 0.046, h - 0.045, ["mint", "chalk", "iris", "pink"][i % 4])
+            for j in range(5):
+                box(x, -0.293, h - 0.09 - j * 0.027, 0.26, 0.012, 0.012, "navy", 0.005)
+                box(x, -0.298, h - 0.081 - j * 0.027, 0.275, 0.021, 0.009, "snow", 0.003)
+            badge(x, -0.3, h * 0.66, str(17 + i), 0.076)
+            box(x - 0.164, -0.3, h * 0.49, 0.083, 0.042, 0.19, "steel")
+            rod((x - 0.164, -0.318, h * 0.49), (x - 0.164, -0.36, h * 0.49), 0.028, "navy")
+            for j in D:
+                box(x + 0.21, -0.292, h * (0.5 + j * 0.34), 0.028, 0.026, 0.094, "chrome")
+
+        if i == ajar:
+            # Pivot vents, escutcheon and handle with the door.
+            hinge = x + .21
+            place(lambda hinge=hinge: place(leaf, (-hinge, .292, 0)), (hinge, -.292, 0), angle=.52)
+        else:
+            leaf()
     box(0, 0, h + 0.026, count * 0.485 + 0.04, 0.61, 0.059, "snow")
 
 

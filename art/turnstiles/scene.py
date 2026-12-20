@@ -4,6 +4,7 @@ import sys
 from collections import defaultdict
 from math import cos, pi, radians, sin
 from pathlib import Path
+from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kit"))
 import bmesh
@@ -99,6 +100,7 @@ material("Steel", "8ba6ac", 0.34, 0.6)
 material("Ring", "fa593d", 0.26)
 material("Blue", "a8f6ff", emit=2.4)
 material("Tube", "ebfffe", emit=5)
+material("AgedTube", "ffefce", emit=3.1)
 material("Go", "52ffbf", emit=1.4)
 material("Exit", "ffe5c6", emit=2.3)
 material("Bone", "c2ceba", 0.78)
@@ -164,7 +166,7 @@ def shell(x, y, w, l, top, mat="Porcelain", base=0):
     wall(x, y, (top + base) / 2, w, l, top - base, mat)
 
 
-def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False):
+def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False, bevel=True):
     points = list(map(Vector, path))
     rings = []
     for i, p in enumerate(points):
@@ -174,7 +176,7 @@ def pipe(path, radius, mat="Chrome", n=12, axis=(1, 0, 0), closed=False):
         v = tangent.cross(Vector(axis)).normalized()
         u = v.cross(tangent)
         rings.append([p + radius * (cos(j * 2 * pi / n) * u + sin(j * 2 * pi / n) * v) for j in range(n)])
-    strip(rings, mat, 0 if closed else min(0.003, radius * 0.16), closed=closed)
+    strip(rings, mat, 0 if closed or not bevel else min(0.003, radius * 0.16), closed=closed)
 
 
 def rod(a, b, r, mat="Chrome", n=12):
@@ -209,9 +211,42 @@ def collider(x, y, z, w, l, kind="tile"):
 
 
 emitters = []
+ballasts = {}
+kiln = Random(517 + room)
+
+
+def tube(x, y, pair=None):
+    """Assign one service history to both the diffuser and its area light."""
+    key = (x, y)
+    if key not in ballasts:
+        i = len(ballasts)
+        failed = (room in (2, 3, 4, 6, 8) and i == 2)
+        single = room in (1, 9, 10) and i == 0
+        aged = (i + room) % 3 == 1
+        if room == 1 and abs(y - 8) < .01:
+            aged = False
+        ballasts[key] = (failed, single, aged)
+    failed, single, aged = ballasts[key]
+    if failed or (single and pair is not None and pair < 0):
+        return "Bone"
+    return "AgedTube" if aged else "Tube"
 
 
 def area(pos, watts, w, l, color=(1, 0.89, 0.72), direction=(0, 0, -1), spin=0):
+    failed, single, aged = ballasts.get(tuple(pos[:2]), (False, False, False))
+    if failed:
+        return
+    rng = Random(719 * room + len(emitters))
+    if not (room == 1 and abs(pos[1] - 8) < .01):
+        watts *= rng.uniform(.87, 1.04)
+        if single:
+            watts *= .5
+        if aged:
+            watts *= .62
+            color = (1, .85, .62)
+        else:
+            tint = rng.uniform(-.045, .045)
+            color = (min(1, color[0]*(1+tint)), color[1], min(1, color[2]*(1-tint)))
     light = bpy.data.lights.new("Fill", "AREA")
     light.shape, light.size, light.size_y = "RECTANGLE", w, l
     light.energy, light.color = watts * 0.76, color
@@ -319,7 +354,7 @@ def hall():
                     (x + d, s - 1.6, 3.66),
                     (x + d, s + 1.6, 3.66),
                     0.035,
-                    "Tube",
+                    tube(x, s, d),
                 )
             for d in [-1.64, 1.64]:
                 box(x, s + d, 3.67, 0.35, 0.11, 0.16, "Milk")
@@ -363,7 +398,7 @@ def deck(x, y, w, l, wet=False, island=False):
                 box(
                     x + (i - 7.5) * 0.1,
                     y + (j - 8.5) * 0.1,
-                    0.49,
+                    0.49 + kiln.choice((-.0005, 0., 0., 0., .0005)),
                     0.097,
                     0.097,
                     0.02,
@@ -620,14 +655,14 @@ def preview():
         bpy.data.objects.remove(instance, do_unlink=True)
 
 
+sys.path.insert(0, str(here))
+sys.modules["lido_kit"] = sys.modules[__name__]
 if room == 1:
     hall()
     fittings()
     entrance()
     views = [("hall", (1.32, 3.66, 2.15), (-2, 12, 1.25)), ("gate", (0, -3.86, 1.94), (0, 5, 1.65))]
 else:
-    sys.path.insert(0, str(here))
-    sys.modules["lido_kit"] = sys.modules[__name__]
     if room >= 9:
         import deep
 
@@ -640,6 +675,9 @@ else:
         import halls
 
         views = getattr(halls, ["", "", "lap", "fountains", "tower"][room])()
+import lived
+
+lived.populate()
 assemble()
 bpy.data.objects["room"]["emitters"] = emitters
 if foundations:

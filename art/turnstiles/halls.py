@@ -19,6 +19,7 @@ from lido_kit import (
     shell,
     strip,
     suspend,
+    tube,
     wall,
 )
 
@@ -161,7 +162,7 @@ def basin(h, bays, accent):
                 continue
             width = 2.45 if not x else 0.48
             box(x, y, h - 0.097, width + 0.2, pitch - 0.52, 0.19, "Milk")
-            box(x, y, h - 0.21, width, pitch - 0.65, 0.065, "Exit" if not x else "Tube")
+            box(x, y, h - 0.21, width, pitch - 0.65, 0.065, "Exit" if not x else tube(x, y))
             for k in [-1, 0, 1]:
                 box(x, y + k * pitch * 0.23, h - 0.25, width + 0.1, 0.044, 0.06, "Steel")
             area(
@@ -564,7 +565,7 @@ def tower():
             for y in [4, 14, 24, 34]:
                 if (y // 10 + i) % 4 == 1:
                     continue
-                box(8.1 * d, y, z - 0.51, 0.4, 7, 0.084, "Tube")
+                box(8.1 * d, y, z - 0.51, 0.4, 7, 0.084, tube(8.1 * d, y))
                 area((8.1 * d, y, z - .61), 38, .4, 7, (.84, .97, 1))
                 wall(8.72 * d, y, z + 1.63, 0.18, 5, 1.06, "Exit")
                 area((8.47 * d, y, z + 1.63), 106, 5, 1.06, (0.91, 0.96, 1), (-d, 0, -0.45))

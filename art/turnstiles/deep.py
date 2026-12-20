@@ -17,6 +17,7 @@ from lido_kit import (
     scene,
     strip,
     suspend,
+    tube,
     wall,
 )
 from plant import D, kit, pieces, sign, station
@@ -73,7 +74,7 @@ def service_strip(s, h, power):
     # Downward light on the walking surfaces between the banks of uplights.
     box(0, s, h - .11, 3.22, .34, .14, "Steel")
     for y in (-.077, .077):
-        rod((-1.48, s + y, h - .206), (1.48, s + y, h - .206), .032, "Tube")
+        rod((-1.48, s + y, h - .206), (1.48, s + y, h - .206), .032, tube(0, s, y))
     area((0, s, h - .26), power, 3, .29, (.82, .96, 1))
 
 
