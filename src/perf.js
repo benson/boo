@@ -1,3 +1,4 @@
+import { pipelines } from './pipelines.js'
 import { measureTransfers, transfers } from './readback.js'
 import { experiment } from './ablate.js'
 import { guardFeedback } from './feedback-guard.js'
@@ -141,6 +142,7 @@ export function initPerf(r) {
         startup.trace,
         () => r.getRenderTarget(),
         () => label ?? 'load',
+        false,
       )
     }
     trackMemory()
@@ -264,6 +266,7 @@ function report() {
   const data = {
     ...deviceInfo,
     startup: startup.report(),
+    pipelines,
     transfers: { ...transfers },
     room,
     tierGrid,
@@ -311,6 +314,22 @@ function format(r, compact = false) {
       Math.round(r.startup.firstFrame || 0) +
       ' · reveal ' +
       Math.round(r.startup.reveal || 0),
+    ...(compact
+      ? []
+      : [
+          'Startup checkpoints in ms ' +
+            r.startup.stages.map(([stage, at]) => stage + ' ' + at).join(' / '),
+          ...r.startup.assets.map(
+            ([name, start, end, bytes]) =>
+              name +
+              ' ' +
+              start +
+              '-' +
+              end +
+              'ms ' +
+              (bytes ? bytes + ' network B' : 'local cache'),
+          ),
+        ]),
     'Top gaps ≤60s (ms @ s) ' +
       r.startup.hitches.map((h) => Math.round(h.gap) + '@' + (h.at / 1000).toFixed(1)).join(' '),
     r.startup.links +
@@ -321,6 +340,8 @@ function format(r, compact = false) {
     ...r.startup.stalls
       .slice(compact ? -1 : -120)
       .map((f) => (compact ? describe(f).slice(0, 120) : describe(f))),
+    'PSO replay ' + pipelines.replayed + ' / cold PSO ' + pipelines.cold.length,
+    ...(compact ? [] : pipelines.cold),
     'Pass                      CPU     GPU',
     ...[...new Set([...Object.keys(r.cpu), ...Object.keys(r.gpu)])].map((k) =>
       row(k, r.cpu[k], r.gpu[k]),
@@ -336,6 +357,8 @@ function format(r, compact = false) {
       transfers.asyncReads +
       ' · CPU ms/submit ' +
       (transfers.submit / Math.max(1, transfers.asyncReads)).toFixed(3),
+    'WebGPU boundary copies ' + transfers.boundaries + ' / worker reads ' + transfers.workerReads,
+    'Largest particle return ' + transfers.peakLedgerBytes + ' B',
     'PBO reads ' +
       transfers.reads +
       ' · busy polls ' +

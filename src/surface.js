@@ -654,7 +654,7 @@ export function surface(renderer, sea, tier, p) {
               domain: sea.d,
               spacing: u.stepSize.value,
               depth: speed ** 2 / 9.81,
-            }) ?? receive(sea, u)
+            }) ?? receive(sea, u,renderer)
           u.linked.value = !!u.exchange.value
           renderer.setRenderTarget(targets[1])
           // Only the paddle clock and impulse loop distinguish a first step.

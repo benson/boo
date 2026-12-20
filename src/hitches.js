@@ -125,7 +125,7 @@ export function traceDevice(device, log) {
     })
   }
 }
-export function traceGL(gl, log, target, pass) {
+export function traceGL(gl, log, target, pass, traceDraws = true) {
   const programs = new WeakMap()
   let current,
     serial = 0
@@ -152,6 +152,7 @@ export function traceGL(gl, log, target, pass) {
   for (const fn of ['texStorage2D', 'renderbufferStorage', 'renderbufferStorageMultisample']) {
     wrap(gl, fn, (...a) => log.events.push(pass() + ' ' + fn + ' ' + a.slice(-2).join('x')))
   }
+  if (!traceDraws) return
   // Disabled tests retain their old parameters in WebGL. Ignore those
   // stale values or every trip through stencil invents new first draws.
   const flags = new Map([

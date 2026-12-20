@@ -9,7 +9,7 @@ export const budgets = [
   { zones: 2, slots: 36864, dx: 0.1 },
   { zones: 4, slots: 50688, dx: 0.08 },
 ]
-export function deposit(out, packet, origins, config, grid, depth) {
+export function deposit(out, packet, origins, config, grid, depth, bounds) {
   const { dx, ds, nx, ns, left, mask } = grid
   const scale = (config.dx / 2) ** 3 / (dx * ds)
   const cells = new Int32Array(25),
@@ -68,6 +68,15 @@ export function deposit(out, packet, origins, config, grid, depth) {
       for (let i = 0; i < n; i++) {
         const w = (scale * weights[i]) / total,
           a = cells[i]
+        if (bounds) {
+          const rect = bounds[z]
+          const row = Math.floor(a / (4 * patch))
+          const col = (a / 4) % patch
+          rect.left = Math.min(rect.left, col)
+          rect.top = Math.min(rect.top, row)
+          rect.right = Math.max(rect.right, col + 1)
+          rect.bottom = Math.max(rect.bottom, row + 1)
+        }
         out[a] += m * w
         // Momentum uses staggered face areas. Do not bury it inside
         // solid cells. A fully enclosed pocket transfers it to the wall.

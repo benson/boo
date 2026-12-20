@@ -84,7 +84,29 @@ const server = await createServer({
             `
       import {field} from './surface.js'
       import {mpmReady} from './mpm.js'
-      import {DataUtils,DataTexture,FloatType,RGBAFormat} from 'three'
+      import {DataUtils,DataTexture,FloatType,RGBAFormat,WebGLRenderTarget,NearestFilter} from 'three'
+      import {readBoundary} from './readback.js'
+      window.testBoundary=async()=>{
+        const w=48,h=384, size=w*h*4
+        const data=Float32Array.from({length:size},(_,i)=>i%13===0?-100:Math.sin(i*.123)*37)
+        const texture=new DataTexture(data,w,h,RGBAFormat,FloatType)
+        texture.needsUpdate=true
+        const target=new WebGLRenderTarget(w,h,{type:FloatType,minFilter:NearestFilter,magFilter:NearestFilter,depthBuffer:false})
+        const last=renderer.getRenderTarget()
+        try{
+          renderer.initRenderTarget(target)
+          renderer.copyTextureToTexture(texture,target.texture)
+          renderer.setRenderTarget(target)
+          const actual=new Float32Array(size)
+          await readBoundary(renderer,w,h,actual)
+          for(let i=0;i<size;i++)if(!Object.is(actual[i],data[i]))throw Error('MPM boundary at '+i+' got '+actual[i]+' expected '+data[i])
+          return size
+        }finally{
+          renderer.setRenderTarget(last)
+          texture.dispose()
+          target.dispose()
+        }
+      }
       import {camera} from './view.js'
       import {machinery,advancePatrol} from './game.js'
       import {grip} from './swimming.js'
@@ -176,7 +198,7 @@ try {
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
   const params = new URLSearchParams({ room: '1' })
-  if (process.env.BENCH || process.env.ENDING || cold === 'sample' || process.env.CHECK_FEEDBACK)
+  if (process.env.PSO || process.env.BENCH || process.env.ENDING || cold === 'sample' || process.env.CHECK_FEEDBACK)
     params.set('perf', '1')
   if (cold && cold !== 'sample') params.set('verify', 1)
   if (process.env.PRESET) params.set('quality', process.env.PRESET)
@@ -210,9 +232,29 @@ try {
     await page.evaluate(matrix)
     if (errors.length) throw Error(errors.join('\n'))
   } else if (cold === 'sample') {
+    if (process.env.PSO && process.env.ASYNC_FEEDBACK && !process.env.NO_GPU)
+      console.log('Matched float32 values', await page.evaluate(() => window.testBoundary()))
     console.log('startup', JSON.stringify(await page.evaluate(sample)))
     if (errors.length) throw Error(errors.join('\n'))
   } else await routes(page, errors)
+  if (process.env.PSO) {
+    const report = await page.evaluate(() => ({
+      keys: [...window.booPipelines.seen.keys()],
+      cold: window.booPipelines.cold,
+      count: window.booPipelines.replayed,
+      transfers: window.booPerf.report().transfers,
+    }))
+    writeFileSync(out + '/pso.json', JSON.stringify(report))
+    console.log('Pipelines', report.keys.length, report.count, 'cold', report.cold.length, report.transfers)
+    if (process.env.PSO === 'check' && process.env.ASYNC_FEEDBACK) {
+      if (report.transfers.reads) throw Error('PBO reads in async mode')
+      if (process.env.NO_GPU && !report.transfers.workerReads) throw Error('No worker feedback')
+      if (cold === 'route' && !process.env.NO_GPU && !report.transfers.boundaries)
+        throw Error('No particle transfers')
+    }
+    if (process.env.PSO === 'check' && report.cold.length)
+      throw Error('cold PSO ' + report.cold.slice(0, 6))
+  }
   if(process.env.CHECK_FEEDBACK){
     const guard=await page.evaluate(()=>window.booPerf.report().guard)
     if(!guard?.draws)throw Error('Feedback guard inactive')

@@ -4,6 +4,9 @@
 const streams = []
 export const transfers = {
   asyncReads: 0,
+  boundaries: 0,
+  peakLedgerBytes: 0,
+  workerReads: 0,
   submit: 0,
   polls: 0,
   misses: 0,
@@ -99,7 +102,9 @@ export function channel(defer = false) {
   function copy(renderer, width, height, array, owner, done, failed) {
     if (defer && bridge) {
       const queued = bridge.enqueue(renderer, width, array, owner, done)
-      if (queued !== null) return queued
+      // A populated bridge owns gameplay readbacks exclusively. A full
+      // ring or a tiny viewport keeps the last completed sample.
+      return queued ?? false
     }
     gl ??= renderer.getContext()
     const target = gl.PIXEL_PACK_BUFFER
@@ -147,8 +152,13 @@ export function channel(defer = false) {
 
 // MPM's boundary dispatch can outlive a room or be awaited in isolation by
 // a headless test. Keep polling asynchronously even if rAF is suspended.
+let boundaryCopy
+export function setBoundaryCopy(copy) {
+  boundaryCopy = copy
+}
 const boundary = channel()
 export function readBoundary(renderer, width, height, array) {
+  if (boundaryCopy) return boundaryCopy(renderer, array)
   return new Promise((resolve, reject) => {
     let pending = true
     const done = () => {
