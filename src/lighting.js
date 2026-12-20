@@ -461,7 +461,8 @@ export function setCluster(scene, tier) {
 export function illuminate(renderer, scene, camera, tier, time) {
   const count = setCluster(scene, tier)
   // The twelve underwater slices depend on real-time slope and curvature.
-  let changed = false
+  // A/B changes only the mobile-row invalidation, like an unsettled tray.
+  let changed = experiment?.feature === 'cache' && experiment.alternate
   const dataBuffer = shafts.geometry.attributes.source.data
   if (movingBank.value) {
     const a = dataBuffer.array

@@ -176,7 +176,8 @@ try {
     if (m.type() === 'error' && !m.location().url.endsWith('favicon.ico')) errors.push(m.text())
   })
   const params = new URLSearchParams({ room: '1' })
-  if (process.env.BENCH || process.env.ENDING || cold === 'sample') params.set('perf', '1')
+  if (process.env.BENCH || process.env.ENDING || cold === 'sample' || process.env.CHECK_FEEDBACK)
+    params.set('perf', '1')
   if (cold && cold !== 'sample') params.set('verify', 1)
   if (process.env.PRESET) params.set('quality', process.env.PRESET)
   if (process.env.ASYNC_FEEDBACK) params.set('asyncFeedback', '1')
@@ -212,6 +213,11 @@ try {
     console.log('startup', JSON.stringify(await page.evaluate(sample)))
     if (errors.length) throw Error(errors.join('\n'))
   } else await routes(page, errors)
+  if(process.env.CHECK_FEEDBACK){
+    const guard=await page.evaluate(()=>window.booPerf.report().guard)
+    if(!guard?.draws)throw Error('Feedback guard inactive')
+    console.log('Checked for feedback',guard)
+  }
   if (cold) {
     const log = await page.evaluate(() => window.cold)
     writeFileSync(out + '/cold.json', JSON.stringify(log, null, 2))
