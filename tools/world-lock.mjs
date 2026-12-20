@@ -173,8 +173,10 @@ export function lock() {
     // of each reflection transitions to the lower resolution room probe.
     const r = Math.round(k === 2 ? 0.14 * h : (w * radius) / 1920)
     const pad = k === 2 ? r : 2 * r
-    for (let y = r; y < h - r; y += 2)
-      for (let x = r; x < w - r; x += 2) {
+    // A mote can cover just one source pixel. Search every raster
+    // sample so odd pixel centres are eligible at fractional scales.
+    for (let y = r; y < h - r; y++)
+      for (let x = r; x < w - r; x++) {
         const value = read(a, x, y, k)
         if (value <= peak || read(a, x, y, 3) !== 0) continue
         const pos = point(x + 0.5, y + 0.5, a.c)
@@ -190,7 +192,7 @@ export function lock() {
         peak = value
         best = pos
       }
-    if (!best) throw Error('No measurable highlight in channel ' + k)
+    if (!best) throw Error('No measurable highlight in channel ' + k + ' at radius ' + radius)
     // Integrate a small pixel footprint before matching. A subpixel
     // mote can straddle two raster samples in just one of the views.
     function filtered(f) {
