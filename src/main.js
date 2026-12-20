@@ -40,8 +40,10 @@ const cadence = new Cadence()
 const previous = { x: 0, y: 0, s: 0 }
 let interpolate = false
 const quality = $('#quality')
-const requested =
-  new URLSearchParams(location.search).get('quality') ?? (experiment ? 'balanced' : null)
+// High uses MSAA and has no opaque blit to compare.
+const requested = experiment?.feature
+  ? 'balanced'
+  : (new URLSearchParams(location.search).get('quality') ?? (experiment ? 'balanced' : null))
 const preference = Object.hasOwn(tiers, requested) ? requested : localStorage.getItem('boo.quality')
 if (Object.hasOwn(tiers, preference)) quality.value = preference
 function size() {
@@ -344,6 +346,11 @@ document.addEventListener('mousemove', (e) => {
 const step = 1 / 120
 let previousFrame
 let nextIdleFrame = 0
+// Browsers can suspend rAF immediately on hiding the tab.
+if (experiment?.feature)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) experiment.tick(performance.now(), true)
+  })
 function frame(now) {
   requestAnimationFrame(frame)
   if (!document.hidden) startup.tick(now)
@@ -353,7 +360,7 @@ function frame(now) {
   if (loading || (finished && active)) return
   if (experiment && !started && room.n === 1) {
     if (!startup.eligible(now)) return opening()
-    experiment.tick(now, document.hidden)
+    if (experiment.tick(now, document.hidden, renderer) === false) return
     if (document.hidden || experiment.done) return
     // Equal workload in every block, including the original 3.5 substeps.
     // Use the entrance without pointer lock, audio, or a stare attack.

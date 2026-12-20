@@ -343,10 +343,35 @@ for (const pass of [dryPost, submergedPost]) {
 // refraction source. Keep the original normalized colour/depth formats
 // on the sampling side. Neither texture is attached while being read.
 const opaqueDepth = new T.DepthTexture(1, 1)
+// The pre-#65 reference, compiled only for the explicit blit comparison.
+const snapshot =
+  experiment?.feature === 'blit' &&
+  new T.Mesh(
+    quad.geometry,
+    new T.ShaderMaterial({
+      depthFunc: T.AlwaysDepth,
+      uniforms: { image: { value: hdr.texture }, z: { value: opaqueDepth } },
+      vertexShader: quad.material.vertexShader,
+      fragmentShader: `uniform sampler2D image,z;
+  void main(){
+    ivec2 i=ivec2(gl_FragCoord.xy);
+    gl_FragColor=texelFetch(image,i,0);
+    gl_FragDepth=texelFetch(z,i,0).r;
+  }`,
+    }),
+  )
+if (snapshot) snapshot.frustumCulled = false
 // Both single-sample depth attachments use DEPTH_COMPONENT24. Blit
 // directly to normalized colour and depth without a fragment-depth
 // export or binding the two opaque textures for sampling.
 function copyOpaque(rect) {
+  if (snapshot && experiment.alternate) {
+    refract.scissor.copy(rect)
+    refract.scissorTest = rect.z < refract.width || rect.w < refract.height
+    renderer.setRenderTarget(refract)
+    renderer.render(snapshot, camera)
+    return
+  }
   renderer.setRenderTarget(refract)
   const gl = renderer.getContext()
   const { x, y, z: w, w: h } = rect
@@ -413,7 +438,15 @@ export async function prepareView(room) {
     ['rg16', [microSlope]],
     ['16', animal.list],
     ['16', sprayPasses],
-    ['8', [visibility, probe]],
+    [
+      '8',
+      [
+        visibility,
+        probe,
+        ...(snapshot ? [snapshot] : []),
+        ...(experiment?.probe ? [experiment.probe.mesh] : []),
+      ],
+    ],
     [
       'display',
       [

@@ -1,5 +1,6 @@
 import { measureTransfers, transfers } from './readback.js'
 import { experiment } from './ablate.js'
+import { guardFeedback } from './feedback-guard.js'
 import { startup } from './startup.js'
 // Diagnostic only. End the current interval before starting another, even
 // inside Reflector.onBeforeRender. WebGL forbids nested elapsed queries.
@@ -131,6 +132,7 @@ export function initPerf(r) {
     measureTransfers()
     startup.watch(gl)
     trackMemory()
+    if (import.meta.env?.DEV) deviceInfo.guard = guardFeedback(gl, () => label ?? 'warmup')
     renderer.info.autoReset = false
     const host = document.createElement('aside')
     host.style.cssText =
@@ -276,6 +278,7 @@ function format(r) {
     k.padEnd(21) + [c, g].map((v) => (v == null ? '—' : v.toFixed(3)).padStart(8)).join('')
   return [
     ...(experiment ? [experiment.format()] : []),
+    ...(r.guard ? [`Checked ${r.guard.draws} draws and ${r.guard.blits} blits for feedback`] : []),
     'Room ' + r.room + ' · ' + r.frames + ' frames · ' + (r.time || 0).toFixed(1) + ' ms',
     r.css.join('×') + ' CSS · DPR ' + r.dpr + ' · ' + r.width + '×' + r.height,
     'Internal ' + r.internal,

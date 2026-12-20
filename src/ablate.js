@@ -1,3 +1,5 @@
+import { Comparison } from './comparison.js'
+import { calibration } from './calibration.js'
 // Diagnostic only. Timestamp belongs to the frame submitted on the previous
 // callback. Bracket each omission with full renders and reverse the order on
 // the second sweep so a heating device doesn't always penalise the same pass.
@@ -129,10 +131,13 @@ export class Ablation {
     ].join('\n')
   }
 }
+const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
 export const experiment =
-  typeof location !== 'undefined' && new URLSearchParams(location.search).get('perf') === 'ablate'
-    ? new Ablation()
-    : null
+  params?.get('perf') === 'ab'
+    ? new Comparison(params.get('ab') === 'blit' ? 'blit' : 'cache', calibration())
+    : params?.get('perf') === 'ablate'
+      ? new Ablation()
+      : null
 export function omit(name) {
   return experiment?.skip === name
 }

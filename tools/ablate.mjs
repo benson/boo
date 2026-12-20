@@ -2,8 +2,24 @@
 import { createServer } from 'vite'
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(import.meta.url)('playwright')
+const ab = process.env.AB
+const compare = ab && process.env.AB_DIFF === '1'
 const server = await createServer({
   server: { host: '127.0.0.1', open: false, watch: null, hmr: false },
+  plugins: compare
+    ? [
+        {
+          name: 'frozen-ab-frame',
+          transform(code, id) {
+            if (id.endsWith('/src/main.js'))
+              return (
+                code +
+                '\nwindow.frozenFrame=(pitch)=>{p.pitch=pitch;render();return renderer.domElement}'
+              )
+          },
+        },
+      ]
+    : [],
 })
 await server.listen()
 const browser = await chromium.launch({
@@ -33,40 +49,83 @@ try {
   })
   await page.goto(
     server.resolvedUrls.local[0] +
-      '?perf=ablate' +
+      (ab ? '?perf=ab&ab=' + ab : '?perf=ablate') +
       (process.env.ASYNC_FEEDBACK ? '&asyncFeedback' : ''),
   )
-  await page.waitForFunction(() => window.booPerf?.experiment?.done, null, { timeout: 600000 })
-  const report = await page.evaluate(() => window.booPerf.text())
-  console.log(report)
-  // Estimate fragment load after tile clipping, independent of timer-query
-  // support. Scan the original quads at pixel centres outside measurement.
-  const atlas = await page.evaluate(async () => {
-    const { shafts, lighting } = await import('./src/lighting.js')
-    const { field } = await import('./src/surface.js')
-    const { width, height } = field.ripples.value.image
-    const { x: left, y: w, z: l } = lighting.bounds.value
-    const pixels = lighting.volume.value.image.width / 4,
-      rows = lighting.volume.value.image.height / 4
-    return {
-      width,
-      height,
-      left,
-      w,
-      l,
-      pixels,
-      rows,
-      data: [...shafts.geometry.attributes.source.data.array],
-    }
-  })
-  console.log('Estimated contributing fragments per atlas refresh', coverage(atlas))
-  if (
-    errors.length ||
-    !report.includes('Ablation complete') ||
-    !report.includes('Upscale') ||
-    !report.includes('448')
-  )
-    throw Error('Invalid ablation')
+  if (compare) {
+    // Wait for natural tray motion to settle. Hold simulation, time and
+    // camera fixed while swapping only the selected implementation.
+    await page.waitForFunction(
+      () =>
+        window.booPerf?.experiment?.rows.some((r) => r.direct === 0) &&
+        !window.booPerf.experiment.calibrating,
+      null,
+      { timeout: 180000 },
+    )
+    const results = await page.evaluate(() => {
+      const run = window.booPerf.experiment
+      run.done = true
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      function pixels(pitch, alternate) {
+        Object.defineProperty(run, 'alternate', { value: alternate, configurable: true })
+        const frame = window.frozenFrame(pitch)
+        canvas.width = frame.width
+        canvas.height = frame.height
+        ctx.drawImage(frame, 0, 0)
+        return ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      }
+      return [-0.38, -1.03].map((pitch) => {
+        pixels(pitch, false)
+        const a = pixels(pitch, false),
+          b = pixels(pitch, true)
+        let total = 0,
+          large = 0
+        for (let i = 0; i < a.length; i++)
+          if (i % 4 !== 3) {
+            const d = Math.abs(a[i] - b[i])
+            total += d
+            if (d > 8) large++
+          }
+        return { pitch, mean: total / (0.75 * a.length), fraction: large / (0.75 * a.length) }
+      })
+    })
+    console.log(ab, results)
+    if (errors.length || results.some((r) => r.mean > 0.05 || r.fraction > 0.002))
+      throw Error('A/B image mismatch')
+  } else {
+    await page.waitForFunction(() => window.booPerf?.experiment?.done, null, { timeout: 600000 })
+    const report = await page.evaluate(() => window.booPerf.text())
+    console.log(report)
+    // Estimate fragment load after tile clipping, independent of timer-query
+    // support. Scan the original quads at pixel centres outside measurement.
+    const atlas = await page.evaluate(async () => {
+      const { shafts, lighting } = await import('./src/lighting.js')
+      const { field } = await import('./src/surface.js')
+      const { width, height } = field.ripples.value.image
+      const { x: left, y: w, z: l } = lighting.bounds.value
+      const pixels = lighting.volume.value.image.width / 4,
+        rows = lighting.volume.value.image.height / 4
+      return {
+        width,
+        height,
+        left,
+        w,
+        l,
+        pixels,
+        rows,
+        data: [...shafts.geometry.attributes.source.data.array],
+      }
+    })
+    console.log('Estimated contributing fragments per atlas refresh', coverage(atlas))
+    if (
+      errors.length ||
+      !report.includes(ab ? 'A/B complete' : 'Ablation complete') ||
+      (!ab && !report.includes('Upscale')) ||
+      !report.includes('448')
+    )
+      throw Error('Invalid ablation')
+  }
 } finally {
   await browser.close()
   await server.close()
