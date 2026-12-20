@@ -29,7 +29,7 @@ export async function grab({ n, mode, stride }) {
       if (p.sea.zones?.busy) await p.sea.zones.pending
     }
     p.pitch = -0.66
-  } else {
+  } else if (n !== 13) {
     Object.assign(p, {
       phase: 0,
       crossing: n === 2 ? 13 : 7,
@@ -48,6 +48,28 @@ export async function grab({ n, mode, stride }) {
   canvas.width = 1280
   canvas.height = 720
   const ctx = canvas.getContext('2d')
+  if (mode === 'motion') {
+    const final = n === 13
+    if (final) Object.assign(p, { s: 8.1, y: 0.5, x: 0, yaw: 0.275, pitch: 0.085, death: 0 })
+    const total = final ? 1800 : 1200
+    for (let i = 0; i < total; i++) {
+      if (final) {
+        p.door = i / 60
+        p.time = p.door
+        if (i) p.sea.step()
+        c.render()
+      } else c.advance(1 / 60)
+      if (i % 60 === 0)
+        report.push([i / 60, p.stare, p.death, p.sea.zones?.active, Math.max(...p.sea.h)])
+      if (i % stride === 0) {
+        ctx.drawImage(renderer.domElement, 0, 0, 1280, 720)
+        shots['clip-' + String(i / stride).padStart(3, '0')] = canvas.toDataURL('image/webp', 0.93)
+      }
+      if (p.sea.zones?.busy) await p.sea.zones.pending
+      if (i % 5 === 0) await new Promise(requestAnimationFrame)
+    }
+    return { shots, stand, report }
+  }
   let start,
     frames = 0,
     spent = 0,

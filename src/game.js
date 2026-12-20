@@ -1,3 +1,4 @@
+import { helm } from './trim.js'
 import { footing, radius as floatRadius } from './cable.js'
 import { paddle, plunge } from './swimming.js'
 import { solve, land } from './buoyancy.js'
@@ -103,6 +104,7 @@ export function stare(p, rate, dt, room = 1) {
 // smooth motion even when several ticks run between renders. Coast to
 // 8% of cruising speed, then resume from the same point on the route.
 export function advancePatrol(p, room, dt) {
+  if (room !== 13) helm(p, room, dt)
   if (room === 2 || room === 6 || room === 12) {
     if (!p.crossing && p.s <= 2.5) return
     p.crossing += dt

@@ -4,9 +4,21 @@ import { transport, coastalMist } from './optics.js'
 
 // Project a padded screen grid onto the tangent plane. Concentrate rows
 // towards the horizon, but sample the ocean in world metres throughout.
+// Fade the finite wake into the unbounded spectral field at the sponge.
+const disturbance = `
+uniform sampler2D wake;
+vec4 response(vec2 xz){
+  vec2 uv=vec2(.5+xz.x/72.,-xz.y/142.);
+  vec2 edge=min(uv,1.-uv)*vec2(72.,142.);
+  // The doorway is in the edge sponge. Match the first complete
+  // model wavelength to the ambient FFT before the projected near row.
+  return textureLod(wake,uv,0.)*smoothstep(0.,12.,edge.x)*smoothstep(0.,24.,edge.y);
+}
+`
 const vertexShader =
   waveSizes +
   orbital +
+  disturbance +
   `
 varying vec3 world;
 varying vec2 rest;
@@ -32,9 +44,13 @@ void main(){
   vec3 ray=mid+mix(top,-1.75,f*f)*up;
   float h=cameraPosition.y-.5;
   float t=min(1800.,h/max(-ray.y,.00001));
+  // Reserve the final guard rows for the trough beneath the observer.
+  // Projection to mean sea level alone opens holes under passing crests.
+  t*=1.-.91*smoothstep(.91,1.,f);
   rest=cameraPosition.xz+ray.xz*t;
   float spacing=max(t*2.64/(288.*focal.x),t*t/h*length(ray)*up.y*(top+1.75)*2.*f/216.);
   world=vec3(rest.x,.5,rest.y)+orbit(0,spacing)+orbit(1,spacing)+orbit(2,spacing);
+  world.y+=response(rest).r;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`
 
@@ -42,6 +58,7 @@ const fragmentShader =
   waveSizes +
   transport +
   coastalMist +
+  disturbance +
   `
 varying vec3 world;
 varying vec2 rest;
@@ -56,6 +73,9 @@ void main(){
   vec4 c=texture(high,rest/span.z+phase);
   vec2 slope=a.xy+b.xy+c.xy;
   float spread=max(0.,a.z+b.z+c.z-dot(a.xy,a.xy)-dot(b.xy,b.xy)-dot(c.xy,c.xy));
+  vec2 dx=vec2(.36,0.);
+  slope-=vec2(response(rest+dx).x-response(rest-dx).x,
+              response(rest+dx.yx).x-response(rest-dx.yx).x)/.72;
   vec3 normal=normalize(vec3(slope.x,1.,slope.y));
   vec3 eye=normalize(cameraPosition-world);
   vec3 ray=refract(-eye,normal,1./seaIOR);
@@ -74,18 +94,18 @@ void main(){
   float edge=min(min(st.x,st.y),min(1.-st.x,1.-st.y));
   vec3 reflected=sky+smoothstep(0.,.04,edge)*(mirage.rgb-mirage.a*sky);
   vec3 surface=mix(sea,reflected,.5*dot(r,r));
-  float foam=1.-(1.-a.w)*(1.-b.w);
+  float foam=1.-(1.-a.w)*(1.-b.w)*(1.-clamp(response(rest).z,0.,1.));
   surface=mix(surface,sky*(.38+.24*normal.y),foam);
   // Homogeneous coastal mist under the same overcast sky as the hide.
   float path=length(cameraPosition-world);
   gl_FragColor=vec4(aerial(surface,path,world.y,cameraPosition.y),1.);
 }`
 
-export function horizonMesh(fields, reflectedView, reflection) {
+export function horizonMesh(fields, reflectedView, reflection, wake) {
   const mesh = new T.Mesh(
     new T.PlaneGeometry(2, 2, 288, 216),
     new T.ShaderMaterial({
-      uniforms: { ...fields, reflection, reflectedView },
+      uniforms: { ...fields, reflection, reflectedView, wake },
       vertexShader,
       fragmentShader,
       side: T.DoubleSide,

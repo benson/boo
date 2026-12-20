@@ -135,33 +135,34 @@ test('alternating nested planar views reuse separate GPU indices', () => {
   assert.equal(render(right, 60), b)
 })
 
-test('camera-specific spans retain every visible triangle during movement and yaw', () => {
-  const geometry = new T.PlaneGeometry(300, 300, 120, 80)
-  const indices = geometry.index.array.slice()
-  const mesh = new T.Mesh(geometry)
-  partition(mesh, new T.Vector3(0.1, 0.1, 2), 96)
-  const cameras = [
-    new T.PerspectiveCamera(64, 1.6, 0.1, 300),
-    new T.OrthographicCamera(-5, 5, 10, -10, 0.1, 100),
-  ]
-  const point = new T.Vector3()
-  const clip = new T.Frustum()
-  const proj = new T.Matrix4()
-  for (const delta of [0, 0.01, 1, 30, 0])
-    for (const camera of cameras) {
-      camera.position.set(delta, 0, 20)
-      camera.rotation.y = delta * 0.03
-      camera.updateMatrixWorld()
-      mesh.onBeforeRender(null, null, camera)
-      const n = geometry.drawRange.count
-      assert.ok(n > 0 && n < indices.length)
-      const used = new Set(geometry.index.array.subarray(0, n))
-      clip.setFromProjectionMatrix(
-        proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-      )
-      for (let i = 0; i < geometry.attributes.position.count; i++) {
-        point.fromBufferAttribute(geometry.attributes.position, i)
-        if (clip.containsPoint(point)) assert.ok(used.has(i))
+for (const angular of [0, 0.012])
+  test('camera-specific spans cover movement and yaw with angular guard ' + angular, () => {
+    const geometry = new T.PlaneGeometry(300, 300, 120, 80)
+    const indices = geometry.index.array.slice()
+    const mesh = new T.Mesh(geometry)
+    partition(mesh, new T.Vector3(0.1, 0.1, 2), 96, angular)
+    const cameras = [
+      new T.PerspectiveCamera(64, 1.6, 0.1, 300),
+      new T.OrthographicCamera(-5, 5, 10, -10, 0.1, 100),
+    ]
+    const point = new T.Vector3()
+    const clip = new T.Frustum()
+    const proj = new T.Matrix4()
+    for (const delta of [0, 0.01, 0.36, 1, 30, 0])
+      for (const camera of cameras) {
+        camera.position.set(delta, 0, 20)
+        camera.rotation.y = delta * 0.03
+        camera.updateMatrixWorld()
+        mesh.onBeforeRender(null, null, camera)
+        const n = geometry.drawRange.count
+        assert.ok(n > 0 && n < indices.length)
+        const used = new Set(geometry.index.array.subarray(0, n))
+        clip.setFromProjectionMatrix(
+          proj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+        )
+        for (let i = 0; i < geometry.attributes.position.count; i++) {
+          point.fromBufferAttribute(geometry.attributes.position, i)
+          if (clip.containsPoint(point)) assert.ok(used.has(i))
+        }
       }
-    }
-})
+  })

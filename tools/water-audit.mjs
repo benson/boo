@@ -56,14 +56,21 @@ export async function audit({ n, mode = 'rest' }) {
       at,
       height = 0
     const { h, v, u, w, dx, ds, nx } = sea
+    const before = window.probe.transfers.reads
     // Under a fixed submerged slab the sampled interface is its underside.
     // Measure free-surface excursions relative to the initial wetted geometry.
     let initial
-    for (let i = 1; i <= (mode === 'rest' ? 3600 : n === 6 ? 780 : 180); i++) {
+    // Let the entire bank pass the lane ropes, including the closest
+    // approach and reversal. A three-second test only sees the entry.
+    const steps = mode === 'rest' ? 3600 : n === 2 ? 1860 : n === 6 ? 780 : 180
+    for (let i = 1; i <= steps; i++) {
       // The render path consumes the spray queue once per frame.
       sea.bursts.length = 0
       if (moving) window.check.advancePatrol(p, n, 1 / 60)
       waterStep(true)
+      // A WebGL fence cannot report completion inside the task which
+      // issued it. Yield before the three-slot readback ring fills.
+      if (i % 3 === 0) await new Promise(requestAnimationFrame)
       window.probe.stepWater(p, n, moving)
       if (sea.zones?.busy) await sea.zones.pending
       bursts = Math.max(bursts, sea.bursts.length)
@@ -138,6 +145,8 @@ export async function audit({ n, mode = 'rest' }) {
           ),
         )
     }
+    const reads = window.probe.transfers.reads - before
+    if (reads < 30) throw Error('Missing water samples for the idle check in ' + n)
     const exchanges = sea.zones?.stats.converted
     const dispatches = sea.zones?.stats.submits
     // Magnitudes sort as unsigned half floats, including infinities/NaNs.
@@ -193,6 +202,7 @@ export async function audit({ n, mode = 'rest' }) {
       )
     return {
       shots,
+      reads,
       bursts,
       spike,
       initialPeak,

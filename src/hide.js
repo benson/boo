@@ -11,7 +11,7 @@ ${coastalMist}
 uniform vec3 oceanOrigin,lampX[8],lampY[8];
 uniform vec4 eyeshine[8];
 uniform vec3 bathSize;
-uniform sampler2D filmMap,freeSurface;
+uniform sampler2D filmMap,freeSurface,runoff;
 uniform bool ocular,lid,vault,daylight;
 uniform float reveal,clock,glazing;
 uniform mat3 portBasis;
@@ -157,6 +157,15 @@ void main(){
    float key=max(0.,dot(normal,normalize(vec3(.62,.64,.44))));
    vec3 air=albedo*(.75+1.73*key);
    air+=polish*vec3(.76,.89,.93)*(.018+.12*smoothstep(-.04,.06,reflected.y));
+   vec2 chart=(portBasis*(world-portOrigin)).xy/52.;
+   float margin=1.-smoothstep(.43,.49,max(abs(chart.x),abs(chart.y)));
+   chart+=.5;
+   float film=texture2D(runoff,chart).r;
+   vec2 slope=vec2(texture2D(runoff,chart+vec2(.005,0.)).r,
+                   texture2D(runoff,chart+vec2(0.,.005)).r)-film;
+   float wet=margin*film/(.8+film);
+   air*=1.-.16*wet;
+   air+=wet*vec3(.31,.4,.42)*(.09*key+smoothstep(.32,.65,reflected.y+clamp(slope.y*.14,-.45,.45))*.22);
    // In the virtual camera, only integrate to the plane. The ocean
    // shader handles the leg from there to the real camera.
    float path=cameraPosition.y<.5?d*(world.y-.5)/(world.y-cameraPosition.y):d;

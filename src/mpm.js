@@ -225,6 +225,28 @@ function populate(data, origins, sea, p, dx) {
 // velocities. A zone stays fixed until its final parcel has returned.
 export function locate(m, sea, p) {
   const { dx, zones } = m.config
+  // At the last doorway the nearest active interface is offshore.
+  // Centre the normal patch search on the advancing wet front. A dry
+  // column high on the emerged animal cannot launch a parcel.
+  if (sea.n === 13) {
+    let best = -Infinity,
+      front
+    for (let i = sea.nx; i < sea.h.length; i++) {
+      const gap = sea.bed[i] - sea.h[i]
+      if (gap < -0.6 || sea.bed[i] < -0.75 || sea.bed[i - sea.nx] > sea.h[i - sea.nx]) continue
+      const speed = Math.abs(sea.v[i - sea.nx])
+      if (speed < 0.24) continue
+      const score = speed / (1 + Math.abs(gap))
+      if (score > best) {
+        best = score
+        front = {
+          x: sea.d.left + ((i % sea.nx) + 0.5) * sea.dx,
+          s: (Math.floor(i / sea.nx) + 0.5) * sea.ds,
+        }
+      }
+    }
+    if (front) p = front
+  }
   const proposals = []
   const propose = (x, s, energy) => {
     const d = Math.hypot(x - p.x, s - p.s)
@@ -268,7 +290,10 @@ export function locate(m, sea, p) {
       const k = j * nx + i
       // At low vertical speeds no slope can trigger a zone. Skip the
       // four neighbours unless the hide has reached this column.
-      const breach = bed[k] > h[k] - 0.16 && bed[k] > -0.5
+      const breach =
+        bed[k] > h[k] - 0.16 &&
+        bed[k] > -0.5 &&
+        (sea.n !== 13 || (bed[k] < h[k] + 0.6 && Math.abs(v[k - nx]) > 0.24))
       if (v[k] <= 0.23 && !breach) continue
       const slope =
         Math.hypot((h[k + 1] - h[k - 1]) / sea.dx, (h[k + nx] - h[k - nx]) / sea.ds) * 0.5

@@ -383,6 +383,8 @@ function frame(now) {
       if (finished) {
         epilogue.time += dt
         epilogue.door += dt
+        while (epilogue.sea.time + 1 / 60 <= epilogue.time + 1e-6)
+          solve(epilogue, room.blocks, 13, room.length, () => 0)
         render(epilogue)
       } else {
         title.time += dt

@@ -45,7 +45,10 @@ const server = await createServer({
           return (
             code +
             `
-          window.probe={T,hdr,water,stepWater(p,n,move){
+          import {measureTransfers,pollCopies,transfers} from './readback.js'
+          measureTransfers()
+          window.probe={T,hdr,water,transfers,stepWater(p,n,move){
+            pollCopies()
             if(move) prepareOcean(camera,p,n,uniforms.clock,quality)
             surface(renderer,p.sea,quality,p); sealCopies()
           }}`
