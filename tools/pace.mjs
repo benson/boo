@@ -11,7 +11,8 @@ const server = await createServer({
       transform(code, id) {
         if (id.endsWith('/src/main.js'))
           return (
-            code + '\nwindow.ride=async()=>{pending={target:1};await capture(true);p.pitch=-.38;}'
+            code + '\nwindow.ride=async()=>{pending={target:1};await capture(true);p.pitch=-.38;}' +
+            (process.env.LOOK ? '\nwindow.look=()=>setInterval(()=>{p.yaw+=0.02;p.pitch=-.38+.3*Math.sin(performance.now()/900)},16)' : '')
           )
       },
     },
@@ -42,6 +43,7 @@ try {
   )
   await page.waitForFunction(() => window.cold.reveal, null, { timeout: 180000 })
   if (!process.env.PERF) await page.evaluate(() => window.ride())
+  if (process.env.LOOK) await page.evaluate(() => window.look())
   await page.waitForTimeout(Number(process.env.WAIT ?? 12.5) * 1000)
   const data = await page.evaluate(() => ({
     log: window.cold,
