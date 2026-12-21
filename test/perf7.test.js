@@ -88,3 +88,19 @@ test('the inset tiles are hidden only from below, accounting for tray tilt and t
   assert.equal(seesCoping(eye, bed, zero, new T.Vector3(0, -0.05, 0)), true)
   assert.equal(seesCoping(eye, bed, new T.Vector3(0, -0.3, 0), zero), true)
 })
+
+test('a rebuilt view list never rewrites the buffer drawn last', () => {
+  const geometry = new T.PlaneGeometry(300, 300, 120, 80)
+  const mesh = new T.Mesh(geometry)
+  partition(mesh, new T.Vector3(0.1, 0.1, 2), 96)
+  const eye = new T.OrthographicCamera(-5, 5, 10, -10, 0.1, 100)
+  const seen = []
+  for (const y of [-60, 0, 60, -60]) {
+    eye.position.set(0, y, 20)
+    eye.updateMatrixWorld()
+    mesh.onBeforeRender(null, null, eye)
+    assert.ok(!seen.length || geometry.index !== seen.at(-1))
+    seen.push(geometry.index)
+  }
+  assert.equal(new Set(seen).size, 3)
+})

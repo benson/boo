@@ -54,18 +54,23 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
   }
   const bounds = cells.reduce((all, b) => all.union(b), new T.Box3())
   const lists = new WeakMap()
-  function makeIndex() {
-    return new T.BufferAttribute(new source.constructor(source.length), 1).setUsage(
-      T.DynamicDrawUsage,
+  // Rewriting an index buffer the GPU may still be reading stalls Metal
+  // for tens of ms. Rotate each view through three GPU buffers that share
+  // one CPU array, so a rebuilt list never overwrites one in flight.
+  function makeRing() {
+    const array = new source.constructor(source.length)
+    const slots = [0, 1, 2].map(() =>
+      new T.BufferAttribute(array, 1).setUsage(T.DynamicDrawUsage),
     )
+    return { array, slots, slot: 0 }
   }
   reservations.set(geometry, (cameras) => {
     const buffers = []
     for (const key of cameras) {
       if (lists.has(key)) continue
-      const index = makeIndex()
-      lists.set(key, { index })
-      buffers.push(index)
+      const ring = makeRing()
+      lists.set(key, { ring, index: ring.slots[0] })
+      buffers.push(...ring.slots)
     }
     return buffers
   })
@@ -80,6 +85,7 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
     let list = lists.get(key)
     if (!list?.last) {
       list = {
+        ring: list?.ring,
         index: list?.index,
         last: new T.Matrix4(),
         visible: new Uint8Array(count),
@@ -148,32 +154,27 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
       let length = 0
       for (let i = 0; i < count; i++)
         if (list.visible[i]) length += Math.min(span, source.length - i * span)
-      const wasPartial = list.length > 0 && list.length < source.length
       list.length = length
       if (length && length < source.length) {
-        const index = (list.index ??= makeIndex())
-        // A moving frustum often changes only the tail. Keep pending
-        // writes if a draw was skipped before Three consumed its ranges.
-        let start = 0
-        if (wasPartial && !index.updateRanges.length) {
-          for (let i = 0; i < firstChange; i++) start += list.visible[i] * span
-        }
-        let at = start
-        for (let i = start ? firstChange : 0; i < count;) {
+        const ring = (list.ring ??= makeRing())
+        // Fill the reserved slot first, then rotate.
+        if (list.written) ring.slot = (ring.slot + 1) % 3
+        list.written = true
+        const index = (list.index = ring.slots[ring.slot])
+        let at = 0
+        for (let i = 0; i < count;) {
           if (!list.visible[i]) {
             i++
             continue
           }
           const first = i++
           while (i < count && list.visible[i]) i++
-          index.array.set(source.subarray(first * span, i * span), at)
+          ring.array.set(source.subarray(first * span, i * span), at)
           at += (i - first) * span
         }
         index.clearUpdateRanges()
-        if (length > start) {
-          index.addUpdateRange(start, length - start)
-          index.needsUpdate = true
-        }
+        index.addUpdateRange(0, length)
+        index.needsUpdate = true
       }
     }
     geometry.index = list.length === source.length || !list.length ? original : list.index
