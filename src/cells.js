@@ -16,6 +16,12 @@ export function seesCoping(eye, bed, shift, tilt) {
   const below = bed.y + shift.y + tilt.x * x + tilt.y * z - eye.y
   return below <= 0.035 * (Math.hypot(x, z) + 1.4)
 }
+// A camera may first need a partial list minutes after entry.
+const reservations = new WeakMap()
+export function reserveCells(geometry, cameras) {
+  return reservations.get(geometry)?.(cameras) ?? []
+}
+
 export function partition(mesh, margin, batch = 192, angularGuard = 0) {
   const geometry = mesh.geometry
   const { position } = geometry.attributes
@@ -48,6 +54,21 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
   }
   const bounds = cells.reduce((all, b) => all.union(b), new T.Box3())
   const lists = new WeakMap()
+  function makeIndex() {
+    return new T.BufferAttribute(new source.constructor(source.length), 1).setUsage(
+      T.DynamicDrawUsage,
+    )
+  }
+  reservations.set(geometry, (cameras) => {
+    const buffers = []
+    for (const key of cameras) {
+      if (lists.has(key)) continue
+      const index = makeIndex()
+      lists.set(key, { index })
+      buffers.push(index)
+    }
+    return buffers
+  })
   mesh.onBeforeRender = function (renderer, scene, camera) {
     if (this !== mesh) return
     matrix
@@ -57,8 +78,9 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
     // matrix changes between views, so retain a list per source view.
     const key = camera.cellKey ?? camera
     let list = lists.get(key)
-    if (!list) {
+    if (!list?.last) {
       list = {
+        index: list?.index,
         last: new T.Matrix4(),
         visible: new Uint8Array(count),
         length: 0,
@@ -114,27 +136,30 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
     for (const plane of clip.planes) plane.constant += guard
     list.planes.copy(clip)
     list.valid = true
-    let dirty = false
+    let firstChange = count
     for (let i = 0; i < count; i++) {
       const show = +clip.intersectsBox(cells[i])
       if (show !== list.visible[i]) {
         list.visible[i] = show
-        dirty = true
+        if (firstChange === count) firstChange = i
       }
     }
-    if (dirty) {
+    if (firstChange < count) {
       let length = 0
       for (let i = 0; i < count; i++)
         if (list.visible[i]) length += Math.min(span, source.length - i * span)
+      const wasPartial = list.length > 0 && list.length < source.length
       list.length = length
       if (length && length < source.length) {
-        if (!list.index)
-          list.index = new T.BufferAttribute(new source.constructor(source.length), 1).setUsage(
-            T.DynamicDrawUsage,
-          )
-        const index = list.index
-        let at = 0
-        for (let i = 0; i < count;) {
+        const index = (list.index ??= makeIndex())
+        // A moving frustum often changes only the tail. Keep pending
+        // writes if a draw was skipped before Three consumed its ranges.
+        let start = 0
+        if (wasPartial && !index.updateRanges.length) {
+          for (let i = 0; i < firstChange; i++) start += list.visible[i] * span
+        }
+        let at = start
+        for (let i = start ? firstChange : 0; i < count;) {
           if (!list.visible[i]) {
             i++
             continue
@@ -145,8 +170,10 @@ export function partition(mesh, margin, batch = 192, angularGuard = 0) {
           at += (i - first) * span
         }
         index.clearUpdateRanges()
-        index.addUpdateRange(0, length)
-        index.needsUpdate = true
+        if (length > start) {
+          index.addUpdateRange(start, length - start)
+          index.needsUpdate = true
+        }
       }
     }
     geometry.index = list.length === source.length || !list.length ? original : list.index

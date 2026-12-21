@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
-import { partition, seesCoping } from '../src/cells.js'
+import { partition, reserveCells, seesCoping } from '../src/cells.js'
 import { clipBands } from '../src/tiles.js'
 
 test('water bands share every edge and restore full geometry for a surge or secondary view', () => {
@@ -23,16 +23,21 @@ test('water bands share every edge and restore full geometry for a surge or seco
   const version = index.version
   assert.equal(draw(eye), n)
   assert.equal(index.version, version)
-  let row = 0
+  // Restore row-major order for comparison. Every original pair of
+  // triangles must still be present with the same winding.
+  const offsets = Array.from({ length: n / 6 }, (_, i) => i * 6)
+  offsets.sort((a, b) => index.array[a] - index.array[b])
   const strides = new Set()
-  for (let i = 0; i < n; i += cols * 6) {
-    const step = (index.array[i + 1] - index.array[i]) / (cols + 1)
+  let row = 0
+  for (let i = 0; i < offsets.length; i += cols) {
+    const start = offsets[i]
+    const step = (index.array[start + 1] - index.array[start]) / (cols + 1)
     strides.add(step)
     for (let x = 0; x < cols; x++) {
       const a = row * (cols + 1) + x,
         b = a + step * (cols + 1)
-      const start = i + 6 * x
-      assert.deepEqual([...index.array.subarray(start, start + 6)], [a, b, a + 1, b, b + 1, a + 1])
+      const offset = offsets[i + x]
+      assert.deepEqual([...index.array.subarray(offset, offset + 6)], [a, b, a + 1, b, b + 1, a + 1])
     }
     row += step
   }
@@ -41,7 +46,7 @@ test('water bands share every edge and restore full geometry for a surge or seco
   draw(eye, true)
   assert.equal(mesh.index, original)
   assert.equal(draw(null), count)
-  assert.deepEqual(mesh.index.array, original.array)
+  assert.deepEqual(mesh.index.array.slice().sort(), original.array.slice().sort())
 })
 
 test('a deep cell can leave the eye view without leaving the solver or a dry port', () => {
@@ -54,8 +59,11 @@ test('a deep cell can leave the eye view without leaving the solver or a dry por
   cam.position.z = 20
   cam.updateMatrixWorld()
   const full = geometry.index.count
+  const [reserved] = reserveCells(geometry, [cam])
+  assert.deepEqual(reserveCells(geometry, [cam]), [])
   cam.cellFloor = -45
   mesh.onBeforeRender(null, null, cam)
+  assert.equal(geometry.index, reserved)
   const n = geometry.drawRange.count
   assert.ok(n > full / 2 && n < 0.7 * full)
   const used = new Set(geometry.index.array.subarray(0, n))

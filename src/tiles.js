@@ -1,6 +1,35 @@
 // Only invalidate scratch depth while its framebuffer is still bound. Colour
 // is always consumed. Refraction depth is sampled by water and gaze.
 const depth = []
+// A whole row is hundreds of vertices wide. Walk narrow strips so the
+// next row can reuse displaced vertices. Precompute every supported stride
+// in band order, so each clipped band is still one contiguous copy.
+export function waterIndices(geometry) {
+  const { widthSegments: cols, heightSegments: rows } = geometry.parameters
+  const tables = []
+  for (const step of [1, 2, 4]) {
+    const data = new geometry.index.array.constructor(cols * Math.ceil(rows / step) * 6)
+    let at = 0
+    for (let y = 0; y < rows; y += 32) {
+      for (let left = 0; left < cols; left += 8) {
+        for (let row = y; row < Math.min(rows, y + 32); row += step) {
+          for (let x = left; x < Math.min(cols, left + 8); x++) {
+            const a = row * (cols + 1) + x
+            const b = a + Math.min(step, rows - row) * (cols + 1)
+            data[at++] = a
+            data[at++] = b
+            data[at++] = a + 1
+            data[at++] = b
+            data[at++] = b + 1
+            data[at++] = a + 1
+          }
+        }
+      }
+    }
+    tables[step] = data
+  }
+  geometry.userData.tables = tables
+}
 // Tighten the row range with lateral clipping in 32-row bands. Preserve
 // full transverse resolution even in distant bands. Snap outwards so small
 // camera movements usually reuse the previous index upload.
@@ -28,7 +57,11 @@ export function clipBands(planes, length, halfWidth, height, geometry, shared, c
     : Infinity
   const first = geometry.drawRange.start / (6 * cols)
   const end = first + geometry.drawRange.count / (6 * cols)
-  let dirty = false
+  const index = (geometry.index = cache.compact ??= source.clone())
+  if (!cache.tables) waterIndices(geometry)
+  let at = 0
+  // A skipped draw can leave the previous upload outstanding.
+  let changed = Infinity
   for (let i = 0, row = 0; row < rows; row += 32, i += 2) {
     const z = length * (row / rows - 1)
     const far = length * (Math.min(rows, row + 32) / rows - 1)
@@ -48,43 +81,28 @@ export function clipBands(planes, length, halfWidth, height, geometry, shared, c
       : Math.min(cols, 32 * Math.ceil((((right / halfWidth + 1) * cols) / 2 + 1) / 32))
     const d = camera ? Math.max(0, z - camera.position.z, camera.position.z - far) : 0
     const step = pitch < 0.15 * d * d ? 4 : pitch < 0.45 * d * d ? 2 : 1
-    if (lo !== ranges[i] || hi !== ranges[i + 1] || steps[i / 2] !== step) dirty = true
-    steps[i / 2] = step
-    ranges[i] = lo
-    ranges[i + 1] = hi
-  }
-  const index = (geometry.index = cache.compact ??= source.clone())
-  if (dirty) {
-    let at = 0
-    for (let row = 0, step; row < rows; row += step) {
-      const i = (row >> 5) * 2
-      step = Math.min(steps[i / 2], rows - row)
-      if (step > 1) {
-        for (let x = ranges[i]; x < ranges[i + 1]; x++) {
-          const a = row * (cols + 1) + x,
-            b = a + step * (cols + 1)
-          index.array[at++] = a
-          index.array[at++] = b
-          index.array[at++] = a + 1
-          index.array[at++] = b
-          index.array[at++] = b + 1
-          index.array[at++] = a + 1
-        }
-        continue
-      }
-      const lo = (row * cols + ranges[i]) * 6
-      const hi = (row * cols + ranges[i + 1]) * 6
-      if (hi === lo) continue
-      index.array.set(source.array.subarray(lo, hi), at)
-      at += hi - lo
+    if (lo !== ranges[i] || hi !== ranges[i + 1] || steps[i / 2] !== step) {
+      changed = index.updateRanges.length ? 0 : Math.min(changed, at)
+      steps[i / 2] = step
+      ranges[i] = lo
+      ranges[i + 1] = hi
     }
-    index.clearUpdateRanges()
-    if (at) index.addUpdateRange(0, at)
-    index.needsUpdate = true
-    cache.count = at
+    if (lo === hi) continue
+    const n = Math.ceil(Math.min(32, rows - row) / step)
+    const count = (hi - lo) * n * 6
+    if (at >= changed) {
+      const start = ((row / step) * cols + lo * n) * 6
+      index.array.set(cache.tables[step].subarray(start, start + count), at)
+    }
+    at += count
   }
-  geometry.setDrawRange(0, cache.count)
-  return cache.count > 0
+  if (changed < at) {
+    index.clearUpdateRanges()
+    index.addUpdateRange(changed, at - changed)
+    index.needsUpdate = true
+  }
+  geometry.setDrawRange(0, at)
+  return at > 0
 }
 // Conservatively clip complete grid rows against each frustum half-space.
 // For an oblique plane the box corner furthest along its normal bounds
@@ -148,5 +166,7 @@ export function retireDepth(renderer) {
   if (!target?.depthBuffer || target.depthTexture) return
   const gl = renderer.getContext()
   depth[0] = gl.DEPTH_ATTACHMENT
+  depth.length = 1
+  if (target.stencilBuffer) depth.push(gl.STENCIL_ATTACHMENT)
   gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER, depth)
 }

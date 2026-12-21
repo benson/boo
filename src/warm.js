@@ -1,6 +1,6 @@
 import { idleFrame, chunk } from './idle.js'
 import * as T from 'three'
-import { complete, drained, nextFrame, progress } from './startup.js'
+import { complete, drained, progress } from './startup.js'
 
 // Use the actual formats (including MRT count and MSAA) but private small
 // attachments. No warm draw can mutate a previous room's water or history.
@@ -138,6 +138,8 @@ function proxy(source, material) {
   item.matrixAutoUpdate = false
   item.matrixWorldAutoUpdate = false
   item.layers = new T.Layers()
+  item.onBeforeRender = T.Object3D.prototype.onBeforeRender
+  item.onAfterRender = T.Object3D.prototype.onAfterRender
   item.material = material
   if (item.isInstancedMesh) item.count = 1
   return item
@@ -179,6 +181,8 @@ export async function warmBatch(renderer, camera, batches, min, max) {
       const key = [
         kind,
         m.id,
+        o.geometry.id,
+        o.isInstancedMesh && o.id,
         m.blending,
         m.blendSrc,
         m.blendDst,
@@ -202,13 +206,28 @@ export async function warmBatch(renderer, camera, batches, min, max) {
         representatives.push(o)
       }
     }
-    stage.children = stage.children.filter((o) => o.isLight).concat(representatives)
-    if (representatives.length) draws.push({ stage, rt })
+    const lights = stage.children.filter((o) => o.isLight)
+    for (let i = 0; i < representatives.length; i += 24) {
+      const group = representatives.slice(i, i + 24)
+      draws.push({ stage, rt, children: lights.concat(group) })
+      // Submit alternate indices through Three's VAO cache, once per buffer.
+      for (const o of group) {
+        for (const index of o.warmIndices ?? [])
+          draws.push({ stage, rt, children: [...lights, o], index })
+        if (o.warmIndices) o.warmIndices.length = 0
+      }
+    }
   }
   renderer.setRenderTarget(null)
   const range = max - min
   await complete(renderer, (f) => progress(min + range * 0.8 * f, 'Linking shaders'))
-  for (const [i, { stage, rt }] of draws.entries()) {
+  let start = -Infinity
+  for (const [i, { stage, rt, children, index }] of draws.entries()) {
+    if (performance.now() - start >= 3) {
+      await idleFrame()
+      start = performance.now()
+    }
+    stage.children = children
     renderer.setRenderTarget(rt)
     if (!rt) {
       renderer.setScissor(0, 0, 4, 4)
@@ -221,13 +240,15 @@ export async function warmBatch(renderer, camera, batches, min, max) {
       for (const o of stage.children) {
         const g = o.geometry
         if (!g || ranges.has(g)) continue
-        ranges.set(g, [g.drawRange, g.instanceCount])
+        ranges.set(g, [g.drawRange, g.instanceCount, g.index])
+        if (index) g.index = index
         if (g.isInstancedBufferGeometry) g.instanceCount = 1
         g.drawRange = { start: 0, count: o.isPoints ? 1 : 3 }
       }
       renderer.render(stage, camera)
     } finally {
-      for (const [g, [range, count]] of ranges) {
+      for (const [g, [range, count, original]] of ranges) {
+        g.index = original
         g.drawRange = range
         if (g.isInstancedBufferGeometry) g.instanceCount = count
       }
@@ -235,7 +256,6 @@ export async function warmBatch(renderer, camera, batches, min, max) {
       renderer.setRenderTarget(null)
     }
     progress(min + range * (0.8 + (0.2 * (i + 1)) / draws.length), 'Warming render passes')
-    if (i % 4 === 3) await nextFrame()
   }
   await drained(gl)
 }

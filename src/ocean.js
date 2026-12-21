@@ -736,6 +736,7 @@ export function oceanPasses(n) {
   const depth = (key) => levels.map((l) => new T.Mesh(l.mesh.geometry, l[key]))
   return {
     list,
+    views: [eye, localTop, openTop, breachEye, reflectionEye],
     warm:
       n === 13
         ? [

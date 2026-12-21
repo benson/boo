@@ -24,18 +24,25 @@ const browser = await coldChrome(chromium, {
   args: ['--enable-gpu'],
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1556, height: 1083 } })
+  const page = await browser.newPage({ viewport: { width: Number(process.env.VW ?? 1556), height: Number(process.env.VH ?? 1083) } })
   const cdp = await page.context().newCDPSession(page)
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.RATE ?? 4) })
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
-  const diagnostic = process.env.PLAIN ? '' : '&perf'
+  if (process.env.HITCHES) page.on('console', (m) => m.text().startsWith('[perf]') && console.log(m.text()))
+  // Hold the post-title models back so they land mid-room, as on a slow link.
+  if (process.env.LATE)
+    await page.route(/(leviathan-near|dermis|afterhours|corners)\.(glb|png)/, async (route) => {
+      await new Promise((r) => setTimeout(r, Number(process.env.LATE) * 1000))
+      await route.continue()
+    })
+  const diagnostic = process.env.PLAIN ? '' : '&perf' + (process.env.PERF ? '=' + process.env.PERF : '')
   await page.goto(
     server.resolvedUrls.local[0] + '?room=1&quality=balanced&asyncFeedback' + diagnostic,
   )
   await page.waitForFunction(() => window.cold.reveal, null, { timeout: 180000 })
-  await page.evaluate(() => window.ride())
-  await page.waitForTimeout(12500)
+  if (!process.env.PERF) await page.evaluate(() => window.ride())
+  await page.waitForTimeout(Number(process.env.WAIT ?? 12.5) * 1000)
   const data = await page.evaluate(() => ({
     log: window.cold,
     report: window.booPerf?.text() ?? 'No profiler',

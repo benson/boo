@@ -1,13 +1,14 @@
 import { experiment, omit } from './ablate.js'
 import { aperture, restrictPlanar } from './planar.js'
 import { watchPipelines, replay } from './pipelines.js'
+import { reserveCells } from './cells.js'
 import { collect, prelinkProbe, textures, upload, warmBatch } from './warm.js'
 import { progress, nextFrame } from './startup.js'
 import { filmPasses } from './displacement.js'
 import { horizontal, swellPasses } from './swell.js'
 import { tiers } from './quality.js'
 import { reconstruction } from './reconstruct.js'
-import { retireDepth, waterRows, clipBands, sourceRect } from './tiles.js'
+import { retireDepth, waterIndices, waterRows, clipBands, sourceRect } from './tiles.js'
 import { boundaryStrip, boundaryBridge } from './boundary-bridge.js'
 import { setBoundaryCopy } from './readback.js'
 import { feedbackBridge } from './feedback-bridge.js'
@@ -51,7 +52,7 @@ import {
   submerged,
   smoothSampling,
 } from './ocean.js'
-import { deckReflection, poolMaterial, puddles, uniforms } from './turnstiles.js'
+import { deckCamera, deckReflection, poolMaterial, puddles, uniforms } from './turnstiles.js'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { panelPasses, reflectPanel } from './panels.js'
 import { clamp, gazeRate } from './game.js'
@@ -411,6 +412,11 @@ export async function prepareView(room, sea) {
   const animal = oceanPasses(n)
   const fluid = particlePasses(camera, water.material)
   const hall = [...collect(scene), ...limbPasses, ...panelPasses(quality.samples)]
+  const views = [camera, (camera.planarKey ??= {}), deckCamera, zenith]
+  for (const item of hall) item.warmIndices = reserveCells(item.geometry, views)
+  for (const item of animal.list) item.warmIndices = reserveCells(item.geometry, animal.views)
+  const grid = water.geometry
+  hall.find((item) => item.material === water.material).warmIndices.push(grid.userData.compact)
   const maps = textures([...hall, ...animal.list, ...animal.warm.flatMap(([, items]) => items)])
   progress(0.2, 'Preparing textures')
   const images = upload(renderer, maps, (f) => progress(0.2 + 0.18 * f, 'Uploading textures'))
@@ -556,13 +562,23 @@ function quadWith(m) {
 }
 export function resize(half, reflections, tier) {
   quality = tier
+  if (water.geometry.userData.grid !== quality.grid) {
+    water.geometry.dispose()
+    water.geometry = new T.PlaneGeometry(18, 110, quality.grid, quality.grid * 2)
+    const grid = water.geometry
+    grid.userData.grid = quality.grid
+    waterIndices(grid)
+    grid.userData.compact = grid.index.clone().setUsage(T.DynamicDrawUsage)
+  }
   const scale = half ? 0.5 : tier.scale
   const w = Math.max(1, Math.round(innerWidth * scale)),
     h = Math.max(1, Math.round(innerHeight * scale))
   if (hdr.samples !== tier.samples) {
     hdr.dispose()
     hdr.samples = tier.samples
-    hdr.depthTexture = tier.samples ? null : opaqueDepth
+    // Only the comparison shader samples HDR depth. The normal blit
+    // accepts Three's DEPTH_COMPONENT24 renderbuffer, retired after spray.
+    hdr.depthTexture = !tier.samples && snapshot ? opaqueDepth : null
   }
   uniforms.shadowSteps.value = tier.shadows
   camera.aspect = w / h
@@ -683,11 +699,6 @@ export function draw(p, room, hall) {
   mark('Water setup')
   setFeedbackBridge(feedback)
   surface(renderer, sea, quality, p)
-  if (water.geometry.userData.grid !== quality.grid) {
-    water.geometry.dispose()
-    water.geometry = new T.PlaneGeometry(18, 110, quality.grid, quality.grid * 2)
-    water.geometry.userData.grid = quality.grid
-  }
   const end = p.grab?.end ?? 10
   quad.material.uniforms.fade.value = T.MathUtils.smoothstep(p.death, end - 0.52, end)
   const immersion = p.swimming || p.escape || p.death ? camera.position.y - sea.sample(p.x, p.s) : 2

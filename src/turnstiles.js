@@ -20,6 +20,7 @@ const deck = new Reflector(new T.PlaneGeometry(), { multisample: 0, clipBias: 0.
 deck.position.y = 0.5
 deck.rotation.x = -Math.PI / 2
 deck.updateMatrixWorld()
+export const deckCamera = deck.camera
 export const deckReflection = deck.getRenderTarget()
 const mirror = deckReflection
 mirror.texture.generateMipmaps = true
