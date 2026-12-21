@@ -1,10 +1,11 @@
 // The room uses MeshStandardMaterial, for which Three doesn't attach
 // UniformsGroups. WebGL links std140 blocks at binding zero by default.
 // This is the renderer's only block. Its layout is identical across stages.
+export const rigSlots = 28 // idle slot plus three lanes of nine independent pontoons
 export const hallBlock = `
 layout(std140) uniform Hall {
- vec3 shift[17];
- vec3 lean[17];
+ vec3 shift[${rigSlots}];
+ vec3 lean[${rigSlots}];
  vec4 claw[16];
  vec4 eyeshine[8];
  mat4 arms[12];
@@ -12,7 +13,7 @@ layout(std140) uniform Hall {
  highp uvec4 cells[32];
 };
 `
-const data = new Float32Array((17 + 17 + 16 + 8 + 48 + 12 + 32) * 4)
+const data = new Float32Array((2 * rigSlots + 16 + 8 + 48 + 12 + 32) * 4)
 const receivers = new Uint32Array(data.buffer, data.byteLength - 512)
 let buffer
 export function updateHall(renderer, uniforms) {

@@ -1,6 +1,6 @@
 import { receiverMask } from './clusters.js'
 import { reflectedSample } from './reconstruct.js'
-import { hallBlock } from './hall-block.js'
+import { hallBlock, rigSlots } from './hall-block.js'
 import { motion, hingeShader, swayNormals, swayPosition } from './sway.js'
 import { footprintShader, tracks } from './prints.js'
 import { dew, moisture } from './glazing.js'
@@ -69,8 +69,8 @@ export const uniforms = {
   reflectedRoom: { value: null },
   grasping: { value: false },
   claw: { value: Array.from({ length: 16 }, () => new T.Vector4()) },
-  shift: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
-  lean: { value: Array.from({ length: 17 }, () => new T.Vector3()) },
+  shift: { value: Array.from({ length: rigSlots }, () => new T.Vector3()) },
+  lean: { value: Array.from({ length: rigSlots }, () => new T.Vector3()) },
   plant: { value: false },
   hallId: { value: 1 },
   shadowSteps: { value: 44 },

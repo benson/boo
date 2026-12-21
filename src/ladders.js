@@ -9,7 +9,7 @@ import { platform } from './game.js'
 function gallery(blocks) {
   for (const side of [-1, 1]) {
     blocks.push(platform({ type: 'service', w: 1.04, l: 40, top: 3.5 }, side * 6.87, 22, 4))
-    blocks.push(platform({ type: 'span', w: 5.1, l: 1.05, top: 3.5 }, side * 3.8, 4.6, 4))
+    blocks.push(platform({ type: 'span', w: 5.01, l: 1.05, top: 3.5 }, side * 3.845, 4.6, 4))
   }
 }
 

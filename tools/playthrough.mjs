@@ -2,6 +2,7 @@ import { railDiff } from './rail-diff.mjs'
 import { ending } from './ending.mjs'
 import { heap } from './heap.mjs'
 import { coldChrome, sample, peek, matrix } from './cold.mjs'
+import { floating } from './floating.mjs'
 import { bench } from './perf.mjs'
 import { landmarks } from './landmarks.mjs'
 // Run with Playwright on NODE_PATH or installed locally. No input events,
@@ -286,6 +287,7 @@ try {
 async function routes(page, errors) {
   const reviews = {
     ENDING: ending,
+    FLOATING: floating,
     BENCH: bench,
     RAIL_DIFF: railDiff,
     LANDMARKS: landmarks,
@@ -474,13 +476,17 @@ async function run({ n, stride, surveyRoute, mode }) {
   // Use the hard limits in opposing directions. This envelope holds at
   // every pressure stage, even with a landing impact at peak heave.
   const excursion = (b) => (b?.rig ? b.rig.travel + Math.hypot(b.rig.dx, b.rig.ds) : 0)
+  // For pontoons use both rest heights plus their full stroke. Measuring
+  // from a crest and adding the full stroke again counts the lift twice.
   const heightError = (b) =>
-    b?.rig
-      ? b.rig.heave +
-        Math.abs(b.rig.dz) +
-        Math.abs(Math.tan(b.roll)) * (b.w / 2 + 0.3) +
-        Math.abs(Math.tan(b.tilt)) * (b.l / 2 + 0.3)
-      : 0
+    b?.dock
+      ? b.rig.heave
+      : b?.rig
+        ? b.rig.heave +
+          Math.abs(b.rig.dz) +
+          Math.abs(Math.tan(b.roll)) * (b.w / 2 + 0.3) +
+          Math.abs(Math.tan(b.tilt)) * (b.l / 2 + 0.3)
+        : 0
   const check = (distance, rise, b) => {
     const dy = rise + launch.vertical + heightError(b)
     const reach = 2.05 * (1 + Math.sqrt(Math.max(0, 1 - dy / 1.25)))
@@ -497,7 +503,7 @@ async function run({ n, stride, surveyRoute, mode }) {
       if (attr) for (let i = 0; i < attr.count; i++) if (attr.getW(i) > 0) bound.add(attr.getW(i))
     })
     if (bound.size !== room.trays.length)
-      throw Error('Missing suspended mesh in ' + n + ' ' + [...bound])
+      throw Error('Missing rigged mesh in ' + n + ' ' + [...bound])
   }
   const clip = document.createElement('canvas')
   clip.width = 1280
@@ -529,11 +535,21 @@ async function run({ n, stride, surveyRoute, mode }) {
       port2.postMessage(0)
     })
   }
+  const stress = mode === 'surge' && n <= 4
+  let provoke = false,
+    excursionPeak = 0
   const step = async (run = false, slow = false) => {
     const was = p.grounded
     const takeoff =
       p.buffer > 0 && was
-        ? { x: p.x, s: p.s, y: p.y, horizontal: excursion(was), vertical: heightError(was) }
+        ? {
+            x: p.x,
+            s: p.s,
+            y: p.y,
+            rest: was.dock ? was.top : p.y,
+            horizontal: excursion(was),
+            vertical: heightError(was),
+          }
         : null
     const keys = new Set()
     if (run) keys.add('KeyW')
@@ -561,7 +577,7 @@ async function run({ n, stride, surveyRoute, mode }) {
       const distance = b.type === 'ring' ? Math.hypot(x, s) - 0.99 : Math.hypot(dx, ds)
       const range = 2.05 * (1 + Math.sqrt(Math.max(0, 1 - (p.y - launch.y) / 1.25)))
       if (p.y - launch.y > 1.25) throw Error('Unreachable landing')
-      check(distance, p.y - launch.y, b)
+      check(distance, (b.dock ? b.top : p.y) - launch.rest, b)
       gaps.push(+(range - distance).toFixed(2))
       launch = null
     }
@@ -579,7 +595,10 @@ async function run({ n, stride, surveyRoute, mode }) {
       if (surveyRoute && times.some((t) => Math.round((t * 120) / stride) === frames))
         shots['route-' + String(frames).padStart(4, '0')] = renderer.domElement.toDataURL()
       if (p.sea?.zones?.busy) await p.sea.zones.pending
-      if (!p.ride) stare(p, rate, stride / 120, n)
+      if (!p.ride) stare(p, stress ? Number(provoke) : rate, stride / 120, n)
+      if (stress)
+        for (const b of p.sea.bodies)
+          if (b.dock) excursionPeak = Math.max(excursionPeak, Math.abs(b.rig.dz))
       peak = Math.max(peak, p.stare)
       await yieldTask()
       spent += performance.now() - t
@@ -611,6 +630,15 @@ async function run({ n, stride, surveyRoute, mode }) {
       await step(true, slow)
     }
   }
+  // Hold an uninterrupted sampled gaze through the heave stage, then
+  // break it just before the grab. Run the usual jumps in the receding surge.
+  const heave = async () => {
+    if (!stress) return
+    provoke = true
+    while (p.stare < 5.73) await step()
+    provoke = false
+    if (!(excursionPeak > 0.01)) throw Error('Surge did not reach a pontoon')
+  }
   const path = (...types) => blocks.filter((b) => types.includes(b.type))
   try {
     p.pitch = n === 12 ? -0.48 : n === 8 ? -0.32 : n === 13 ? 0 : -0.19
@@ -618,6 +646,7 @@ async function run({ n, stride, surveyRoute, mode }) {
     if (n === 1) {
       await go(3)
       take('gate')
+      await heave()
       for (const [i, x] of [0.3, 1.4, 0.4, -0.9, -1.5, -0.2].entries())
         await go(6.95 + i * 3.65, x, true)
       await go(length + 2, 0, true)
@@ -627,10 +656,13 @@ async function run({ n, stride, surveyRoute, mode }) {
       take('lanes')
       for (let i = 0; i < 10; i++) {
         const x = i % 2 ? 0.36 : -0.36
-        await go(9.37 + 10 * i, x)
+        await go(9.85 + 10 * i, x)
         if (i === 2) take('crossing', -0.93, 0)
         await go(13.65 + 10 * i, i === 9 ? 0 : -x, true)
-        if (i === 2) {
+        if (i === 2 && stress) {
+          while (!p.grounded) await step()
+          await heave()
+        } else if (i === 2) {
           while (!p.grounded) await step()
           p.pitch = -1.03
           p.yaw = -0.69
@@ -655,6 +687,7 @@ async function run({ n, stride, surveyRoute, mode }) {
     }
     if (n === 3) {
       await go(2.9)
+      await heave()
       for (let i = 0; i < 4; i++) await go(6.5 + i * 3.6, 0, true)
       take('floats', -0.48)
       for (const [s, x] of [
@@ -673,6 +706,7 @@ async function run({ n, stride, surveyRoute, mode }) {
     if (n === 4) {
       await go(5.2)
       take('climb', 0)
+      await heave()
       await go(9.2, 0.65, true)
       await go(13.2, 0, true)
       await go(17, 0, true)
@@ -778,6 +812,7 @@ async function run({ n, stride, surveyRoute, mode }) {
       shots,
       seconds: +p.time.toFixed(1),
       gaps,
+      excursionPeak: stress ? excursionPeak : undefined,
       reserve: Math.min(...margins),
       frames,
       fps: Math.round((frames * 1000) / spent),

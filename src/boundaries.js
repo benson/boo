@@ -17,6 +17,17 @@ export function thickness(b) {
   )
 }
 export function hulls(b) {
+  if (b.type === 'pontoon') {
+    const h = b.top + b.draft
+    return [-1, 1].map((side) => ({
+      x: (side * (b.w - b.beam)) / 2,
+      w: b.beam,
+      l: b.l,
+      h,
+      keel: h,
+      solid: 1,
+    }))
+  }
   if (b.rig?.hung) {
     const h = thickness(b)
     return [{ x: 0, w: b.w, l: b.l, keel: h, h, solid: 1 }]
@@ -41,13 +52,12 @@ export function hulls(b) {
 // is one, so smoothing over the mode depth preserves displaced volume.
 const D = (speed * speed) / 9.81
 // Two successive depth averages give a triangular footprint of radius 2D.
-const radius = 2 * D
-function cdf(x) {
+function cdf(x, radius) {
   const t = Math.min(1, Math.max(0, 1 - Math.abs(x) / radius))
   return x < 0 ? 0.5 * t * t : 1 - 0.5 * t * t
 }
-function cover(x, w) {
-  return cdf(x + w / 2) - cdf(x - w / 2)
+function cover(x, w, radius) {
+  return cdf(x + w / 2, radius) - cdf(x - w / 2, radius)
 }
 
 // Horizontal section in hall metres. R is the blocked fraction of the
@@ -115,7 +125,7 @@ export function section(sea, grid) {
   // The same swept boundary for the two thin uprights on a moving
   // tray prevents a rod from jumping between binary wall cells.
   for (const ladder of sea.access?.ladders ?? [])
-    if (ladder.b.rig?.hung) {
+    if (ladder.b.dock || ladder.b.rig?.hung) {
       for (const side of [-0.32, 0.32])
         drives.push({
           ladder,
@@ -134,6 +144,10 @@ export function section(sea, grid) {
   // cannot feed themselves. Pitch and roll change draft along the hull.
   function sweep(drive, elapsed) {
     const { shape: q } = drive
+    // A shallow float only entrains the water down to its keel. Use
+    // that draft for both averages, keeping at least two grid cells.
+    const draft = drive.b?.draft ?? (drive.ladder?.b.dock ? 0.072 : D)
+    const radius = 2 * Math.min(D, Math.max(dx, ds, draft))
     const g = drive.ladder && grip(drive.ladder)
     const b = g
       ? {
@@ -178,8 +192,8 @@ export function section(sea, grid) {
       const x = left + (i + 0.5) * dx,
         u = x - now.x,
         v = x - old.x
-      column[i * 4] = cover(u, q.w)
-      column[i * 4 + 1] = cover(v, q.w)
+      column[i * 4] = cover(u, q.w, radius)
+      column[i * 4 + 1] = cover(v, q.w, radius)
       column[i * 4 + 2] = level - now.y - now.r * Math.min(halfW, Math.max(-halfW, u))
       column[i * 4 + 3] = level - old.y - old.r * Math.min(halfW, Math.max(-halfW, v))
     }
@@ -187,8 +201,8 @@ export function section(sea, grid) {
       const s = (j + 0.5) * ds,
         u = s - now.s,
         v = s - old.s
-      const aRow = cover(u, q.l),
-        bRow = cover(v, q.l)
+      const aRow = cover(u, q.l, radius),
+        bRow = cover(v, q.l, radius)
       const aPitch = now.t * Math.min(halfL, Math.max(-halfL, u))
       const bPitch = old.t * Math.min(halfL, Math.max(-halfL, v))
       for (let i = x0; i < x1; i++) {
@@ -230,7 +244,7 @@ export function section(sea, grid) {
       lo.fill(nx)
       hi.fill(0)
       for (const l of sea.access?.ladders ?? []) {
-        if (l.b.rig?.hung) continue
+        if (l.b.dock || l.b.rig?.hung) continue
         const { x, s } = grip(l)
         for (const side of [-0.32, 0.32]) {
           // Keep sub-cell rods impermeable on the coarsest grid.
@@ -268,7 +282,7 @@ export function section(sea, grid) {
         for (const drive of drives) sweep(drive, ticks * dt)
       }
       for (const b of sea.bodies ?? []) {
-        if (b.type === 'pad' || b.rig.hung) continue
+        if (b.dock || b.type === 'pad' || b.rig.hung) continue
         const { x, s, w, l, type } = b
         const old = history.get(b) ?? b
         const elapsed = ticks * dt

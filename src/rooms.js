@@ -289,9 +289,11 @@ export async function enter(n, deaths, notify) {
   }
   current.rails = mountLadders(current)
   mountServices(current, uniforms.ceiling.value)
-  current.trays = current.blocks.filter((b) => suspended(b, n))
+  current.trays = current.blocks
+    .filter((b) => b.waterplane || suspended(b, n))
+    .sort((a, b) => (a.dock ?? 0) - (b.dock ?? 0))
   fixtures(hall, n, current.blocks, current.trays, current.access?.ladders ?? [])
-  bindTrays(hall, current.trays)
+  bindTrays(hall, current.trays, n)
   // Use the existing board pivot and locker stop audio hooks. Only the
   // sound adapter sees these events, never the collision list.
   const sounds = current.trays.flatMap((b) =>
@@ -319,7 +321,7 @@ export async function enter(n, deaths, notify) {
   return current
 }
 
-function bindTrays(hall, trays) {
+function bindTrays(hall, trays, n) {
   if (hall.userData.bound) return
   hall.userData.bound = true
   hall.traverse((o) => {
@@ -332,6 +334,24 @@ function bindTrays(hall, trays) {
       const x = pos.getX(i),
         s = -pos.getZ(i),
         y = pos.getY(i)
+      if (n <= 4) {
+        // Blender tags each rigid island before batching by material. A
+        // bridle's contribution tapers from the fairlead to the wall cleat.
+        const tag = -o.geometry.attributes._dock?.getX(i)
+        if (!tag) continue
+        const slot = tag % 100
+        const [cx, cs, width] = trays[slot - 1].waterplane
+        let u = x - cx,
+          pin = 0
+        if (tag > 100) {
+          const sign = tag < 200 ? -1 : 1
+          const end = sign < 0 ? (trays[slot - 1].portCleat ?? -8.76) : 8.76
+          u = (sign * width) / 2
+          pin = clamp((x - cx - u) / (end - cx - u), 0, 1)
+        }
+        rig.set([u, s - cs, pin, slot], 4 * i)
+        continue
+      }
       for (let j = 0; j < trays.length; j++) {
         const b = trays[j],
           dx = x - b.x0,
@@ -353,7 +373,7 @@ function bindTrays(hall, trays) {
     // swing and tray travel, excluding separately transformed templates.
     if (/^(Detail|Caps)/.test(o.name)) partition(o, new T.Vector3(1, 1, 1), 128)
     if (/^Caps/.test(o.name)) {
-      // The six hanging trays have inset tiles. From below their mortar
+      // The six floating trays have inset tiles. From below their mortar
       // beds and perimeter coping hide them. Use the same shear as the
       // vertex shader, including in the two reflected views.
       const slots = new Set()
@@ -391,15 +411,21 @@ export function pose(room, p, from = null, fraction = 1) {
   if (room.n === 13) hall.userData.leaf.rotation.y = 1.66 * T.MathUtils.smoothstep(p.door, 0, 1.45)
   for (const m of hall.userData.ropes) m.count = 0
   room.trays.forEach((b, i) => {
+    if (b.dock) {
+      const r = b.rig
+      uniforms.shift.value[i + 1].set(r?.dx ?? 0, r?.dz ?? 0, -(r?.ds ?? 0))
+      uniforms.lean.value[i + 1].set(b.roll, b.tilt, 1)
+      return
+    }
     uniforms.shift.value[i + 1].set(b.x - b.x0, b.y - b.top, b.s0 - b.s)
     uniforms.lean.value[i + 1].set(b.roll, b.tilt, 1 / (uniforms.ceiling.value - b.top))
   })
   for (const b of room.blocks) {
     if (b.type === 'rope') {
       if (!b.floats) continue
-      let a = { x: b.x0, s: b.s0 - 4, y: 0.17 }
+      let a = b.ends[0]
       for (let i = 0; i <= b.floats.length; i++) {
-        const f = b.floats[i] ?? { x: b.x0, s: b.s0 + 4, y: 0.17 }
+        const f = b.floats[i] ?? b.ends[1]
         const x = f.x - a.x,
           y = f.y - a.y,
           s = f.s - a.s

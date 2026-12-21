@@ -90,9 +90,15 @@ test('every exported foundation seals the waterline without deep piers', async (
       const point = new Vector3()
       for (const p of doc.meshes[node.mesh].primitives) {
         const xyz = attribute(doc, p.attributes.POSITION)
+        const joints = p.attributes._DOCK != null && attribute(doc, p.attributes._DOCK)
         for (let i = 0; i < xyz.length; i += 3) {
           point.fromArray(xyz, i).applyMatrix4(matrix)
           // The enclosed flume continues outside the last wall.
+          // Only flexible catenaries may sag below the shell draft.
+          if (n === 2 && joints && joints[i / 3] < -100) {
+            assert.ok(point.y >= -0.91)
+            continue
+          }
           assert.ok(point.y >= -0.6 || (n === 4 && point.z < -43), node.name)
           if (node.name === 'Bath' && point.y <= -0.5) vertices.push([point.x, -point.z])
           if (n === 6 && node.name === 'Bath' && point.y >= 0.68 && point.y <= 0.7)

@@ -194,20 +194,20 @@ test('the hall block pads vec3s and preserves all 32 bits of light masks', () =>
   const renderer = { getContext: () => gl, domElement: { addEventListener() {} } }
   const vectors = (n, T) => ({ value: Array.from({ length: n }, () => new T()) })
   const uniforms = {
-    shift: vectors(17, Vector3),
-    lean: vectors(17, Vector3),
+    shift: vectors(28, Vector3),
+    lean: vectors(28, Vector3),
     claw: vectors(16, Vector4),
     eyeshine: vectors(8, Vector4),
     arms: vectors(12, Matrix4),
     suspension: vectors(12, Vector4),
     cells: { value: new Uint32Array(128) },
   }
-  uniforms.shift.value[16].set(3, 7, 9)
+  uniforms.shift.value[27].set(3, 7, 9)
   uniforms.lean.value[0].x = 11
   uniforms.cells.value[127] = 0xfedcba98
   updateHall(renderer, uniforms)
-  assert.equal(data.byteLength, 2400)
-  assert.deepEqual(Array.from(data.slice(64, 69)), [3, 7, 9, 0, 11])
+  assert.equal(data.byteLength, 2752)
+  assert.deepEqual(Array.from(data.slice(108, 113)), [3, 7, 9, 0, 11])
   assert.equal(new Uint32Array(data.buffer).at(-1), 0xfedcba98)
 })
 

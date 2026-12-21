@@ -65,6 +65,7 @@ for (const n of [1, 2, 3, 4]) {
     for (const node of doc.nodes.filter((o) => ['Bath', 'Detail'].includes(o.name))) {
       for (const { attributes, indices } of doc.meshes[node.mesh].primitives) {
         if (doc.accessors[attributes.POSITION].min[1] >= 0) continue
+        const docks = attributes._DOCK != null && decode(attributes._DOCK)
         const p = decode(attributes.POSITION),
           ix = decode(indices)
         for (let i = 0; i < ix.length; i += 3) {
@@ -72,6 +73,24 @@ for (const n of [1, 2, 3, 4]) {
           if (a.y >= -0.001 || -a.z > end) continue
           b.fromArray(p, ix[i + 1] * 3)
           c.fromArray(p, ix[i + 2] * 3)
+          // A real keel has upward-facing mould seams and chamfers. Permit
+          // only tagged parts inside the exported runner or its narrow line.
+          const tag = docks && -docks[ix[i]]
+          if (tag) {
+            const deck = doc.nodes.find((o) => o.extras?.dock === tag % 100 && o.extras.waterplane)
+            const [x, s, w, l, draft, beam] = deck.extras.waterplane
+            if (tag > 100) {
+              assert.ok(a.y >= -0.91 && Math.abs(a.z + s) < l / 2 && b.distanceTo(c) < 1.6)
+            } else {
+              assert.ok(
+                a.y >= -draft - 0.012 &&
+                  Math.abs(a.z + s) < l / 2 + 0.04 &&
+                  Math.abs(Math.abs(a.x - x) - (w - beam) / 2) < beam / 2 + 0.11,
+                a.toArray().join(','),
+              )
+            }
+            continue
+          }
           const normal = b.sub(a).cross(c.sub(a))
           // The narrow stainless rungs now continue through the waterline.
           if (n === 1 && Math.abs(a.x - 7.2) < 0.06 && normal.length() < 0.08) continue
