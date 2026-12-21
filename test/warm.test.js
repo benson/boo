@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DataTexture, MeshBasicMaterial } from 'three'
-import { textures, upload } from '../src/warm.js'
+import { DataTexture, Mesh, MeshBasicMaterial, PlaneGeometry, PerspectiveCamera } from 'three'
+import { textures, upload, warmBatch } from '../src/warm.js'
 import { Startup, complete, drained } from '../src/startup.js'
 
 test('Auto ignores warm-up, uploads and three seconds after each reveal', () => {
@@ -101,4 +101,39 @@ test('upload lightmaps once, yield between large images and rehydrate disposed r
   assert.deepEqual(textures(room), [])
   lightMap.dispose()
   assert.deepEqual(textures(room), [lightMap])
+})
+
+test('warm draws upload separate meshes and spare indices without changing live ranges', async (t) => {
+  const material = new MeshBasicMaterial()
+  const meshes = [1, 2].map((size) => new Mesh(new PlaneGeometry(size, size), material))
+  const [a, b] = meshes.map((o) => o.geometry)
+  const original = a.index
+  const spare = original.clone()
+  meshes[0].warmIndices = [spare]
+  a.setDrawRange(3, 3)
+  const draws = []
+  const program = { isReady: () => true }
+  const noop = () => {}
+  const renderer = {
+    getContext: () => ({ fenceSync: noop, flush: noop, clientWaitSync: () => 1, deleteSync: noop }),
+    setRenderTarget: noop,
+    setScissorTest: noop,
+    compile: noop,
+    properties: { get: () => ({ currentProgram: program }) },
+    info: { programs: [program] },
+    render(stage) {
+      for (const item of stage.children) draws.push(item.geometry.index)
+    },
+  }
+  globalThis.document = { querySelector: () => ({}) }
+  globalThis.requestAnimationFrame = queueMicrotask
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.requestAnimationFrame
+  })
+  await warmBatch(renderer, new PerspectiveCamera(), [['16', meshes]], 0, 1)
+  assert.deepEqual(new Set(draws), new Set([original, b.index, spare]))
+  assert.equal(draws.length, 3)
+  assert.equal(a.index, original)
+  assert.deepEqual(a.drawRange, { start: 3, count: 3 })
 })

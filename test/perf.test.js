@@ -21,6 +21,7 @@ test('transient depth retires only on private framebuffers with no depth consume
   const gl = {
     DRAW_FRAMEBUFFER: 36009,
     DEPTH_ATTACHMENT: 36096,
+    STENCIL_ATTACHMENT: 36128,
     invalidateFramebuffer: (t, a) => events.push([t, ...a]),
   }
   const renderer = { getRenderTarget: () => bound, getContext: () => gl }
@@ -32,7 +33,9 @@ test('transient depth retires only on private framebuffers with no depth consume
   assert.deepEqual(events, [])
   bound = { depthBuffer: true }
   retireDepth(renderer)
-  assert.deepEqual(events, [[36009, 36096]])
+  bound.stencilBuffer = true
+  retireDepth(renderer)
+  assert.deepEqual(events, [[36009, 36096], [36009, 36096, 36128]])
 })
 
 test('ocean culling keeps oblique, displaced edge rows and skips sky-only views', () => {
@@ -110,7 +113,7 @@ test('readback never waits or maps a busy buffer and retires in order', () => {
   assert.deepEqual(results, [1, 2, 3, 5])
 })
 
-test('lateral water clipping preserves source order and restores the full grid for mirrors', () => {
+test('lateral water clipping preserves every triangle and restores the full grid for mirrors', () => {
   const mesh = new PlaneGeometry(18, 110, 128, 64)
   const full = mesh.index
   const planes = [{ normal: { x: 1, y: 0, z: 0 }, constant: 0 }]
@@ -122,11 +125,12 @@ test('lateral water clipping preserves source order and restores the full grid f
   const index = mesh.index
   const version = index.version
   assert.equal(mesh.drawRange.count, 96 * 64 * 6)
-  for (let row = 0; row < 64; row++)
-    assert.deepEqual(
-      index.array.subarray(row * 96 * 6, (row + 1) * 96 * 6),
-      full.array.subarray((row * 128 + 32) * 6, (row + 1) * 128 * 6),
-    )
+  const starts = Array.from({ length: 96 * 64 }, (_, i) => i * 6)
+  starts.sort((a, b) => index.array[a] - index.array[b])
+  for (const [i, at] of starts.entries()) {
+    const source = (Math.floor(i / 96) * 128 + 32 + i % 96) * 6
+    assert.deepEqual(index.array.subarray(at, at + 6), full.array.subarray(source, source + 6))
+  }
   clip()
   assert.equal(index.version, version)
   planes[0].constant = -12

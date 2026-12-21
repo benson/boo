@@ -131,6 +131,21 @@ export function traceGL(gl, log, target, pass, traceDraws = true) {
     serial = 0
   wrap(gl, 'linkProgram', (p) => programs.set(p, { id: ++serial, seen: new Set() }))
   wrap(gl, 'useProgram', (p) => (current = programs.get(p)))
+  for (const fn of ['bufferData', 'bufferSubData']) {
+    wrap(gl, fn, (target, a, b, offset = 0, length) => {
+      const data = fn === 'bufferData' ? a : b
+      const bytes =
+        typeof data === 'number'
+          ? data
+          : length
+            ? length * data.BYTES_PER_ELEMENT
+            : data.byteLength - offset * data.BYTES_PER_ELEMENT
+      if (fn === 'bufferData' || bytes >= 65536)
+        log.events.push(
+          pass() + ' ' + fn + (target === gl.ELEMENT_ARRAY_BUFFER ? ' index ' : ' ') + bytes + 'B',
+        )
+    })
+  }
   wrap(gl, 'compileShader', () => log.events.push('compile'))
   for (const fn of [
     'texImage2D',
